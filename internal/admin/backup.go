@@ -14,12 +14,19 @@ import (
 // Sağlayıcı anahtarları ve kişi anahtarları DAHİL edilir: dosya gizli bilgi
 // içerir, yalnız güvenli bir yerde saklanmalıdır.
 type backupFile struct {
-	Format     string            `json:"format"`
-	ExportedAt string            `json:"exported_at"`
-	Version    int               `json:"version"`
-	Config     *config.Config    `json:"config"`
-	Secrets    map[string]string `json:"provider_secrets,omitempty"`
-	People     []backupPerson    `json:"people,omitempty"`
+	Format     string         `json:"format"`
+	ExportedAt string         `json:"exported_at"`
+	Version    int            `json:"version"`
+	Config     *config.Config `json:"config"`
+	// Secrets: eski sürümlerin kasa şifreli alanı. Yalnız aynı makinede
+	// (aynı master.key) çözülebilir; yeni sürümler bunu yazmaz, okumayı
+	// sürdürür.
+	Secrets map[string]string `json:"provider_secrets,omitempty"`
+	// ProviderKeys: düz API anahtarları. Dosya başka bir makineye taşınabilsin
+	// diye gereklidir; hedef makinede yeniden şifrelenir (kasa veya keyring).
+	// Dosya gizli bilgi içerir — yalnız güvenli bir yerde saklanmalıdır.
+	ProviderKeys map[string]string `json:"provider_keys,omitempty"`
+	People       []backupPerson    `json:"people,omitempty"`
 }
 
 type backupPerson struct {
@@ -46,16 +53,22 @@ type backupPerson struct {
 func (s *Server) exportConfig(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	cfg := s.App.Config()
 	out := backupFile{
-		Format:     "tekno-llm-router-backup",
-		ExportedAt: time.Now().UTC().Format(time.RFC3339),
-		Version:    1,
-		Config:     cfg,
-		Secrets:    map[string]string{},
+		Format:       "tekno-llm-router-backup",
+		ExportedAt:   time.Now().UTC().Format(time.RFC3339),
+		Version:      2,
+		Config:       cfg,
+		ProviderKeys: map[string]string{},
 	}
+	// Anahtarlar düz olarak yazılır: kasa şifreli metin başka makinede
+	// çözülemez (her makinenin master.key'i farklıdır) ve keyring'deki
+	// anahtarlar hiç okunamıyordu. Hedef makine bunları kendi kasasına
+	// yeniden şifreleyerek yazar.
 	for _, p := range cfg.Providers {
-		if ct, _, ok, err := s.App.Store.ProviderSecret(p.ID); err == nil && ok && ct != "keyring" {
-			out.Secrets[p.ID] = ct
+		plain, source, err := s.App.Registry.Secret(p)
+		if err != nil || plain == "" || source == "missing" {
+			continue
 		}
+		out.ProviderKeys[p.ID] = plain
 	}
 	people, err := s.App.Store.ListPeople()
 	if err != nil {
@@ -126,6 +139,17 @@ func (s *Server) importConfig(w http.ResponseWriter, r *http.Request, sc session
 	}
 
 	restoredSecrets := 0
+	// Yeni biçim: düz anahtarlar hedef makinenin kendi kasasına/keyring'ine
+	// yeniden yazılır. Böylece yedek başka bir makinede de çalışır.
+	for id, plain := range body.Payload.ProviderKeys {
+		if plain == "" {
+			continue
+		}
+		if _, err := s.App.Registry.SetSecret(id, plain); err == nil {
+			restoredSecrets++
+		}
+	}
+	// Eski biçim: aynı makinede alınmış kasa şifreli metin.
 	for id, ct := range body.Payload.Secrets {
 		if ct == "" {
 			continue
