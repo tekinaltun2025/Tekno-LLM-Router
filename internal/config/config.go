@@ -620,16 +620,18 @@ func (c *Config) ensureToolCaps() {
 		if k != "custom" && k != "openai" && k != "google" && k != "dashscope" && k != "openrouter" {
 			continue
 		}
-		has := false
-		for _, cp := range m.Capabilities {
-			if cp == "tools" {
-				has = true
-				break
+		for _, want := range []string{"tools", "thinking", "caching"} {
+			has := false
+			for _, cp := range m.Capabilities {
+				if cp == want {
+					has = true
+					break
+				}
 			}
-		}
-		if !has {
-			m.Capabilities = append(m.Capabilities, "tools")
-			change = true
+			if !has {
+				m.Capabilities = append(m.Capabilities, want)
+				change = true
+			}
 		}
 	}
 	if change {
