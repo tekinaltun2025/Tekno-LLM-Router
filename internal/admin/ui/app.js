@@ -636,7 +636,7 @@ async function renderRouting() {
     state.selectedRoute = routes.length ? routes[0].name : "";
   }
   const selected = routes.find((r) => r.name === state.selectedRoute) || null;
-  const validName = (name) => /^[A-Za-z0-9._-]{1,40}$/.test(name);
+  const validName = (name) => /^[\p{L}\p{N}._·& -]{1,40}$/u.test(name) && name.trim() === name;
 
   const persistRoutes = async (next, select) => {
     try {
@@ -779,6 +779,13 @@ async function renderRouting() {
     ids[j] = tmp;
     await persistRoutes(routes.map((r) => r.name === selected.name ? { name: r.name, models: ids } : r), selected.name);
   };
+  const moveToTop = async (idx) => {
+    if (!selected || idx === 0) return;
+    const ids = selected.models.slice();
+    const [item] = ids.splice(idx, 1);
+    ids.unshift(item);
+    await persistRoutes(routes.map((r) => r.name === selected.name ? { name: r.name, models: ids } : r), selected.name);
+  };
   const removeAt = async (idx) => {
     if (!selected) return;
     const ids = selected.models.filter((_, i) => i !== idx);
@@ -797,6 +804,7 @@ async function renderRouting() {
           h("span", { class: "ri-price mono", text: priceText(m) }),
           active ? null : tag(t("disabled"), "warn"),
           h("span", { class: "ri-actions" },
+            h("button", { class: "ghost small", title: t("move_top"), text: "⤒", disabled: idx === 0, onclick: () => moveToTop(idx) }),
             h("button", { class: "ghost small", text: "↑", disabled: idx === 0, onclick: () => move(idx, -1) }),
             h("button", { class: "ghost small", text: "↓", disabled: idx === selected.models.length - 1, onclick: () => move(idx, 1) }),
             h("button", { class: "ghost small", style: "color:var(--bad)", text: t("remove"), onclick: () => removeAt(idx) })));
