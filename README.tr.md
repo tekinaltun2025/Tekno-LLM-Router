@@ -6,6 +6,28 @@ Tek makinede çalışan, uygulamalarınızın bağlandığı tek bir API ucu ve 
 
 Ekranda para bütçesi veya maliyet hesabı gösterilmez; yalnız kullanım ve kalan limitler görünür.
 
+## Ekran görüntüleri
+
+Temiz bir demo örneğinden alınmış gerçek ekran görüntüleri (kişisel veri yok).
+
+### Genel bakış — bağlantı bilgileri, tek tıkla API anahtarı, kullanım kartları
+![Genel bakış](docs/screenshots/genel-bakis.png)
+
+### Sağlayıcılar — model kontrolü, yenileme zamanlaması, kompakt kartlar
+![Sağlayıcılar](docs/screenshots/saglayicilar.png)
+
+### Yönlendirme — kendi grupların, yetenek ve ücret etiketli model ağacı
+![Yönlendirme](docs/screenshots/yonlendirme.png)
+
+### Limitler — sağlayıcı başına istek/token limitleri
+![Limitler](docs/screenshots/limitler.png)
+
+### Ayarlar — özellikler ve tam yapılandırma dışa/içe aktarma
+![Ayarlar](docs/screenshots/ayarlar.png)
+
+### Mobil görünüm
+<img src="docs/screenshots/mobil.png" width="320" alt="Mobil görünüm">
+
 ## Durum
 
 | Aşama | Kapsam | Durum |

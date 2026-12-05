@@ -6,6 +6,28 @@ The UI never shows money budgets or cost calculations; only usage and remaining 
 
 **Türkçe doküman: [README.tr.md](README.tr.md)**
 
+## Screenshots
+
+Real screenshots from a clean demo instance (no personal data).
+
+### Overview — connection info, one-click API key, usage cards
+![Overview](docs/screenshots/genel-bakis.png)
+
+### Providers — model check, refresh schedule, compact provider cards
+![Providers](docs/screenshots/saglayicilar.png)
+
+### Routing — your own route groups, provider tree with capability and price labels
+![Routing](docs/screenshots/yonlendirme.png)
+
+### Limits — per-provider request/token limits
+![Limits](docs/screenshots/limitler.png)
+
+### Settings — features and full configuration export/import
+![Settings](docs/screenshots/ayarlar.png)
+
+### Mobile layout
+<img src="docs/screenshots/mobil.png" width="320" alt="Mobile layout">
+
 ## Status
 
 | Stage | Scope | Status |
