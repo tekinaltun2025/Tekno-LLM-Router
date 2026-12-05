@@ -329,7 +329,7 @@ func (s *Scanner) Add(id string) (string, error) {
 		cfg.Providers = append(cfg.Providers, p)
 		for _, mid := range c.Models {
 			cfg.Models = append(cfg.Models, core.Model{
-				ID: providerID + "/" + mid, ProviderID: providerID, UpstreamID: mid,
+				ID: cfg.UniqueModelID(providerID, mid), ProviderID: providerID, UpstreamID: mid,
 				DisplayName: mid + " (free)", ContextWindow: 128000, MaxOutput: 8192,
 				Capabilities: []string{core.CapText, core.CapTools}, Quality: core.TierEconomy,
 				Speed: "normal", Enabled: false, SourceURL: c.SourceURL, VerifiedAt: c.VerifiedAt,

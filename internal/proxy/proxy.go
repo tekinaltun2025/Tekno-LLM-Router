@@ -418,9 +418,9 @@ func (p *Proxy) models(w http.ResponseWriter, r *http.Request, requireAuth bool)
 		if len(pr.Person.AllowedModels) > 0 && !contains(pr.Person.AllowedModels, m.ID) {
 			continue
 		}
-		// "anthropic/claude-sonnet-5-5" biçimi zaten m.ID.
+		// Tek kanonik kimlik: "sağlayıcı/model". Upstream kimlikleri yalnız
+		// istek çözümlemesinde kullanılır; listede tekrar eden kopya üretmez.
 		add(m.ID, providerName[m.ProviderID])
-		add(m.UpstreamID, providerName[m.ProviderID])
 	}
 	WriteJSON(w, 200, map[string]any{"object": "list", "data": data})
 }
@@ -472,7 +472,6 @@ func (p *Proxy) geminiModels(w http.ResponseWriter, r *http.Request, requireAuth
 			display = name + " · " + m.DisplayName
 		}
 		add(m.ID, display, "Provider: "+name)
-		add(m.UpstreamID, display, "Provider: "+name)
 	}
 	WriteJSON(w, 200, map[string]any{"models": out})
 }
