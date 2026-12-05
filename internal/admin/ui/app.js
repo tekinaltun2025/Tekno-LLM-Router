@@ -1,0 +1,1584 @@
+"use strict";
+
+const state = {
+  me: null, cfg: null, csrf: "", lang: "tr", section: "overview",
+  overview: null, providers: [], models: [], routing: null, people: [],
+  invites: null, freebies: null, share: null, providerMoreOpen: false,
+  providerOpen: {}, addProviderOpen: false, selectedRoute: "", routingAdvancedOpen: false,
+  autoDiscoverTried: new Set(), providerTreeOpen: {}, checkTimer: null
+};
+
+const $ = (sel) => document.querySelector(sel);
+
+function t(key) {
+  const d = (window.I18N && window.I18N[state.lang]) || {};
+  return d[key] || (window.I18N && window.I18N.tr[key]) || key;
+}
+
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null) continue;
+      if (k === "class") el.className = v;
+      else if (k === "text") el.textContent = v;
+      else if (k === "value") el.value = v;
+      else if (k === "checked") el.checked = !!v;
+      else if (k === "selected" || k === "disabled" || k === "readonly" || k === "multiple" || k === "hidden") { if (v) el.setAttribute(k, ""); }
+      else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v);
+    }
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    el.appendChild(typeof c === "string" || typeof c === "number" ? document.createTextNode(String(c)) : c);
+  }
+  return el;
+}
+
+function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+function pct(v) { return (Number(v || 0) * 100).toFixed(1) + "%"; }
+function when(v) { if (!v) return "—"; const d = new Date(v); return isNaN(d) ? String(v) : d.toLocaleString(state.lang === "tr" ? "tr-TR" : "en-US"); }
+function dur(v) { return v ? (v >= 1000 ? (v / 1000).toFixed(1) + "s" : v + "ms") : "—"; }
+function safeURL(u) { try { const x = new URL(u); return (x.protocol === "https:" || x.protocol === "http:") ? u : "#"; } catch (_) { return "#"; } }
+function tag(text, cls) { return h("span", { class: "tag " + (cls || ""), text }); }
+
+let toastTimer = null;
+function toast(msg, kind) {
+  const el = $("#toast");
+  el.textContent = msg;
+  el.className = "toast " + (kind || "");
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 5000);
+}
+
+async function api(path, method, body) {
+  const opts = { method: method || "GET", headers: {}, credentials: "same-origin" };
+  if (body !== undefined) {
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  if (method && method !== "GET" && state.csrf) opts.headers["X-Admin-CSRF"] = state.csrf;
+  const res = await fetch(path, opts);
+  let data = null;
+  const txt = await res.text();
+  if (txt) { try { data = JSON.parse(txt); } catch (_) { data = { raw: txt }; } }
+  if (res.status === 401 && !path.endsWith("/login")) {
+    showLogin();
+    throw new Error("login required");
+  }
+  if (!res.ok) {
+    const msg = (data && (data.error || data.message)) || res.statusText || t("error_generic");
+    throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+  }
+  return data;
+}
+
+function applyStaticI18n() {
+  document.documentElement.lang = state.lang;
+  document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
+}
+
+function showLogin() {
+  $("#app").hidden = true;
+  $("#login").hidden = false;
+  $("#password").focus();
+}
+function showApp() {
+  $("#login").hidden = true;
+  $("#app").hidden = false;
+}
+
+async function boot() {
+  applyStaticI18n();
+  try {
+    state.me = await api("/admin/api/me");
+  } catch (_) { showLogin(); return; }
+  state.csrf = state.me.csrf;
+  state.lang = state.me.language || "tr";
+  $("#version").textContent = "v" + state.me.version;
+  applyStaticI18n();
+  $("#lang-toggle").textContent = state.lang === "tr" ? "EN" : "TR";
+  showApp();
+  if (state.me.consent_accepted === false) showConsent();
+  setupNav();
+  connectEvents();
+  await go(state.section);
+}
+
+function showConsent() {
+  const btn = h("button", { text: t("consent_accept"), onclick: async () => {
+    try {
+      await api("/admin/api/settings", "PUT", { consent: true });
+      state.me.consent_accepted = true;
+      closeModal();
+      toast(t("ok"), "ok");
+    } catch (e) { toast(e.message, "bad"); }
+  }});
+  openModal(t("consent_title"), h("div", { class: "stack" },
+    h("p", { text: t("consent_body") }),
+    h("div", { class: "row end" }, btn)));
+}
+
+function setupNav() {
+  document.querySelectorAll("#nav button").forEach((b) => {
+    b.addEventListener("click", () => go(b.dataset.section));
+  });
+  $("#logout").addEventListener("click", async () => {
+    try { await api("/admin/api/logout", "POST", {}); } catch (_) {}
+    state.me = null; state.csrf = ""; showLogin();
+  });
+  $("#lang-toggle").addEventListener("click", async () => {
+    const next = state.lang === "tr" ? "en" : "tr";
+    try {
+      await api("/admin/api/settings", "PUT", { language: next });
+      state.lang = next;
+      applyStaticI18n();
+      $("#lang-toggle").textContent = next === "tr" ? "EN" : "TR";
+      document.querySelectorAll("#nav button").forEach((b) => b.dataset.i18n && (b.textContent = t(b.dataset.i18n)));
+      await go(state.section);
+    } catch (e) { toast(e.message, "bad"); }
+  });
+  $("#kill-share").addEventListener("click", async () => {
+    if (!confirm(t("confirm_kill"))) return;
+    try { await api("/admin/api/sharing/kill", "POST", {}); toast(t("ok"), "ok"); await go("sharing"); }
+    catch (e) { toast(e.message, "bad"); }
+  });
+}
+
+async function go(section) {
+  state.section = section;
+  document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.section === section));
+  const map = {
+    overview: "nav_overview", providers: "nav_providers", routing: "nav_routing",
+    requests: "nav_requests", limits: "nav_limits", sharing: "nav_sharing",
+    freebies: "nav_freebies", playground: "nav_playground", settings: "nav_settings"
+  };
+  $("#section-title").textContent = t(map[section] || "nav_overview");
+  const content = $("#content");
+  clear(content);
+  content.appendChild(h("p", { class: "muted", text: t("loading") }));
+  try {
+    if (section === "overview") await renderOverview();
+    else if (section === "providers") await renderProviders();
+    else if (section === "routing") await renderRouting();
+    else if (section === "requests") await renderRequests();
+    else if (section === "limits") await renderLimits();
+    else if (section === "sharing") await renderSharing();
+    else if (section === "freebies") await renderFreebies();
+    else if (section === "playground") await renderPlayground();
+    else if (section === "settings") await renderSettings();
+  } catch (e) {
+    if (e.message !== "login required") {
+      clear(content);
+      content.appendChild(h("div", { class: "empty", text: e.message }));
+    }
+  }
+}
+
+function setContent(...nodes) {
+  const content = $("#content");
+  clear(content);
+  nodes.flat().forEach((n) => n && content.appendChild(n));
+}
+
+function stat(label, value, sub) {
+  return h("div", { class: "card stat" },
+    h("div", { class: "label", text: label }),
+    h("div", { class: "value", text: value }),
+    sub ? h("div", { class: "sub", text: sub }) : null);
+}
+
+function updateChrome(ov) {
+  if (!ov) return;
+  const today = ov.today || {};
+  const pill = $("#usage-pill");
+  pill.textContent = t("today") + ": " + (today.requests || 0) + " " + t("requests") + " · " + (today.tokens || 0) + " " + t("tokens");
+  pill.className = "pill";
+  const strip = $("#share-strip");
+  if (ov.sharing && ov.sharing.mode !== "off") {
+    strip.hidden = false;
+    const hosts = (ov.sharing.public_hosts || []).join(", ");
+    $("#share-strip-text").textContent = ov.sharing.mode + (hosts ? " · " + hosts : "") + (ov.sharing.tls ? " · TLS" : "");
+  } else {
+    strip.hidden = true;
+  }
+}
+
+
+async function renderOverview() {
+  const ov = await api("/admin/api/overview");
+  state.overview = ov;
+  updateChrome(ov);
+  const limData = await api("/admin/api/limits").catch(() => ({ providers: [] }));
+  const today = ov.today || {};
+  const urls = ov.urls || {};
+  const copyBtn = (text) => h("button", { class: "ghost small", text: t("copy"), onclick: async () => {
+    try { await navigator.clipboard.writeText(text); toast(t("copied"), "ok"); } catch (_) {}
+  }});
+  const adminURL = urls.admin || state.me.admin_base;
+  const clientURL = urls.client_api || (state.me.api_base + "/v1");
+  const peopleData = await api("/admin/api/people").catch(() => ({ people: [] }));
+  const appKeys = (peopleData.people || []).filter((p) => p.kind === "app" && !p.disabled);
+  const usedNames = new Set(appKeys.map((p) => p.name));
+  let nextNumber = 1;
+  while (usedNames.has("API " + nextNumber)) nextNumber += 1;
+  const nameInput = h("input", { value: "API " + nextNumber, placeholder: t("api_name_placeholder"), style: "max-width:260px" });
+  const apiRows = appKeys.map((p) => h("tr", {},
+    h("td", { text: p.name }),
+    h("td", { class: "mono", text: p.key_prefix + "…" }),
+    h("td", { text: p.last_used ? when(p.last_used) : "—" }),
+    h("td", {}, h("button", { class: "ghost small", style: "color:var(--bad)", text: t("delete"), onclick: () => deleteApiKey(p.id) }))));
+  const apiTable = appKeys.length
+    ? h("div", { class: "table-wrap", style: "margin-top:8px" }, h("table", {},
+        h("thead", {}, h("tr", {}, [t("name"), t("key_prefix"), t("last_used"), ""].map((x) => h("th", { text: x })))),
+        h("tbody", {}, apiRows)))
+    : h("div", { class: "empty", style: "margin-top:8px", text: t("no_api_keys") });
+  const connCard = h("div", { class: "card" },
+    h("h3", { text: t("connection_info") }),
+    h("div", { class: "grid two", style: "margin-top:10px" },
+      field(t("router_admin_url"), h("div", { class: "keyrow" }, h("div", { class: "mono", style: "flex:1", text: adminURL }), copyBtn(adminURL))),
+      field(t("client_api_url"), h("div", { class: "keyrow" }, h("div", { class: "mono", style: "flex:1", text: clientURL }), copyBtn(clientURL)))),
+    h("p", { class: "hint", style: "margin-top:8px", text: urls.public_api ? t("public_api_note") : urls.lan_api ? t("lan_api_note") : t("local_only_note") }),
+    h("div", { class: "sep" }),
+    h("h3", { text: t("api_keys") }),
+    h("div", { class: "row", style: "margin-top:8px" },
+      nameInput,
+      h("button", { text: t("generate_api"), onclick: () => quickShare(nameInput.value) })),
+    h("p", { class: "hint", text: (ov.sharing && ov.sharing.mode !== "off") ? t("api_keys_hint") : t("quick_share_hint") }),
+    apiTable);
+  const okRate = today.requests ? (today.ok / today.requests * 100).toFixed(1) + "%" : "—";
+  const cards = h("div", { class: "grid four" },
+    stat(t("today") + " " + t("requests"), String(today.requests || 0), t("completed") + ": " + (today.ok || 0)),
+    stat(t("today") + " " + t("tokens"), String(today.tokens || 0), "cache read: " + (today.cache_read_tokens || 0)),
+    stat(t("success_rate"), okRate, t("error") + ": " + (today.errors || 0)),
+    stat(t("cache"), pct(ov.cache_ratio), (ov.cache_samples || 0) + " " + t("requests")),
+    stat(t("month") + " " + t("requests"), String((ov.month || {}).requests || 0), t("tokens") + ": " + ((ov.month || {}).tokens || 0)),
+    stat(t("people"), String(ov.people || 0), ov.sharing.mode),
+    stat(t("avg"), dur(today.avg_duration_ms), t("completed") + ": " + (today.ok || 0)),
+    stat(t("limit_status"), t("open_limits"), t("limit_note_short"))
+  );
+  const providerTable = simpleTable([t("provider"), t("requests"), t("tokens"), t("error")],
+    (ov.by_provider || []).map((r) => [r.key, r.requests, r.tokens, r.errors]));
+  const modelTable = simpleTable([t("model"), t("requests"), t("tokens"), t("cache")],
+    (ov.by_model || []).slice(0, 8).map((r) => [r.key, r.requests, r.tokens, r.cache_read_tokens]));
+  const taskTable = simpleTable([t("task"), t("requests"), t("tokens"), t("error")],
+    (ov.by_task || []).map((r) => [r.key, r.requests, r.tokens, r.errors]));
+  const recent = simpleTable([t("time"), t("status"), t("person"), t("model"), t("tokens"), t("duration"), t("reason")],
+    (ov.recent || []).slice(0, 12).map((r) => [
+      when(r.ts), statusTag(r.status), r.person_name || "owner", r.model,
+      (r.usage.input_tokens + r.usage.output_tokens + r.usage.cache_write_tokens + r.usage.cache_read_tokens),
+      dur(r.duration_ms), h("span", { class: "truncate", text: r.reason, title: r.reason })
+    ]), (i) => openRequest((ov.recent || [])[i].id));
+  const healthRows = (ov.health || []).map((x) => [x.model_id, x.consecutive_failures, x.disabled_until ? when(x.disabled_until) : "—", x.last_error]);
+  const limitRows = (limData.providers || []).filter((r) => r.provider.enabled).slice(0, 8).map((r) => {
+    const p = r.provider, u = r.usage || {}, api = (r.api_reported && r.api_reported.payload) || {};
+    const remReq = api.requests_remaining !== undefined ? api.requests_remaining : (p.rate_limit_rpd ? Math.max(0, p.rate_limit_rpd - (u.requests_day || 0)) : "—");
+    const remTok = api.tokens_remaining !== undefined ? api.tokens_remaining : (p.rate_limit_tpd ? Math.max(0, p.rate_limit_tpd - (u.tokens_day || 0)) : "—");
+    return [p.name, remReq, remTok, u.requests_day || 0, u.tokens_day || 0, api.requests_reset || api.tokens_reset || "—"];
+  });
+  setContent(
+    connCard,
+    cards,
+    h("div", { class: "grid three", style: "margin-top:14px" },
+      h("div", { class: "card" }, h("h3", { text: t("provider") }), providerTable),
+      h("div", { class: "card" }, h("h3", { text: t("model") }), modelTable),
+      h("div", { class: "card" }, h("h3", { text: t("task") }), taskTable)),
+    h("div", { class: "grid two", style: "margin-top:14px" },
+      h("div", { class: "card" }, h("h3", { text: t("health") }), simpleTable([t("model"), "Fail", t("disabled_until"), t("last_error")], healthRows)),
+      h("div", { class: "card" }, h("h3", { text: t("remaining_limits") }),
+        h("p", { class: "hint", text: t("claude_note") }),
+        simpleTable([t("provider"), t("remaining_requests"), t("remaining_tokens"), t("requests_day"), t("tokens_day"), t("reset")], limitRows),
+        h("button", { style: "margin-top:8px", text: t("open_limits"), onclick: () => go("limits") }))),
+    h("div", { class: "card", style: "margin-top:14px" },
+      h("div", { class: "row between" }, h("h3", { text: t("nav_requests") }), h("button", { class: "ghost small", text: t("refresh"), onclick: () => go("overview") })),
+      recent)
+  );
+}
+
+async function deleteApiKey(id) {
+  if (!confirm(t("confirm_delete_api"))) return;
+  try {
+    await api("/admin/api/people/" + encodeURIComponent(id), "DELETE");
+    toast(t("ok"), "ok");
+    await go("overview");
+  } catch (e) { toast(e.message, "bad"); }
+}
+
+async function quickShare(name) {
+  try {
+    const clean = (name || "").trim();
+    const r = await api("/admin/api/quick-share", "POST", clean ? { name: clean } : {});
+    const copyRow = (text) => h("div", { class: "keyrow" },
+      h("div", { class: "mono", style: "flex:1;word-break:break-all", text }),
+      h("button", { class: "ghost small", text: t("copy"), onclick: async () => {
+        try { await navigator.clipboard.writeText(text); toast(t("copied"), "ok"); } catch (_) {}
+      }}));
+    openModal(t("quick_share_title"), h("div", { class: "stack" },
+      h("p", { class: "hint", text: t("quick_share_note") }),
+      h("div", { class: "field" }, h("label", { text: "API URL" }), copyRow(r.base_url)),
+      h("div", { class: "field" }, h("label", { text: t("api_key") }), copyRow(r.api_key)),
+      h("pre", {
+        class: "mono",
+        style: "white-space:pre-wrap;background:#f4f6f8;padding:10px;border-radius:8px",
+        text: `curl ${r.base_url}/chat/completions \\\n  -H "Authorization: Bearer ${r.api_key}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"auto","messages":[{"role":"user","content":"Merhaba"}]}'`
+      })));
+    await go("overview");
+  } catch (e) { toast(e.message, "bad"); }
+}
+
+function statusTag(s) {
+  const map = { ok: "ok", error: "bad", refused: "warn", budget: "warn", cancelled: "", rate_limited: "warn" };
+  return tag(s || "?", map[s] || "");
+}
+
+function simpleTable(headers, rows, onClick) {
+  if (!rows.length) return h("div", { class: "empty", text: t("no_data") });
+  const head = h("tr", {}, headers.map((x) => h("th", { text: x })));
+  const body = h("tbody", {}, rows.map((r, i) => h("tr", {
+    class: onClick ? "clickable" : "",
+    style: onClick ? "cursor:pointer" : "",
+    onclick: onClick ? () => onClick(i) : null
+  }, r.map((c) => h("td", {}, c instanceof Node ? c : String(c === undefined || c === null ? "" : c))))));
+  return h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, head), body));
+}
+
+// --- providers -----------------------------------------------------------
+
+function providerIsConfigured(pv) {
+  const p = (pv && pv.provider) || {};
+  if (!p.base_url) return false;
+  // No key needed (LM Studio and local servers), a key is stored, or the user
+  // filled in a custom provider address. These are the "added" providers.
+  if (p.auth_style === "none" || pv.key_present) return true;
+  return p.kind === "custom";
+}
+
+async function renderProviders() {
+  if (state.checkTimer) { clearInterval(state.checkTimer); state.checkTimer = null; }
+  const data = await api("/admin/api/providers");
+  state.providers = (data.providers || []).map((x) => x);
+  const checkData = await api("/admin/api/models/check").catch(() => ({ check: null, minutes: 0 }));
+  const working = [];
+  const other = [];
+  state.providers.forEach((pv, idx) => (providerIsConfigured(pv) ? working : other).push({ pv, idx }));
+  const cards = working.map(({ pv, idx }) => providerCard(pv, idx, true));
+  const otherCards = other.map(({ pv, idx }) => providerCard(pv, idx, false));
+  const addForm = h("details", {
+      class: "card add-provider",
+      open: state.addProviderOpen || undefined,
+      ontoggle: (e) => { state.addProviderOpen = e.target.open; }
+    },
+    h("summary", { text: t("add_provider") }),
+    h("p", { class: "hint", text: t("custom_hint") }),
+    h("div", { class: "grid three", style: "margin-top:12px" },
+      field(t("name"), h("input", { id: "np-name", placeholder: "My compatible API" })),
+      field(t("base_url"), h("input", { id: "np-base", placeholder: "https://api.example.com/v1" })),
+      field(t("format"), selectEl("np-format", [["openai", "OpenAI compatible"], ["anthropic", "Anthropic compatible"]]))),
+    h("div", { class: "row end", style: "margin-top:10px" },
+      h("label", { class: "switch" }, h("input", { type: "checkbox", id: "np-private" }), t("allow_private")),
+      h("button", { text: t("add"), onclick: addCustomProvider })));
+  const checkText = (c) => {
+    if (!c) return t("check_never");
+    if (c.running) return t("check_running") + " " + c.done + "/" + c.total;
+    return t("check_last") + ": " + (c.finished_at ? when(c.finished_at) : "—") +
+      " · " + t("check_removed") + ": " + (c.removed || 0) + " · " + t("check_failed") + ": " + (c.failed || 0);
+  };
+  const pollCheck = () => {
+    if (state.checkTimer) clearInterval(state.checkTimer);
+    state.checkTimer = setInterval(async () => {
+      if (state.section !== "providers") { clearInterval(state.checkTimer); state.checkTimer = null; return; }
+      try {
+        const d = await api("/admin/api/models/check");
+        const el = document.querySelector("#check-status");
+        if (el) el.textContent = checkText(d.check);
+        if (d.check && !d.check.running) {
+          clearInterval(state.checkTimer); state.checkTimer = null;
+          toast(t("check_done"), "ok");
+          await renderProviders();
+        }
+      } catch (_) { clearInterval(state.checkTimer); state.checkTimer = null; }
+    }, 1500);
+  };
+  const startCheck = async () => {
+    if (!window.confirm(t("check_confirm"))) return;
+    try { await api("/admin/api/models/check", "POST", {}); pollCheck(); }
+    catch (e) { toast(e.message, "bad"); }
+  };
+  const saveSchedule = async () => {
+    const el = document.querySelector("#check-minutes");
+    try {
+      await api("/admin/api/models/check/schedule", "POST", { minutes: Number(el.value || 0) });
+      toast(t("ok"), "ok");
+    } catch (e) { toast(e.message, "bad"); }
+  };
+  const checkCard = h("div", { class: "card" },
+    h("div", { class: "row between" }, h("h3", { text: t("model_check") }),
+      h("button", { text: t("check_models"), onclick: startCheck })),
+    h("p", { class: "hint", text: t("check_hint") }),
+    h("p", { class: "hint", id: "check-status", text: checkText(checkData.check) }),
+    h("div", { class: "row", style: "margin-top:8px" },
+      h("label", { class: "switch" }, h("input", { type: "number", id: "check-minutes", value: checkData.minutes || 0, style: "max-width:90px" }), t("check_interval")),
+      h("button", { class: "small", text: t("save"), onclick: saveSchedule }),
+      h("span", { class: "hint", text: t("check_interval_hint") })));
+  if (checkData.check && checkData.check.running) pollCheck();
+
+  const otherBlock = other.length
+    ? h("details", {
+        class: "provider-more",
+        open: state.providerMoreOpen || undefined,
+        ontoggle: (e) => { state.providerMoreOpen = e.target.open; }
+      },
+      h("summary", { text: t("providers_other") + " (" + other.length + ")" }),
+      h("div", { class: "grid", style: "gap:14px;margin-top:12px" }, ...otherCards))
+    : null;
+  setContent(
+    h("div", { class: "grid", style: "gap:10px" },
+      checkCard,
+      h("p", { class: "hint", text: t("providers_note") }),
+      h("h3", { text: t("providers_working") + (working.length ? " (" + working.length + ")" : "") }),
+      working.length ? null : h("div", { class: "empty", text: t("providers_none_working") }),
+      ...cards,
+      otherBlock,
+      addForm));
+}
+
+function providerCard(pv, idx, showDelete) {
+  const p = pv.provider;
+  const noKey = p.auth_style === "none";
+  const keyLine = noKey
+    ? h("span", { class: "tag ok", text: t("no_key_needed") })
+    : pv.key_present
+      ? h("span", { class: "tag ok", text: pv.key_source + (pv.key_hint ? " · " + pv.key_hint : "") })
+      : h("span", { class: "tag bad", text: t("key_missing") });
+  const keyInput = h("input", { type: "password", placeholder: t("api_key"), autocomplete: "off" });
+  const baseInput = h("input", { value: p.base_url || "" });
+  const envInput = h("input", { value: p.env_var || "", placeholder: p.id === "openai" ? "OPENAI_API_KEY" : p.id === "google" ? "GEMINI_API_KEY" : "" });
+  const serversInput = h("input", { value: (p.servers || []).join(", "), placeholder: "provider-a, provider-b" });
+  const enabled = h("input", { type: "checkbox", checked: p.enabled });
+  const privateBox = h("input", { type: "checkbox", checked: p.allow_private });
+  const status = h("span", { class: "hint" });
+  const persist = async () => {
+    p.base_url = baseInput.value.trim();
+    p.env_var = envInput.value.trim();
+    p.servers = serversInput.value.split(",").map((x) => x.trim()).filter(Boolean);
+    p.enabled = enabled.checked;
+    p.allow_private = privateBox.checked;
+    await api("/admin/api/providers", "PUT", { providers: state.providers.map((x) => x.provider) });
+  };
+  enabled.addEventListener("change", async () => {
+    try { await persist(); toast(t("ok"), "ok"); }
+    catch (e) { enabled.checked = !enabled.checked; toast(e.message, "bad"); }
+  });
+  const saveBtn = h("button", { class: "small", text: t("save"), onclick: async () => {
+    try {
+      await persist();
+      if (p.auth_style !== "none" && keyInput.value.trim()) {
+        await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/key", "POST", { api_key: keyInput.value.trim() });
+        keyInput.value = "";
+      }
+      state.providerOpen[p.id] = true;
+      toast(t("ok"), "ok"); await renderProviders();
+    }
+    catch (e) { toast(e.message, "bad"); }
+  }});
+  const testBtn = h("button", { class: "ghost small", text: t("test"), onclick: async () => {
+    status.textContent = "…"; status.className = "hint";
+    try {
+      const r = await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/test", "POST", {});
+      status.textContent = t("test_result") + ": OK · " + r.latency_ms + "ms" +
+        (r.models_added ? " · " + r.models_added + " " + t("models_added") : "");
+      status.className = "hint ok";
+      if (r.approved) { pv.approved = true; }
+    } catch (e) { status.textContent = t("test_result") + ": " + e.message; status.className = "hint bad"; }
+  }});
+  const saveKey = h("button", { class: "small", text: t("set_key"), onclick: async () => {
+    if (!keyInput.value.trim()) return;
+    try {
+      await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/key", "POST", { api_key: keyInput.value.trim() });
+      keyInput.value = ""; state.providerOpen[p.id] = true; toast(t("key_saved"), "ok"); await renderProviders();
+    } catch (e) { toast(e.message, "bad"); }
+  }});
+  const delKey = h("button", { class: "ghost small", text: t("clear_key"), onclick: async () => {
+    try { await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/key", "DELETE"); await renderProviders(); }
+    catch (e) { toast(e.message, "bad"); }
+  }});
+  const keyRow = p.auth_style === "none"
+    ? h("p", { class: "hint", text: "No API key required for this local provider." })
+    : h("div", { class: "keyrow" }, h("div", { style: "flex:1" }, keyInput), saveKey, delKey);
+  const body = h("div", { class: "provider-body", hidden: !state.providerOpen[p.id] },
+    p.notes ? h("p", { class: "hint", text: p.notes }) : null,
+    h("div", { class: "grid two" },
+      field(t("base_url"), baseInput),
+      field(t("key_env"), envInput)),
+    p.kind === "openrouter" ? field(t("servers"), serversInput) : null,
+    h("div", { class: "grid two", style: "margin-top:10px" },
+      field(t("api_key") + (pv.key_present ? " · " + t("key_stored") : ""), keyRow),
+      field(t("test_result"), h("div", { class: "row" }, testBtn, status))),
+    h("div", { class: "row between", style: "margin-top:8px" },
+      h("div", { class: "row" },
+        h("label", { class: "switch" }, privateBox, t("allow_private")),
+        p.source_url ? h("a", { href: safeURL(p.source_url), target: "_blank", rel: "noreferrer", text: t("source") }) : null,
+        h("span", { class: "hint", text: (p.verified_at ? t("verified_at") + ": " + p.verified_at : "") })),
+      saveBtn));
+  const editBtn = h("button", { class: "ghost small", text: state.providerOpen[p.id] ? t("hide_details") : t("edit_details") });
+  editBtn.addEventListener("click", () => {
+    state.providerOpen[p.id] = !state.providerOpen[p.id];
+    body.hidden = !state.providerOpen[p.id];
+    editBtn.textContent = state.providerOpen[p.id] ? t("hide_details") : t("edit_details");
+  });
+  const delBtn = showDelete
+    ? h("button", { class: "ghost small", style: "color:var(--bad)", text: t("delete"), onclick: async () => {
+        if (!window.confirm(t("confirm_remove_provider"))) return;
+        try {
+          await api("/admin/api/providers/" + encodeURIComponent(p.id), "DELETE");
+          delete state.providerOpen[p.id];
+          toast(t("ok"), "ok"); await renderProviders();
+        } catch (e) { toast(e.message, "bad"); }
+      }})
+    : null;
+  return h("div", { class: "card provider-card" },
+    h("div", { class: "row between provider-head" },
+      h("div", { class: "row" }, h("h3", { text: p.name }), h("span", { class: "tag", text: p.kind }),
+        pv.approved ? tag("approved", "ok") : null, keyLine),
+      h("div", { class: "row" }, h("label", { class: "switch" }, enabled, t("enabled")), delBtn, editBtn)),
+    body);
+}
+
+function field(label, input, hint) {
+  return h("div", { class: "field" }, h("label", { text: label }), input, hint ? h("span", { class: "hint", text: hint }) : null);
+}
+function selectEl(id, options, value) {
+  const s = h("select", { id });
+  options.forEach(([v, label]) => s.appendChild(h("option", { value: v, text: label, selected: value === v })));
+  return s;
+}
+
+async function addCustomProvider() {
+  const name = $("#np-name").value.trim();
+  const base = $("#np-base").value.trim();
+  const format = $("#np-format").value;
+  const priv = $("#np-private").checked;
+  if (!name || !base) { toast(t("error_generic"), "bad"); return; }
+  const id = "custom-" + name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) + "-" + Math.floor(Math.random() * 900 + 100);
+  const p = {
+    id, name, kind: "custom", base_url: base, auth_style: format === "anthropic" ? "x-api-key" : "bearer",
+    openai_base_url: format === "openai" ? base : "", anthropic_base_url: format === "anthropic" ? base : "",
+    enabled: false, allow_private: priv, env_var: "", source_url: base, verified_at: new Date().toISOString().slice(0, 10),
+    notes: "Added from the admin screen. Save, then test the connection, then enable."
+  };
+  const all = state.providers.map((x) => x.provider).concat([p]);
+  try {
+    await api("/admin/api/providers", "PUT", { providers: all });
+    toast(t("ok"), "ok"); await renderProviders();
+  } catch (e) { toast(e.message, "bad"); }
+}
+
+// --- routing -------------------------------------------------------------
+
+async function renderRouting() {
+  const [data, modelsData, provData] = await Promise.all([
+    api("/admin/api/routing"),
+    api("/admin/api/models"),
+    api("/admin/api/providers").catch(() => ({ providers: [] })),
+  ]);
+  const rt = data.routing;
+  state.routing = rt;
+  const models = modelsData.models || [];
+  state.models = models;
+  const providers = (provData.providers || []).map((x) => x.provider);
+  // Modeli olmayan etkin sağlayıcıların listesini bir kez otomatik çek.
+  const emptyEnabled = providers.filter((p) => p.enabled &&
+    !models.some((m) => m.provider_id === p.id) && !state.autoDiscoverTried.has(p.id));
+  if (emptyEnabled.length) {
+    emptyEnabled.forEach((p) => state.autoDiscoverTried.add(p.id));
+    let added = 0;
+    await Promise.all(emptyEnabled.map(async (p) => {
+      try {
+        const r = await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/discover", "POST", {});
+        added += r.added || 0;
+      } catch (_) { /* sağlayıcı /models sunmuyor olabilir */ }
+    }));
+    if (added > 0) { await renderRouting(); return; }
+  }
+  const routes = (rt.routes || []).map((r) => ({ name: r.name, models: (r.models || []).slice(), mode: r.mode || "fallback" }));
+  if (!routes.some((r) => r.name === state.selectedRoute)) {
+    state.selectedRoute = routes.length ? routes[0].name : "";
+  }
+  const selected = routes.find((r) => r.name === state.selectedRoute) || null;
+  const validName = (name) => /^[A-Za-z0-9._-]{1,40}$/.test(name);
+
+  const persistRoutes = async (next, select) => {
+    try {
+      await api("/admin/api/routing", "PUT", Object.assign({}, rt, { routes: next }));
+      if (select !== undefined) state.selectedRoute = select;
+      toast(t("ok"), "ok");
+      await renderRouting();
+    } catch (e) { toast(e.message, "bad"); }
+  };
+
+  const modelLabel = (m) => {
+    let name = m.display_name || m.id;
+    for (const p of providers) {
+      const suffix = " (" + p.name + ")";
+      if (name.endsWith(suffix)) { name = name.slice(0, -suffix.length); break; }
+    }
+    return name;
+  };
+
+  const autoCreateRoutes = async () => {
+    if (!window.confirm(t("auto_routes_confirm"))) return;
+    const enabledProv = new Set(providers.filter((p) => p.enabled).map((p) => p.id));
+    const usable = models.filter((m) => m.enabled && enabledProv.has(m.provider_id));
+    const rank = { "en-iyi": 3, "dengeli": 2, "ekonomik": 1 };
+    const byQuality = (a, b) => (rank[b.quality] || 0) - (rank[a.quality] || 0);
+    const isCode = (m) => /code|coder/i.test(m.id + " " + (m.display_name || ""));
+    const code = usable.filter(isCode);
+    const best = usable.filter((m) => m.quality === "en-iyi");
+    const fast = usable.filter((m) => m.speed === "fast");
+    const chat = usable.filter((m) => !isCode(m) && (m.quality === "dengeli" || m.quality === "ekonomik"));
+    const uniq = (list) => Array.from(new Set(list.map((m) => m.id)));
+    const groups = [
+      ["auto", uniq(usable.slice().sort(byQuality))],
+      ["code", uniq(code.concat(best).sort(byQuality))],
+      ["chat", uniq(chat.sort(byQuality))],
+      ["fast", uniq(fast)],
+      ["best", uniq(best)],
+    ].filter(([, ids]) => ids.length > 0);
+    const next = routes.map((r) => ({ name: r.name, models: r.models.slice(), mode: r.mode || "fallback" }));
+    for (const [name, ids] of groups) {
+      const at = next.findIndex((r) => r.name === name);
+      if (at >= 0) next[at].models = ids;
+      else next.push({ name, models: ids, mode: "fallback" });
+    }
+    await persistRoutes(next, state.selectedRoute || (next.length ? next[0].name : ""));
+  };
+
+  const priceText = (m) => {
+    const p = (m && m.price) || {};
+    const fmtN = (n) => {
+      if (!n) return "0";
+      if (n >= 1) return String(Math.round(n * 100) / 100);
+      return n.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+    };
+    if (!p.input_per_mtok && !p.output_per_mtok) return "—";
+    return "$" + fmtN(p.input_per_mtok) + " / $" + fmtN(p.output_per_mtok);
+  };
+
+  const researchPrices = async () => {
+    if (!window.confirm(t("research_confirm"))) return;
+    try {
+      const r = await api("/admin/api/pricing/research", "POST", {});
+      const extra = (r.errors && r.errors.length) ? " · " + r.errors.length + " hata" : "";
+      toast(t("research_done") + " · " + r.updated + " " + t("models_updated") + extra, "ok");
+      await renderRouting();
+    } catch (e) { toast(e.message, "bad"); }
+  };
+
+  // Yetenek/performans etiketi (kalite kademesi + hız).
+  const capLabel = (m) => {
+    if (!m) return "—";
+    const q = m.quality === "en-iyi" ? t("cap_best") : m.quality === "dengeli" ? t("cap_balanced") : t("cap_economy");
+    if (m.speed === "fast") return q + " · " + t("cap_fast");
+    if (m.speed === "slow") return q + " · " + t("cap_slow_hint");
+    return q;
+  };
+
+  // Maliyet etiketi: ücretsiz / ekonomik / normal / pahalı + en düşük fiyata "en iyi fiyat".
+  const priceAvg = (m) => {
+    const p = (m && m.price) || {};
+    return (Number(p.input_per_mtok || 0) + Number(p.output_per_mtok || 0)) / 2;
+  };
+  const pricedModels = models.filter((m) => m.enabled && priceAvg(m) > 0);
+  const bestAvg = pricedModels.length ? Math.min(...pricedModels.map(priceAvg)) : null;
+  const priceBucket = (m) => {
+    const p = (m && m.price) || {};
+    const inP = Number(p.input_per_mtok || 0);
+    const outP = Number(p.output_per_mtok || 0);
+    const avg = (inP + outP) / 2;
+    const zeroCost = m && (m.provider_id === "claudecode" || m.provider_id === "lmstudio");
+    if (avg === 0) {
+      if (zeroCost) return { key: "free", label: t("price_free_sub"), cls: "ok" };
+      return { key: "free", label: t("price_free"), cls: "ok" };
+    }
+    if (bestAvg !== null && avg === bestAvg) return { key: "best", label: t("price_best"), cls: "ok" };
+    if (avg < 2) return { key: "cheap", label: t("price_cheap"), cls: "ok" };
+    if (avg < 10) return { key: "normal", label: t("price_normal"), cls: "info" };
+    return { key: "expensive", label: t("price_expensive"), cls: "warn" };
+  };
+
+  const chips = routes.map((r) => {
+    const modeSel = selectEl("", [["fallback", t("mode_fallback")], ["round_robin", t("mode_round_robin")], ["random", t("mode_random")]], r.mode || "fallback");
+    modeSel.style.maxWidth = "300px";
+    modeSel.onchange = async () => {
+      await persistRoutes(routes.map((x) => x.name === r.name ? { name: x.name, models: x.models, mode: modeSel.value } : x), r.name);
+    };
+    return h("div", { class: "row between routing-route" + (r.name === state.selectedRoute ? " active" : "") },
+      h("button", { class: (r.name === state.selectedRoute ? "" : "ghost") + " small", text: r.name,
+        onclick: () => { state.selectedRoute = r.name; renderRouting(); } }),
+      modeSel);
+  });
+  const newName = h("input", { placeholder: t("route_name_placeholder"), style: "max-width:220px" });
+  const addRouteBtn = h("button", { text: t("add_route"), onclick: async () => {
+    const name = newName.value.trim();
+    if (!validName(name)) { toast(t("route_name_invalid"), "bad"); return; }
+    if (routes.some((r) => r.name === name)) { toast(t("route_exists"), "bad"); return; }
+    await persistRoutes(routes.concat([{ name, models: [] }]), name);
+  }});
+  const renameBtn = selected ? h("button", { class: "ghost small", text: t("rename"), onclick: async () => {
+    const entered = window.prompt(t("route_new_name"), selected.name);
+    if (entered === null) return;
+    const name = entered.trim();
+    if (!validName(name)) { toast(t("route_name_invalid"), "bad"); return; }
+    if (name !== selected.name && routes.some((r) => r.name === name)) { toast(t("route_exists"), "bad"); return; }
+    await persistRoutes(routes.map((r) => r.name === selected.name ? { name, models: r.models } : r), name);
+  }}) : null;
+  const deleteBtn = selected ? h("button", { class: "ghost small", style: "color:var(--bad)", text: t("delete"), onclick: async () => {
+    if (!window.confirm(t("confirm_delete_route"))) return;
+    const next = routes.filter((r) => r.name !== selected.name);
+    await persistRoutes(next, next.length ? next[0].name : "");
+  }}) : null;
+
+  const move = async (idx, dir) => {
+    if (!selected) return;
+    const j = idx + dir;
+    if (j < 0 || j >= selected.models.length) return;
+    const ids = selected.models.slice();
+    const tmp = ids[idx];
+    ids[idx] = ids[j];
+    ids[j] = tmp;
+    await persistRoutes(routes.map((r) => r.name === selected.name ? { name: r.name, models: ids } : r), selected.name);
+  };
+  const removeAt = async (idx) => {
+    if (!selected) return;
+    const ids = selected.models.filter((_, i) => i !== idx);
+    await persistRoutes(routes.map((r) => r.name === selected.name ? { name: r.name, models: ids } : r), selected.name);
+  };
+  const routeList = selected && selected.models.length
+    ? h("div", { class: "route-list" }, selected.models.map((id, idx) => {
+        const m = models.find((x) => x.id === id);
+        const prov = m ? providers.find((x) => x.id === m.provider_id) : null;
+        const active = !!(m && m.enabled && prov && prov.enabled);
+        return h("div", { class: "route-item" },
+          h("span", { class: "ri-num", text: String(idx + 1) }),
+          h("span", { class: "ri-name", title: m ? m.id : id, text: m ? modelLabel(m) : id }),
+          m ? tag(capLabel(m), "info") : null,
+          priceBucket(m) ? tag(priceBucket(m).label, priceBucket(m).cls) : null,
+          h("span", { class: "ri-price mono", text: priceText(m) }),
+          active ? null : tag(t("disabled"), "warn"),
+          h("span", { class: "ri-actions" },
+            h("button", { class: "ghost small", text: "↑", disabled: idx === 0, onclick: () => move(idx, -1) }),
+            h("button", { class: "ghost small", text: "↓", disabled: idx === selected.models.length - 1, onclick: () => move(idx, 1) }),
+            h("button", { class: "ghost small", style: "color:var(--bad)", text: t("remove"), onclick: () => removeAt(idx) })));
+      }))
+    : h("div", { class: "empty", text: selected ? t("no_route_models") : t("select_route_first") });
+
+  const fetchProviderModels = async (id) => {
+    try {
+      const r = await api("/admin/api/providers/" + encodeURIComponent(id) + "/discover", "POST", {});
+      toast((r.added || 0) + " " + t("models_added"), "ok");
+      await renderRouting();
+    } catch (e) { toast(e.message, "bad"); }
+  };
+  const tree = providers.filter((p) => p.enabled).map((p) => {
+    const ms = models.filter((m) => m.provider_id === p.id && m.enabled);
+    const open = state.providerTreeOpen[p.id] !== false;
+    return h("details", {
+      class: "routing-provider",
+      open: open || undefined,
+      ontoggle: (e) => { state.providerTreeOpen[p.id] = e.target.open; },
+    },
+      h("summary", {},
+        h("span", { class: "rp-head" },
+          h("span", { class: "row" }, h("strong", { text: p.name }), h("span", { class: "tag", text: p.kind })),
+          h("button", { class: "ghost small", text: t("fetch_models"), onclick: (e) => {
+            e.preventDefault(); e.stopPropagation(); fetchProviderModels(p.id);
+          }}))),
+      ms.length ? h("div", { class: "grid", style: "gap:4px;margin-top:6px" }, ms.map((m) => {
+        const already = !!(selected && selected.models.includes(m.id));
+        return h("div", { class: "routing-model" },
+          h("span", { class: "rm-name", title: m.id, text: modelLabel(m) }),
+          tag(capLabel(m), "info"),
+          priceBucket(m) ? tag(priceBucket(m).label, priceBucket(m).cls) : null,
+          h("span", { class: "hint", style: "flex:none", text: priceText(m) }),
+          h("button", {
+            class: "small", text: already ? "✓" : "+",
+            disabled: already || !m.enabled || !p.enabled,
+            title: already ? t("already_added") : t("add_to_route"),
+            onclick: async () => {
+              if (!selected) { toast(t("select_route_first"), "bad"); return; }
+              const ids = selected.models.concat([m.id]);
+              await persistRoutes(routes.map((r) => r.name === selected.name ? { name: r.name, models: ids } : r), selected.name);
+            },
+          }));
+      })) : h("div", { class: "hint", style: "margin-top:6px", text: t("no_provider_models") }));
+  });
+  const treeBox = tree.length
+    ? h("div", { class: "grid", style: "gap:8px;max-height:560px;overflow:auto;padding-right:4px" }, tree)
+    : h("div", { class: "empty", text: t("no_data") });
+
+  // --- Gelişmiş: eski 5x3 tablo -------------------------------------------
+  const modelOpts = [["", "—"]].concat(models.map((m) => [m.id, m.id + " · " + m.display_name + " (" + m.quality + ")"]));
+  const rows = [];
+  data.tasks.forEach((task) => {
+    data.tiers.forEach((tier) => {
+      const rule = (rt.rules || []).find((r) => r.task === task && r.tier === tier) || { primary: "", effort: "medium", fallbacks: [] };
+      const primary = selectEl("", modelOpts, rule.primary);
+      const effort = selectEl("", [["low", "low"], ["medium", "medium"], ["high", "high"]], rule.effort);
+      const fallbacks = h("input", { value: (rule.fallbacks || []).join(", "), placeholder: "model-a, model-b" });
+      primary.dataset.task = task; primary.dataset.tier = tier; primary.dataset.kind = "primary";
+      effort.dataset.task = task; effort.dataset.tier = tier; effort.dataset.kind = "effort";
+      fallbacks.dataset.task = task; fallbacks.dataset.tier = tier; fallbacks.dataset.kind = "fallbacks";
+      rows.push(h("tr", {}, h("td", { text: task }), h("td", { text: tier }), h("td", {}, primary), h("td", {}, effort), h("td", {}, fallbacks)));
+    });
+  });
+  const table = h("div", { class: "table-wrap" }, h("table", {},
+    h("thead", {}, h("tr", {}, [t("task"), t("tier"), t("primary"), t("effort"), t("fallbacks")].map((x) => h("th", { text: x })))),
+    h("tbody", {}, rows)));
+  const idleMin = h("input", { type: "number", value: rt.idle_minutes || 45 });
+  const maxFb = h("input", { type: "number", value: rt.max_fallbacks || 4 });
+  const sensitiveLocal = h("input", { type: "checkbox", checked: !!rt.sensitive_only_local });
+  const allowModels = h("input", { value: (rt.allow_models || []).join(", "), placeholder: "boş = tümü" });
+  const denyModels = h("input", { value: (rt.deny_models || []).join(", "), placeholder: "model-a, model-b" });
+  const saveBtn = h("button", { text: t("save_routing"), onclick: async () => {
+    const rules = [];
+    document.querySelectorAll('#content [data-kind="primary"]').forEach((el) => {
+      const task = el.dataset.task, tier = el.dataset.tier;
+      const eff = document.querySelector('#content [data-kind="effort"][data-task="' + task + '"][data-tier="' + tier + '"]');
+      const fb = document.querySelector('#content [data-kind="fallbacks"][data-task="' + task + '"][data-tier="' + tier + '"]');
+      rules.push({ task, tier, primary: el.value, effort: eff.value,
+        fallbacks: fb.value.split(",").map((x) => x.trim()).filter(Boolean) });
+    });
+    try { await api("/admin/api/routing", "PUT", Object.assign({}, rt, {
+      rules, idle_minutes: Number(idleMin.value),
+      max_fallbacks: Number(maxFb.value),
+      sensitive_only_local: sensitiveLocal.checked,
+      allow_models: allowModels.value.split(",").map((x) => x.trim()).filter(Boolean),
+      deny_models: denyModels.value.split(",").map((x) => x.trim()).filter(Boolean),
+      routes }));
+      toast(t("ok"), "ok"); } catch (e) { toast(e.message, "bad"); }
+  }});
+
+  const mrows = models.map((m) => {
+    const src = h("input", { value: m.source_url || "", style: "min-width:260px" });
+    const ver = h("input", { value: m.verified_at || "", style: "width:110px" });
+    const en = h("input", { type: "checkbox", checked: m.enabled });
+    [src, ver, en].forEach((x) => { x.dataset.model = m.id; });
+    src.dataset.f = "src"; ver.dataset.f = "ver"; en.dataset.f = "en";
+    return h("tr", {}, h("td", { class: "mono", text: m.id }), h("td", { text: m.quality }),
+      h("td", { text: m.context_window }), h("td", {}, src), h("td", {}, ver),
+      h("td", {}, m.stale ? tag(t("stale"), "warn") : tag("OK", "ok")), h("td", {}, en));
+  });
+  const saveModels = h("button", { text: t("save_models"), onclick: async () => {
+    const next = state.models.map((m) => {
+      const get = (f) => document.querySelector('[data-model="' + m.id + '"][data-f="' + f + '"]');
+      m.source_url = get("src").value.trim();
+      m.verified_at = get("ver").value.trim();
+      m.enabled = get("en").checked;
+      return m;
+    });
+    try { await api("/admin/api/models", "PUT", { models: next }); toast(t("ok"), "ok"); await renderRouting(); }
+    catch (e) { toast(e.message, "bad"); }
+  }});
+
+  const advanced = h("details", {
+    class: "card provider-more",
+    open: state.routingAdvancedOpen || undefined,
+    ontoggle: (e) => { state.routingAdvancedOpen = e.target.open; },
+  },
+    h("summary", { text: t("advanced_routing") }),
+    h("div", { class: "row between", style: "margin-top:10px" }, h("p", { class: "hint", text: t("routing_hint") }), saveBtn),
+    h("p", { class: "hint", text: t("rule_table_note") }),
+    h("div", { class: "grid four", style: "margin-top:12px" },
+      field(t("idle_minutes") || "Oturum boşta (dk)", idleMin),
+      field("Azami yedek", maxFb)),
+    h("div", { class: "grid two", style: "margin-top:8px" }, field("Global izin listesi", allowModels), field("Global yasak listesi", denyModels)),
+    h("div", { class: "row", style: "margin-top:8px" }, h("label", { class: "switch" }, sensitiveLocal, "Hassas işler yalnız yerel")),
+    h("div", { style: "margin-top:12px" }, table),
+    h("div", { style: "margin-top:16px" },
+      h("div", { class: "row between" }, h("h3", { text: t("nav_providers") + " / " + t("model") }), saveModels),
+      h("p", { class: "hint", text: t("models_note") }),
+      h("div", { class: "table-wrap", style: "margin-top:10px" },
+        h("table", {}, h("thead", {}, h("tr", {}, [t("model"), t("quality"), t("context"), t("source"), t("verified_at"), t("stale"), t("enabled")].map((x) => h("th", { text: x })))),
+          h("tbody", {}, mrows)))));
+
+  setContent(
+    h("div", { class: "card" },
+      h("div", { class: "row between" }, h("h3", { text: t("routes") })),
+      h("p", { class: "hint", text: t("routes_hint") }),
+      h("div", { class: "row", style: "margin-top:10px" },
+        newName,
+        addRouteBtn,
+        h("button", { class: "ghost small", text: t("auto_create_routes"), onclick: autoCreateRoutes }),
+        h("button", { class: "ghost small", text: t("research_prices"), onclick: researchPrices })),
+      h("div", { class: "grid", style: "gap:6px;margin-top:10px" },
+        chips.length ? chips : h("div", { class: "hint", text: t("no_routes") })),
+      selected ? h("div", { class: "row", style: "margin-top:10px" },
+        h("span", { class: "hint", text: t("selected_route") + ":" }),
+        h("strong", { text: selected.name }),
+        renameBtn, deleteBtn) : null),
+    h("div", { class: "grid two", style: "margin-top:14px" },
+      h("div", { class: "card" },
+        h("h3", { text: t("route_models") }),
+        h("p", { class: "hint", text: t("route_models_hint") }),
+        routeList),
+      h("div", { class: "card" },
+        h("h3", { text: t("model_tree") }),
+        h("p", { class: "hint", text: t("model_tree_hint") }),
+        treeBox)),
+    advanced);
+}
+
+// --- requests ------------------------------------------------------------
+
+async function renderRequests() {
+  const days = 7;
+  const data = await api("/admin/api/requests?limit=150&days=" + days);
+  const rows = (data.requests || []).map((r) => [
+    when(r.ts), statusTag(r.status), r.person_name || "owner", r.task, r.provider, r.model,
+    (r.usage.input_tokens + r.usage.output_tokens + r.usage.cache_write_tokens + r.usage.cache_read_tokens),
+    r.cache_hit ? tag(t("cache_hit"), "ok") : "—", dur(r.duration_ms),
+    h("span", { class: "truncate", title: r.reason, text: r.reason })
+  ]);
+  setContent(
+    h("div", { class: "card" },
+      h("div", { class: "row between" }, h("h3", { text: t("nav_requests") }),
+        h("button", { class: "ghost small", text: t("refresh"), onclick: () => go("requests") })),
+      h("p", { class: "hint", text: "Son 7 gün · her deneme ayrı kayıtta" }),
+      simpleTable([t("time"), t("status"), t("person"), t("task"), t("provider"), t("model"), t("tokens"), t("cache"), t("duration"), t("reason")],
+        rows, (i) => openRequest((data.requests || [])[i].id)))
+  );
+}
+
+async function openRequest(id) {
+  const data = await api("/admin/api/requests/" + encodeURIComponent(id));
+  const r = data.request;
+  const kv = h("dl", { class: "kv" });
+  const add = (k, v) => { kv.appendChild(h("dt", { text: k })); kv.appendChild(h("dd", {}, v instanceof Node ? v : String(v))); };
+  add("ID", h("span", { class: "mono", text: r.id }));
+  add(t("time"), when(r.ts));
+  add(t("status"), statusTag(r.status) + " · HTTP " + r.http_status);
+  add(t("person"), (r.person_name || "owner") + (r.person_id ? " (" + r.person_id + ")" : ""));
+  add(t("session"), r.session_id || "—");
+  add(t("task") + " / " + t("tier") + " / " + t("effort"), r.task + " / " + r.tier + " / " + r.effort);
+  add(t("provider") + " / " + t("model"), r.provider + " / " + r.model);
+  add(t("rule"), r.rule + (r.manual ? " · " + t("manual") : ""));
+  add(t("reason"), r.reason);
+  add(t("tokens"), "in " + r.usage.input_tokens + " · out " + r.usage.output_tokens + " · cache write " + r.usage.cache_write_tokens + " · cache read " + r.usage.cache_read_tokens);
+  add(t("duration"), dur(r.duration_ms) + " · " + r.attempts + " " + t("attempts"));
+  add(t("error"), r.error || "—");
+  const attempts = (data.attempts || []).length
+    ? h("div", { class: "table-wrap" }, h("table", {},
+        h("thead", {}, h("tr", {}, [t("attempt"), t("provider"), t("model"), t("status"), t("tokens"), t("duration"), t("error_class"), t("error")].map((x) => h("th", { text: x })))),
+        h("tbody", {}, (data.attempts || []).map((a) => h("tr", {},
+          h("td", { text: when(a.TS || a.ts) }), h("td", { text: a.Provider || a.provider }), h("td", { text: a.Model || a.model }),
+          h("td", { text: a.OK || a.ok ? t("ok") : t("error") }), h("td", { text: ((a.Usage||a.usage||{}).input_tokens||0) + ((a.Usage||a.usage||{}).output_tokens||0) + ((a.Usage||a.usage||{}).cache_write_tokens||0) + ((a.Usage||a.usage||{}).cache_read_tokens||0) }),
+          h("td", { text: dur(a.DurationMS || a.duration_ms) }), h("td", { text: a.ErrorClass || a.error_class }), h("td", { text: a.Error || a.error }))))))
+    : h("div", { class: "empty", text: t("no_attempts") });
+  const contentBtn = data.content_available ? h("button", { class: "ghost small", text: t("view_content"), onclick: async () => {
+    try {
+      const c = await api("/admin/api/requests/" + encodeURIComponent(id) + "/content");
+      openModal(t("content"), h("pre", { class: "mono", text: JSON.stringify(c, null, 2), style: "white-space:pre-wrap" }));
+    } catch (e) { toast(e.message, "bad"); }
+  }}) : null;
+  openModal(t("request_detail"), h("div", { class: "stack" }, kv, h("div", { class: "row" }, contentBtn), h("h3", { text: t("attempts") }), attempts));
+}
+
+async function renderLimits() {
+  const data = await api("/admin/api/limits");
+  const save = h("button", { text: t("save_limits"), onclick: async () => {
+    const providers = [];
+    document.querySelectorAll("[data-lim-provider]").forEach((card) => {
+      const id = card.dataset.limProvider;
+      const val = (f) => Number(card.querySelector('[data-lf="' + f + '"]').value || 0);
+      providers.push({ id, rate_limit_rpm: val("rpm"), rate_limit_rpd: val("rpd"),
+        rate_limit_tpm: val("tpm"), rate_limit_tpd: val("tpd"),
+        monthly_token_quota: val("monthly"), max_concurrency: val("conc") });
+    });
+    const people = [];
+    document.querySelectorAll("[data-lim-person]").forEach((card) => {
+      const id = card.dataset.limPerson;
+      const val = (f) => Number(card.querySelector('[data-pf="' + f + '"]').value || 0);
+      people.push({ id, daily_requests: val("dreq"), monthly_requests: val("mreq"),
+        daily_tokens: val("dtok"), monthly_tokens: val("mtok") });
+    });
+    try { await api("/admin/api/limits", "PUT", { providers, people }); toast(t("ok"), "ok"); await renderLimits(); }
+    catch (e) { toast(e.message, "bad"); }
+  }});
+  const providers = (data.providers || []).filter((row) => row.provider.enabled).map((row) => {
+    const p = row.provider, u = row.usage || {};
+    const api = (row.api_reported && row.api_reported.payload) || {};
+    const inp = (f, v, w) => { const x = h("input", { type: "number", value: v || 0, style: "width:" + (w || 95) + "px" }); x.dataset.lf = f; return x; };
+    return h("div", { class: "card", "data-lim-provider": p.id },
+      h("div", { class: "row between" },
+        h("div", { class: "row" }, h("h3", { text: p.name }), tag(p.kind, ""), p.enabled ? tag(t("enabled"), "ok") : tag(t("disabled"), "")),
+        h("span", { class: "hint", text: api.source ? t("api_reported") + ": " + api.source : t("local_usage") })),
+      h("div", { class: "grid four", style: "margin-top:8px" },
+        stat(t("requests_min"), String(u.requests_minute || 0)),
+        stat(t("requests_day"), String(u.requests_day || 0)),
+        stat(t("tokens_day"), String(u.tokens_day || 0)),
+        stat(t("tokens_month_short"), String(u.tokens_month || 0))),
+      (api.requests_remaining || api.tokens_remaining || api.requests_limit || api.tokens_limit) ? h("div", { class: "grid four", style: "margin-top:8px" },
+        stat(t("remaining_requests"), api.requests_remaining || "—", "limit: " + (api.requests_limit || "—")),
+        stat(t("remaining_tokens"), api.tokens_remaining || "—", "limit: " + (api.tokens_limit || "—")),
+        stat("Reset (req)", api.requests_reset || "—", ""),
+        stat("Reset (token)", api.tokens_reset || "—", "")) : null,
+      h("div", { class: "grid four", style: "margin-top:12px" },
+        field("RPM", inp("rpm", p.rate_limit_rpm)),
+        field("RPD", inp("rpd", p.rate_limit_rpd)),
+        field("TPM", inp("tpm", p.rate_limit_tpm)),
+        field("TPD", inp("tpd", p.rate_limit_tpd)),
+        field(t("monthly_tokens_short"), inp("monthly", p.monthly_token_quota, 120)),
+        field(t("concurrency"), inp("conc", p.max_concurrency)),
+        h("div", { class: "hint", text: "0 = " + t("no_limit") })));
+  });
+  const people = (data.people || []).map((row) => {
+    const p = row.person, u = row.usage || {};
+    const inp = (f, v) => { const x = h("input", { type: "number", value: v || 0, style: "width:110px" }); x.dataset.pf = f; return x; };
+    return h("div", { class: "card", "data-lim-person": p.id },
+      h("div", { class: "row between" }, h("h3", { text: p.name }), tag(p.kind, "")),
+      h("div", { class: "grid four", style: "margin-top:8px" },
+        stat(t("requests_day"), String(u.requests_day || 0)),
+        stat(t("requests_month"), String(u.requests_month || 0)),
+        stat(t("tokens_day"), String(u.tokens_day || 0)),
+        stat(t("monthly_tokens_short"), String(u.tokens_month || 0))),
+      h("div", { class: "grid four", style: "margin-top:12px" },
+        field(t("daily_requests"), inp("dreq", p.daily_requests)),
+        field(t("monthly_requests"), inp("mreq", p.monthly_requests)),
+        field(t("daily_tokens"), inp("dtok", p.daily_tokens)),
+        field(t("monthly_tokens"), inp("mtok", p.monthly_tokens)),
+        h("div", { class: "hint", text: "0 = " + t("no_limit") })));
+  });
+  setContent(
+    h("div", { class: "card" },
+      h("div", { class: "row between" }, h("h3", { text: t("nav_limits") }), save),
+      h("p", { class: "hint", text: t("limit_note") }),
+      h("p", { class: "hint", text: t("claude_note") })),
+    h("div", { class: "card", style: "margin-top:14px" }, h("h3", { text: t("provider_limits") }), h("div", { class: "grid", style: "gap:12px;margin-top:10px" }, providers)),
+    h("div", { class: "card", style: "margin-top:14px" }, h("h3", { text: t("person_limits") }), h("div", { class: "grid", style: "gap:12px;margin-top:10px" }, people))
+  );
+}
+
+// --- sharing -------------------------------------------------------------
+
+async function renderSharing() {
+  const data = await api("/admin/api/sharing");
+  state.share = data;
+  const sh = data.sharing;
+  const mode = selectEl("", [["off", t("off")], ["network", t("network")], ["internet", t("internet")]], sh.mode);
+  const iface = h("select", {});
+  iface.appendChild(h("option", { value: "", text: "—" }));
+  (data.interfaces || []).forEach((i) => iface.appendChild(h("option", { value: i.name, text: i.name + " · " + i.addresses.join(", "), selected: i.name === sh.interface })));
+  const cidrs = h("input", { value: (sh.allowed_cidrs || []).join(", "), placeholder: "192.168.1.0/24" });
+  const hosts = h("input", { value: (sh.public_hosts || []).join(", "), placeholder: "router.example.com" });
+  const autoOff = h("input", { type: "number", value: sh.auto_off_minutes });
+  const tls = h("input", { type: "checkbox", checked: sh.tls_enabled });
+  const cert = h("input", { value: sh.tls_cert_file || "", placeholder: "/path/cert.pem" });
+  const key = h("input", { value: sh.tls_key_file || "", placeholder: "/path/key.pem" });
+  const tunProv = selectEl("", [["none", "none"], ["tailscale", "Tailscale Serve"], ["cloudflare", "Cloudflare Tunnel"], ["custom", "Custom"]], sh.tunnel.provider);
+  const tunHost = h("input", { value: sh.tunnel.public_host || "", placeholder: "router.tailnet.ts.net" });
+  const tunIdent = h("input", { type: "checkbox", checked: sh.tunnel.require_identity });
+  const save = h("button", { text: t("save_sharing"), onclick: async () => {
+    if (mode.value !== "off" && !confirm(t("confirm") + ": " + mode.value + "?")) return;
+    try {
+      await api("/admin/api/sharing", "PUT", {
+        mode: mode.value, interface: iface.value,
+        allowed_cidrs: cidrs.value.split(",").map((x) => x.trim()).filter(Boolean),
+        public_hosts: hosts.value.split(",").map((x) => x.trim()).filter(Boolean),
+        tls_enabled: tls.checked, tls_cert_file: cert.value.trim(), tls_key_file: key.value.trim(),
+        auto_off_minutes: Number(autoOff.value), max_people: sh.max_people,
+        tunnel: { provider: tunProv.value, public_host: tunHost.value.trim(), require_identity: tunIdent.checked, listener_port: sh.tunnel.listener_port }
+      });
+      toast(t("ok"), "ok"); await go("sharing");
+    } catch (e) { toast(e.message, "bad"); }
+  }});
+  const people = await api("/admin/api/people");
+  state.people = people.people || [];
+  const prow = state.people.map((p) => h("tr", {},
+    h("td", { text: p.name }), h("td", { text: p.kind }), h("td", { class: "mono", text: p.key_prefix + "…" }),
+    h("td", { text: (p.allowed_models || []).join(", ") || "all" }),
+    h("td", { text: (p.usage?.requests_day || 0) + " / " + (p.daily_requests || "∞") }),
+    h("td", { text: (p.usage?.tokens_day || 0) + " / " + (p.daily_tokens || "∞") }),
+    h("td", { text: p.disabled ? tag(t("disabled"), "bad") : p.expires_at && new Date(p.expires_at) < new Date() ? tag("expired", "bad") : tag(t("enabled"), "ok") }),
+    h("td", { text: p.rate_limit_per_min || "—" }), h("td", { text: p.last_used ? when(p.last_used) : "—" }),
+    h("td", {}, h("div", { class: "row" },
+      h("button", { class: "ghost small", text: t("invite"), onclick: () => createInvite(p.id) }),
+      h("button", { class: "ghost small", text: t("reset_key"), onclick: () => resetKey(p.id) }),
+      h("button", { class: "danger small", text: t("revoke"), onclick: () => revokePerson(p.id) })))));
+  const peopleTable = state.people.length ? h("div", { class: "table-wrap" }, h("table", {},
+    h("thead", {}, h("tr", {}, [t("name"), t("kind"), t("key_prefix"), t("allowed_models"), t("request_limit"), t("token_limit"), t("status"), t("rate_limit"), t("last_used"), ""].map((x) => h("th", { text: x })))),
+    h("tbody", {}, prow))) : h("div", { class: "empty", text: t("no_people") });
+
+  const inv = await api("/admin/api/invites");
+  state.invites = inv;
+  const pairingRows = (inv.pairings || []).map((p) => h("tr", {},
+    h("td", { text: p.DeviceName || p.device_name || p.ID || p.id }), h("td", { text: p.Status || p.status }),
+    h("td", { text: (p.CreatedAt || p.created_at) ? when(p.CreatedAt || p.created_at) : "—" }),
+    h("td", {}, h("div", { class: "row" },
+      h("button", { class: "small", text: t("approve"), onclick: () => approvePairing(p.ID || p.id) }),
+      h("button", { class: "ghost small", text: t("deny"), onclick: () => denyPairing(p.ID || p.id) })))));
+  const pairTable = (inv.pairings || []).length ? h("div", { class: "table-wrap" }, h("table", {},
+    h("thead", {}, h("tr", {}, ["device", t("status"), t("time"), ""].map((x) => h("th", { text: x })))),
+    h("tbody", {}, pairingRows))) : h("div", { class: "empty", text: t("no_data") });
+
+  setContent(
+    h("div", { class: "card" },
+      h("h3", { text: t("nav_sharing") }),
+      h("p", { class: "hint", text: t("sharing_warning") }),
+      h("div", { class: "grid three", style: "margin-top:12px" },
+        field(t("sharing_mode"), mode), field(t("interface"), iface), field(t("auto_off"), autoOff),
+        field(t("allowed_cidrs"), cidrs), field(t("public_hosts"), hosts)),
+      h("div", { class: "row", style: "margin-top:10px" }, h("label", { class: "switch" }, tls, t("tls"))),
+      tls.checked ? h("div", { class: "grid two" }, field("Cert", cert), field("Key", key)) : null,
+      h("div", { class: "grid three", style: "margin-top:10px" },
+        field(t("tunnel_provider"), tunProv), field(t("tunnel_host"), tunHost)),
+      h("div", { class: "row", style: "margin-top:8px" }, h("label", { class: "switch" }, tunIdent, t("tunnel_identity"))),
+      h("div", { class: "row end", style: "margin-top:12px" },
+        h("button", { class: "danger", text: t("kill_all"), onclick: async () => {
+          if (!confirm(t("confirm_kill"))) return;
+          try { await api("/admin/api/sharing/kill", "POST", {}); await go("sharing"); } catch (e) { toast(e.message, "bad"); }
+        }}), save)),
+    h("div", { class: "card", style: "margin-top:14px" },
+      h("div", { class: "row between" }, h("h3", { text: t("people") }), h("button", { text: t("add_person"), onclick: addPersonModal })),
+      h("p", { class: "hint", text: data.active_people + " aktif anahtar · H2: anahtarsız paylaşım açılamaz" }),
+      h("div", { style: "margin-top:10px" }, peopleTable)),
+    h("div", { class: "grid two", style: "margin-top:14px" },
+      h("div", { class: "card" }, h("h3", { text: t("pairings") }), h("p", { class: "hint", text: t("invite_hint") }), pairTable),
+      h("div", { class: "card" }, h("h3", { text: t("invite") }),
+        h("p", { class: "hint", text: "Kişi satırındaki 'Davet oluştur' düğmesini kullanın." }),
+        h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, [t("person"), t("status"), t("time")].map((x) => h("th", { text: x })))),
+          h("tbody", {}, (inv.invites || []).map((x) => h("tr", {}, h("td", { text: x.name || x.person_id }), h("td", { text: x.used ? tag("used", "") : tag("open", "ok") }), h("td", { text: when(x.expires_at) }))))))))
+  );
+}
+
+async function revokePerson(id) {
+  if (!confirm(t("revoke") + "?")) return;
+  try { await api("/admin/api/people/" + encodeURIComponent(id), "DELETE"); await go("sharing"); }
+  catch (e) { toast(e.message, "bad"); }
+}
+async function resetKey(id) {
+  if (!confirm(t("reset_key") + "?")) return;
+  try {
+    const r = await api("/admin/api/people/" + encodeURIComponent(id) + "/reset-key", "POST", {});
+    openModal(t("key_once"), keyReveal(r.api_key));
+    await go("sharing");
+  } catch (e) { toast(e.message, "bad"); }
+}
+async function approvePairing(id) {
+  try { await api("/admin/api/pairings/" + encodeURIComponent(id) + "/approve", "POST", {}); toast(t("ok"), "ok"); await go("sharing"); }
+  catch (e) { toast(e.message, "bad"); }
+}
+async function denyPairing(id) {
+  try { await api("/admin/api/pairings/" + encodeURIComponent(id) + "/deny", "POST", {}); await go("sharing"); }
+  catch (e) { toast(e.message, "bad"); }
+}
+
+function keyReveal(key) {
+  const box = h("div", { class: "stack" },
+    h("p", { class: "hint", text: t("key_once") }),
+    h("pre", { class: "mono", text: key, style: "white-space:pre-wrap;background:#f4f6f8;padding:10px;border-radius:8px" }),
+    h("button", { text: t("copy"), onclick: async () => { try { await navigator.clipboard.writeText(key); toast(t("copied"), "ok"); } catch (_) {} } }));
+  return box;
+}
+
+function addPersonModal() {
+  const name = h("input", { placeholder: "Ada" });
+  const kind = selectEl("", [["person", "person"], ["app", "app"]], "person");
+  const dailyReq = h("input", { type: "number", value: "0", placeholder: "0 = sınırsız" });
+  const monthlyReq = h("input", { type: "number", value: "0", placeholder: "0 = sınırsız" });
+  const dailyTok = h("input", { type: "number", value: "0", placeholder: "0 = sınırsız" });
+  const monthlyTok = h("input", { type: "number", value: "0", placeholder: "0 = sınırsız" });
+  const rate = h("input", { type: "number", value: "60" });
+  const conc = h("input", { type: "number", value: "4" });
+  const expiry = h("input", { type: "number", value: "30" });
+  const models = h("input", { placeholder: "boş = tümü" });
+  const submit = h("button", { text: t("add"), onclick: async () => {
+    try {
+      const r = await api("/admin/api/people", "POST", { name: name.value.trim(), kind: kind.value,
+        daily_requests: Number(dailyReq.value), monthly_requests: Number(monthlyReq.value),
+        daily_tokens: Number(dailyTok.value), monthly_tokens: Number(monthlyTok.value),
+        rate_limit_per_min: Number(rate.value),
+        max_concurrency: Number(conc.value), expires_in_days: Number(expiry.value),
+        allowed_models: models.value.split(",").map((x) => x.trim()).filter(Boolean) });
+      closeModal();
+      openModal(t("key_once"), keyReveal(r.api_key));
+      await go("sharing");
+    } catch (e) { toast(e.message, "bad"); }
+  }});
+  openModal(t("add_person"), h("div", { class: "stack" },
+    field(t("name"), name), field(t("kind"), kind),
+    field(t("daily_requests"), dailyReq), field(t("monthly_requests"), monthlyReq),
+    field(t("daily_tokens"), dailyTok), field(t("monthly_tokens"), monthlyTok),
+    field(t("rate_limit"), rate), field(t("concurrency"), conc), field(t("expires_days"), expiry),
+    field(t("allowed_models"), models), h("div", { class: "row end" }, submit)));
+}
+
+async function createInvite(personID) {
+  try {
+    const r = await api("/admin/api/invites", "POST", { person_id: personID, ttl_minutes: 15 });
+    openModal(t("invite"), h("div", { class: "stack" },
+      h("p", { class: "hint", text: t("invite_hint") }),
+      h("pre", { class: "mono", text: r.link + "\n\n" + r.command, style: "white-space:pre-wrap;background:#f4f6f8;padding:10px;border-radius:8px" }),
+      h("p", { class: "hint", text: t("expires_at") || "15 dk" })));
+  } catch (e) { toast(e.message, "bad"); }
+}
+
+// --- freebies ------------------------------------------------------------
+
+async function renderFreebies() {
+  const data = await api("/admin/api/freebies");
+  state.freebies = data;
+  const results = h("div", { class: "grid", style: "gap:14px" });
+  const addBtn = h("button", { text: t("add_selected"), disabled: true, onclick: async () => {
+    const ids = Array.from(results.querySelectorAll(".cand-check:checked")).map((x) => x.value);
+    if (!ids.length) return;
+    try {
+      const r = await api("/admin/api/freebies/add", "POST", { ids });
+      const ok = Object.entries(r.results || {}).filter(([, v]) => !String(v).startsWith("error")).length;
+      toast(ok + " " + t("added"), "ok");
+      ids.forEach((id) => {
+        const box = results.querySelector('.cand-check[value="' + id + '"]');
+        if (box) {
+          box.checked = false; box.disabled = true;
+          const card = box.closest('.card');
+          if (card && !card.querySelector('.added-tag')) card.appendChild(h("div", { class: "row", style: "margin-top:8px" }, tag(t("added"), "ok")));
+        }
+      });
+      addBtn.disabled = true;
+      addBtn.textContent = t("add_selected");
+    } catch (e) { toast(e.message, "bad"); }
+  }});
+  const runSearch = async () => {
+    clear(results);
+    results.appendChild(h("p", { class: "muted", text: t("searching_internet") }));
+    try {
+      const r = await api("/admin/api/freebies/search", "POST", {});
+      clear(results);
+      if (r.warning) results.appendChild(h("div", { class: "card" }, h("p", { class: "hint warn", text: r.warning })));
+      const cands = r.candidates || [];
+      if (!cands.length) {
+        results.appendChild(h("div", { class: "empty", text: t("search_no_results") }));
+        return;
+      }
+      const official = cands.filter((c) => c.kind !== "reference" && c.trust_class === "addable");
+      const refs = cands.filter((c) => c.kind === "reference");
+      if (official.length) {
+        results.appendChild(h("h3", { text: t("official_results") }));
+        official.forEach((c) => results.appendChild(searchResultCard(c, results, addBtn)));
+      }
+      if (refs.length) {
+        results.appendChild(h("h3", { text: t("internet_results") }));
+        refs.forEach((c) => results.appendChild(referenceCard(c)));
+      }
+    } catch (e) {
+      clear(results);
+      results.appendChild(h("div", { class: "empty", text: e.message }));
+    }
+  };
+  const searchBtn = h("button", { text: t("search_button"), onclick: runSearch });
+  const quotaRows = Object.entries(data.quota || {}).map(([pid, q]) => [pid, q.enabled ? t("enabled") : t("disabled"),
+    q.minute_remaining, q.day_remaining, q.trains_on_data ? tag(t("free_trains"), "warn") : tag(t("free_no_train"), "ok")]);
+  setContent(
+    h("div", { class: "card" },
+      h("h3", { text: t("nav_freebies") }),
+      h("p", { class: "hint", text: t("search_only_hint") }),
+      h("div", { class: "row between", style: "margin-top:12px" },
+        h("div", { class: "row" }, searchBtn, h("span", { class: "hint", text: t("search_no_menu") })),
+        addBtn)),
+    results,
+    h("div", { class: "card", style: "margin-top:14px" }, h("h3", { text: t("quota") }),
+      quotaRows.length ? simpleTable([t("provider"), t("status"), t("quota_minute"), t("quota_day"), t("trains_on_data")], quotaRows) : h("div", { class: "empty", text: t("no_data") }))
+  );
+}
+
+function searchResultCard(c, results, addBtn) {
+  const addable = c.trust_class === "addable" && c.kind !== "reference";
+  const box = addable ? h("input", { type: "checkbox", class: "cand-check", value: c.id }) : null;
+  const selectLabel = addable ? h("label", { class: "switch" }, box, t("select")) : tag(c.source_name || t("reference"), "info");
+  if (box) {
+    box.addEventListener("change", () => {
+      addBtn.textContent = t("add_selected") + " (" + results.querySelectorAll(".cand-check:checked").length + ")";
+      addBtn.disabled = results.querySelectorAll(".cand-check:checked").length === 0;
+    });
+  }
+  const rows = [];
+  if (c.api_base) rows.push(h("dt", { text: "API" }), h("dd", { class: "mono", text: c.api_base }));
+  if (c.signup_url) rows.push(h("dt", { text: t("signup") }), h("dd", {}, h("a", { href: safeURL(c.signup_url), target: "_blank", rel: "noreferrer", text: c.signup_url })));
+  if ((c.models || []).length) rows.push(h("dt", { text: t("model") }), h("dd", {}, c.models.join(", ")));
+  if (c.free_rpm || c.free_rpd) rows.push(h("dt", { text: t("quota") }), h("dd", { text: (c.free_rpm || "—") + " rpm / " + (c.free_rpd || "—") + " rpd" }));
+  if (c.terms_note) rows.push(h("dt", { text: t("notes") }), h("dd", { text: c.terms_note }));
+  if (c.snippet) rows.push(h("dt", { text: t("summary") }), h("dd", { text: c.snippet }));
+  if (c.source_url) rows.push(h("dt", { text: t("source") }), h("dd", {}, h("a", { href: safeURL(c.source_url), target: "_blank", rel: "noreferrer", text: c.source_url }), c.verified_at ? " · " + c.verified_at : ""));
+  return h("div", { class: "card" },
+    h("div", { class: "row between" },
+      h("div", { class: "row" }, h("h3", { text: c.name }),
+        addable ? tag(t("trust_addable"), "ok") : tag(t("reference"), "info"),
+        c.trains_on_data ? tag(t("free_trains"), "warn") : null),
+      selectLabel),
+    h("p", { class: "hint", text: c.trust_reason }),
+    h("dl", { class: "kv", style: "margin-top:10px" }, rows)
+  );
+}
+
+function referenceCard(c) {
+  return h("div", { class: "card" },
+    h("div", { class: "row between" },
+      h("div", { class: "row" }, h("h3", { text: c.name }), tag(c.source_name || t("reference"), "info")),
+      h("a", { href: safeURL(c.source_url), target: "_blank", rel: "noreferrer", text: t("open") })),
+    c.snippet ? h("p", { class: "hint", text: c.snippet }) : null,
+    h("p", { class: "hint", text: c.trust_reason }));
+}
+
+function freebieCard(c) {
+  const cls = c.trust_class === "addable" ? "ok" : c.trust_class === "blocked" ? "bad" : "warn";
+  const label = c.trust_class === "addable" ? t("trust_addable") : c.trust_class === "blocked" ? t("trust_blocked") : t("trust_unknown");
+  return h("div", { class: "card" },
+    h("div", { class: "row between" },
+      h("div", { class: "row" }, h("h3", { text: c.name }), tag(label, cls), c.card_required ? tag("card", "warn") : null),
+      h("div", { class: "row" },
+        h("button", { class: "ghost small", text: t("block"), onclick: () => blockFreebie(c.id) }),
+        h("button", { class: "small", text: t("add_to_providers"), disabled: c.trust_class !== "addable" || c.status === "blocked", onclick: () => addFreebie(c.id) }))),
+    h("p", { class: "hint", text: c.trust_reason }),
+    h("dl", { class: "kv", style: "margin-top:10px" },
+      h("dt", { text: "API" }), h("dd", { class: "mono", text: c.api_base }),
+      h("dt", { text: t("signup") }), h("dd", {}, c.signup_url ? h("a", { href: safeURL(c.signup_url), target: "_blank", rel: "noreferrer", text: c.signup_url }) : "—"),
+      h("dt", { text: t("model") }), h("dd", {}, (c.models || []).join(", ") || "—"),
+      h("dt", { text: t("quota") }), h("dd", { text: (c.free_rpm || "—") + " rpm / " + (c.free_rpd || "—") + " rpd" }),
+      h("dt", { text: t("trains_on_data") }), h("dd", {}, c.trains_on_data ? tag(t("free_trains"), "warn") : tag(t("free_no_train"), "ok")),
+      h("dt", { text: t("notes") || "Not" }), h("dd", { text: c.terms_note || "—" }),
+      h("dt", { text: t("source") }), h("dd", {}, h("a", { href: safeURL(c.source_url), target: "_blank", rel: "noreferrer", text: c.source_url }), " · " + c.verified_at))
+  );
+}
+
+async function addFreebie(id) {
+  try { const r = await api("/admin/api/freebies/" + encodeURIComponent(id) + "/add", "POST", {});
+    toast(r.next, "ok"); await go("providers"); }
+  catch (e) { toast(e.message, "bad"); }
+}
+async function blockFreebie(id) {
+  try { await api("/admin/api/freebies/" + encodeURIComponent(id) + "/block", "POST", {}); await go("freebies"); }
+  catch (e) { toast(e.message, "bad"); }
+}
+
+// --- playground ----------------------------------------------------------
+
+async function renderPlayground() {
+  const fmt = selectEl("", [["openai", "OpenAI Chat Completions"], ["anthropic", "Anthropic Messages"]], "openai");
+  const body = h("textarea", { spellcheck: "false" });
+  body.value = JSON.stringify({ model: "auto", messages: [{ role: "user", content: "Merhaba, kısaca kendini tanıt." }], max_tokens: 256 }, null, 2);
+  const model = h("input", { placeholder: "auto / auto/ekonomik / model id" });
+  const task = selectEl("", [["", "—"], ["default", "default"], ["background", "background"], ["deep", "deep"], ["long_context", "long_context"], ["web_search", "web_search"]], "");
+  const tier = selectEl("", [["", "—"], ["ekonomik", "ekonomik"], ["dengeli", "dengeli"], ["en-iyi", "en-iyi"]], "");
+  const sensitive = h("input", { type: "checkbox" });
+  const out = h("div", { class: "stack" });
+  const run = h("button", { text: t("dry_run"), onclick: async () => {
+    clear(out);
+    out.appendChild(h("p", { class: "muted", text: t("loading") }));
+    try {
+      let parsed;
+      try { parsed = JSON.parse(body.value); } catch (e) { throw new Error("body JSON: " + e.message); }
+      const r = await api("/admin/api/playground", "POST", { format: fmt.value, body: parsed,
+        model: model.value.trim(), task: task.value, tier: tier.value, sensitive: sensitive.checked });
+      clear(out);
+      const d = r.decision, m = r.model;
+      out.appendChild(h("div", { class: "grid two" },
+        h("div", { class: "card" },
+          h("h3", { text: t("decision") }),
+          h("dl", { class: "kv" },
+            h("dt", { text: t("task") }), h("dd", { text: d.task }),
+            h("dt", { text: t("tier") }), h("dd", { text: d.tier }),
+            h("dt", { text: t("effort") }), h("dd", { text: d.effort }),
+            h("dt", { text: t("model") }), h("dd", { text: d.model_id + " → " + d.upstream_id }),
+            h("dt", { text: t("provider") }), h("dd", { text: d.provider }),
+            h("dt", { text: t("rule") }), h("dd", { text: d.rule }),
+            h("dt", { text: t("reason") }), h("dd", { text: d.reason }),
+            h("dt", { text: t("pinned") }), h("dd", { text: d.pinned ? t("ok") : "—" }),
+            h("dt", { text: t("manual") }), h("dd", { text: d.manual ? t("ok") : "—" }))),
+        h("div", { class: "card" },
+          h("h3", { text: t("usage_estimate") }),
+          h("dl", { class: "kv" },
+            h("dt", { text: t("input") }), h("dd", { text: d.estimate.input_tokens }),
+            h("dt", { text: t("output") }), h("dd", { text: d.estimate.output_tokens }),
+            h("dt", { text: t("context") }), h("dd", { text: m ? m.context_window : "—" }),
+            h("dt", { text: t("limit_status") }), h("dd", { text: t("limit_note_short") })),
+          m ? h("p", { class: "hint", text: m.display_name + " · " + (m.quality || "") + " · " + (m.context_window || "") }) : null)));
+      if ((d.warnings || []).length) {
+        out.appendChild(h("div", { class: "card" }, h("h3", { text: t("warnings") }), h("ul", {}, d.warnings.map((w) => h("li", { text: w })))));
+      }
+    } catch (e) { clear(out); out.appendChild(h("div", { class: "empty", text: e.message })); }
+  }});
+  setContent(
+    h("div", { class: "card" },
+      h("h3", { text: t("nav_playground") }),
+      h("p", { class: "hint", text: t("playground_hint") }),
+      h("div", { class: "grid four", style: "margin-top:10px" }, field(t("format"), fmt), field(t("model"), model), field(t("task"), task), field(t("tier"), tier)),
+      h("div", { class: "row", style: "margin-top:10px" }, h("label", { class: "switch" }, sensitive, t("sensitive")), run),
+      field(t("body"), body)),
+    h("div", { style: "margin-top:14px" }, out)
+  );
+}
+
+// --- settings ------------------------------------------------------------
+
+async function renderSettings() {
+  const cfg = await api("/admin/api/config");
+  state.cfg = cfg;
+  const lang = selectEl("", [["tr", "Türkçe"], ["en", "English"]], cfg.language);
+  const ret = h("input", { type: "number", value: cfg.logging.retention_days });
+  const contentOn = h("input", { type: "checkbox", checked: cfg.logging.content_opt_in });
+  const contentMin = h("input", { type: "number", value: cfg.logging.content_minutes });
+  const features = {};
+  const featureDefs = [
+    ["response_cache", "feature_cache"], ["cache_markers", "feature_markers"], ["health_checks", "feature_health"],
+    ["trim_tool_output", "feature_trim"], ["short_replies", "feature_short"], ["patience_mode", "feature_patience"],
+    ["quality_signals", "feature_quality"], ["free_discovery", "feature_free"], ["local_first", "feature_local"],
+    ["classifier", "feature_classifier"]
+  ];
+  const featureBox = h("div", { class: "checklist" }, featureDefs.map(([k, label]) => {
+    features[k] = h("input", { type: "checkbox", checked: cfg.features[k] });
+    return h("label", { class: "checkline" }, features[k], t(label));
+  }));
+  const save = h("button", { text: t("save_settings"), onclick: async () => {
+    const f = {};
+    Object.entries(features).forEach(([k, el]) => { f[k] = el.checked; });
+    try {
+      await api("/admin/api/settings", "PUT", { language: lang.value,
+        logging: { retention_days: Number(ret.value), content_opt_in: contentOn.checked, content_minutes: Number(contentMin.value) },
+        features: f });
+      state.lang = lang.value; applyStaticI18n(); await go("settings"); toast(t("ok"), "ok");
+    } catch (e) { toast(e.message, "bad"); }
+  }});
+
+  const importMode = selectEl("", [["merge", t("import_merge")], ["replace", t("import_replace")]], "merge");
+  importMode.style.maxWidth = "320px";
+  const cfgFile = h("input", { type: "file", accept: ".json,application/json" });
+  const doExport = () => {
+    const a = document.createElement("a");
+    a.href = "/admin/api/config/export";
+    a.download = "";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+  const doImport = async () => {
+    const f = cfgFile.files && cfgFile.files[0];
+    if (!f) { toast(t("import_pick_file"), "bad"); return; }
+    if (importMode.value === "replace" && !window.confirm(t("import_replace_confirm"))) return;
+    try {
+      const payload = JSON.parse(await f.text());
+      const r = await api("/admin/api/config/import", "POST", { mode: importMode.value, payload });
+      toast(t("import_done") + " · " + r.providers + " " + t("providers").toLowerCase() + " · " + r.people + " " + t("people").toLowerCase(), "ok");
+      cfgFile.value = "";
+      await go("settings");
+    } catch (e) { toast(e.message, "bad"); }
+  };
+  const backupCard = h("div", { class: "card", style: "margin-top:14px" },
+    h("h3", { text: t("backup_title") }),
+    h("p", { class: "hint", text: t("backup_hint") }),
+    h("div", { class: "row", style: "margin-top:10px" },
+      h("button", { text: t("export_config"), onclick: doExport })),
+    h("div", { class: "sep" }),
+    h("h4", { text: t("import_config") }),
+    h("p", { class: "hint", text: t("import_hint") }),
+    h("div", { class: "row", style: "margin-top:8px" }, importMode, cfgFile,
+      h("button", { class: "ghost", text: t("import_run"), onclick: doImport })));
+
+  const versions = await api("/admin/api/rules/versions");
+  const versionTable = (versions.versions || []).length ? h("div", { class: "table-wrap" }, h("table", {},
+    h("thead", {}, h("tr", {}, ["ID", t("time"), t("notes") || "Not", ""].map((x) => h("th", { text: x })))),
+    h("tbody", {}, (versions.versions || []).map((v) => h("tr", {}, h("td", { text: v.id }), h("td", { text: when(v.created_at) }),
+      h("td", { text: v.note || "—" }), h("td", {}, h("button", { class: "ghost small", text: t("rollback"), onclick: () => rollback(v.id) }))))))) : h("div", { class: "empty", text: t("no_versions") });
+  const fileInput = h("input", { type: "file", accept: ".json,application/json" });
+  const importBtn = h("button", { class: "ghost small", text: t("rules_import"), onclick: async () => {
+    const f = fileInput.files && fileInput.files[0];
+    if (!f) return;
+    try {
+      const txt = await f.text();
+      const obj = JSON.parse(txt);
+      await api("/admin/api/rules/import", "POST", { routing: obj.routing || obj, note: "UI import" });
+      toast(t("ok"), "ok"); await go("settings");
+    } catch (e) { toast(e.message, "bad"); }
+  }});
+  const audit = await api("/admin/api/audit?limit=100");
+  const health = await api("/admin/api/health");
+  setContent(
+    h("div", { class: "card" },
+      h("h3", { text: t("nav_settings") }),
+      h("p", { class: "hint", text: t("settings_hint") }),
+      h("div", { class: "grid three", style: "margin-top:12px" },
+        field(t("language"), lang), field(t("retention_days"), ret)),
+      h("div", { class: "row", style: "margin-top:10px" }, h("label", { class: "switch" }, contentOn, t("content_opt_in"))),
+      contentOn.checked ? field(t("content_minutes"), contentMin) : null,
+      h("h3", { style: "margin-top:16px", text: t("features") }), featureBox,
+      h("div", { class: "row end", style: "margin-top:12px" }, save)),
+    backupCard,
+    h("div", { class: "card", style: "margin-top:14px" },
+      h("h3", { text: "Sistem" }),
+      h("dl", { class: "kv" },
+        h("dt", { text: t("config_path") }), h("dd", { class: "mono", text: state.me.config_path }),
+        h("dt", { text: t("data_dir") }), h("dd", { class: "mono", text: state.me.data_dir }),
+        h("dt", { text: t("api_url") }), h("dd", { class: "mono", text: state.me.api_base }),
+        h("dt", { text: t("admin_url") }), h("dd", { class: "mono", text: state.me.admin_base }),
+        h("dt", { text: t("restart_note") }), h("dd", { text: "api_port=" + cfg.api_port + ", admin_port=" + cfg.admin_port }),
+        h("dt", { text: "Sürüm" }), h("dd", { class: "mono", text: (state.me && state.me.version) ? state.me.version : "—" }))),
+    h("div", { class: "grid two", style: "margin-top:14px" },
+      h("div", { class: "card" },
+        h("h3", { text: t("nav_routing") + " · " + t("rules_versions") }),
+        h("div", { class: "row", style: "margin-bottom:10px" },
+          h("a", { class: "ghost small", href: "/admin/api/rules/export", text: t("rules_export") }), fileInput, importBtn),
+        versionTable),
+      h("div", { class: "card" }, h("h3", { text: t("health") }),
+        simpleTable([t("model"), "Fail", t("disabled_until"), t("last_error")], (health.health || []).map((x) => [x.model_id, x.consecutive_failures, x.disabled_until ? when(x.disabled_until) : "—", x.last_error])),
+        (health.stale_prices || []).length ? h("div", { style: "margin-top:10px" }, h("h4", { text: t("stale_price") }), h("ul", {}, health.stale_prices.map((s) => h("li", { text: s.id + " · " + s.verified_at })))) : null)),
+    h("div", { class: "card", style: "margin-top:14px" }, h("h3", { text: t("audit") }),
+      simpleTable([t("time"), "Actor", "Action", t("details")], (audit.audit || []).map((a) => [when(a.ts), a.actor, a.action, a.detail])))
+  );
+}
+
+async function rollback(id) {
+  if (!confirm(t("rollback") + " #" + id + "?")) return;
+  try { await api("/admin/api/rules/rollback/" + id, "POST", {}); toast(t("ok"), "ok"); await go("settings"); }
+  catch (e) { toast(e.message, "bad"); }
+}
+
+// --- modal / events ------------------------------------------------------
+
+function openModal(title, content) {
+  closeModal();
+  const modal = h("div", { class: "modal" },
+    h("div", { class: "row between" }, h("h3", { text: title }), h("button", { class: "ghost small", text: t("close"), onclick: closeModal })),
+    h("div", { style: "margin-top:12px" }, content));
+  const back = h("div", { class: "modal-backdrop", id: "modal-backdrop", onclick: (e) => { if (e.target.id === "modal-backdrop") closeModal(); } }, modal);
+  document.body.appendChild(back);
+}
+function closeModal() { const x = $("#modal-backdrop"); if (x) x.remove(); }
+
+let refreshTimer = null;
+function connectEvents() {
+  try {
+    const es = new EventSource("/admin/api/events");
+    es.addEventListener("request", () => {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => { if (state.section === "overview" || state.section === "requests") go(state.section); }, 800);
+    });
+    es.addEventListener("health", () => {
+      if (state.section === "overview") go("overview");
+    });
+    es.onerror = () => { /* EventSource reconnects by itself */ };
+  } catch (_) {}
+}
+
+$("#login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const err = $("#login-error");
+  err.textContent = "";
+  try {
+    const r = await api("/admin/api/login", "POST", { password: $("#password").value });
+    state.csrf = r.csrf;
+    $("#password").value = "";
+    await boot();
+  } catch (ex) { err.textContent = ex.message; }
+});
+
+boot();

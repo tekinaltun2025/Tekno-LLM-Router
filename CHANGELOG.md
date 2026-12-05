@@ -1,0 +1,34 @@
+# Değişiklik Günlüğü
+
+## 0.1.0 — 2026-12-03
+
+İlk çalışan sürüm. Aşama 1a, 1b, 2b ve 2c çekirdeği; 2a'nın büyük kısmı. Para bütçesi ekrandan kaldırıldı; yerine istek/token limitleri geldi.
+
+### Eklenen
+
+- Go ile tek çalıştırılabilir `llm-router`; arayüz ikiliye gömülü, CDN yok.
+- SQLite (cgo'suz `modernc.org/sqlite`) tek dosya; yapılandırma tek JSON dosyası.
+- OpenAI Chat Completions ve Anthropic Messages girişleri; akışlı ve akışsız.
+- Sağlayıcı uyarlayıcıları: Anthropic, OpenAI, Google Gemini, DashScope, OpenRouter, LM Studio, Claude Code köprüsü (abonelik CLI), özel OpenAI/Anthropic uyumlu adres.
+- LM Studio bağlantı testi yerel `/v1/models` listesini içe aktarır; Ollama sağlayıcısı kaldırıldı ve eski yapılandırmalar otomatik taşınır.
+- Aynı biçimde yalnız `model` alanını değiştiren bayt korumalı geçiş; biçim çevirisinde düşünme blokları, araç kimlikleri ve önbellek işaretleri korunur, taşınamayan parametre görünür uyarı üretir.
+- `auto`, `auto/ekonomik`, `auto/dengeli`, `auto/en-iyi`; oturum sabitleme, 45 dk boşta düşme, elle seçim.
+- 5×3 yönlendirme tablosu; kalite eşiği, en ucuz sağlıklı seçim, yedek zinciri; hata/429/500/ret üzerine geçiş.
+- Sağlayıcı kullanımından token sayaçları; isteğe bağlı arka plan maliyet alanları (yönetim ekranında gösterilmez).
+- Eşzamanlı isteklerde güvenli sağlayıcı/kişi istek ve token limitleri; 429 + Retry-After; limit dolunca yedek hedef.
+- Yönetim ekranı Türkçe/İngilizce: Genel bakış, Sağlayıcılar, Yönlendirme, İstek akışı, Limitler, Paylaşım, Ücretsiz kaynaklar, Deneme kutusu, Ayarlar.
+- Host ve Origin denetimi, ayrı yönetim portu, CSRF, oturum çerezi, argon2id yönetim parolası, ilk açılışta bir kez gösterme.
+- Kişi/uygulama anahtarları: bir kez gösterme, SHA-256 özet, model listesi, istek/token limiti, hız, eşzamanlılık, son kullanma, durdurma; davet ve eşleştirme.
+- Paylaşım: kapalı/yerel ağ/internet, arayüz ve CIDR, tünel dinleyicisi, kimlik başlığı, otomatik kapanma, herkesi kes.
+- Yerel ağ TLS'i ve davette SPKI parmak izi.
+- `llm-router-connect`: anahtarlık/0600 dosya, eşleştirme, yerel köprü, Ed25519 imzalı istek, nonce replay reddi, SPKI pinleme, durum.
+- Ücretsiz kaynak araması: hazır menü/sorgu kutusu yok; tek düğmeyle internette (Hacker News + GitHub + resmî dizin) kalıcı/geçici ücretsiz sağlayıcı araması, seçip toplu ekleme (kapalı kart), kaynak/topluluk sonuçlarını yalnız referans olarak gösterme, güven sınıflaması, kota takibi ve yedekleme.
+- Deneme kutusu: göndermeden görev/model/gerekçe/tahmini token.
+- Kural dışa/içe aktarma, sürüm geçmişi, geri alma; sağlık ve denetim ekranı.
+- Sahte sağlayıcılarla uçtan uca testler; 50 eşzamanlı sağlayıcı limiti, güvenlik ve eşleştirme testleri.
+
+### Kısmi / yok
+
+- B14, B15, C5–C13'ün büyük kısmı, A8, A9, D4, E4'ün rota kırılımı, E6'nın oturum bazlı hâli, F2, F4, G8 akışı, H15/H16 otomasyonu, H18–H20, I10, J10.
+- Sağlayıcıya effort enjeksiyonu yalnız çağıranın parametreleriyle sınırlı.
+- Kişi `reset_interval` limit penceresini değiştirmiyor.

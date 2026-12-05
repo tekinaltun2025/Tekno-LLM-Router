@@ -1,0 +1,440 @@
+package runtime
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tekinaltun/llm-router/internal/admin"
+	"github.com/tekinaltun/llm-router/internal/config"
+	"github.com/tekinaltun/llm-router/internal/guard"
+	"github.com/tekinaltun/llm-router/internal/proxy"
+	"github.com/tekinaltun/llm-router/internal/state"
+)
+
+type listenerSpec struct {
+	name            string
+	addr            string
+	gate            *guard.Gate
+	handler         http.Handler
+	certFile        string
+	keyFile         string
+	requireIdentity bool
+	source          string
+}
+
+type running struct {
+	spec listenerSpec
+	srv  *http.Server
+	ln   net.Listener
+}
+
+type Runtime struct {
+	App   *state.App
+	Proxy *proxy.Proxy
+	Admin *admin.Server
+
+	mu      sync.Mutex
+	running map[string]*running
+	closed  bool
+
+	autoOffTimer *time.Timer
+}
+
+func New(app *state.App) *Runtime {
+	return &Runtime{App: app, Proxy: proxy.New(app), running: map[string]*running{}}
+}
+
+func (r *Runtime) Start() error {
+	specs, err := r.desired()
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	for _, spec := range specs {
+		if err := r.startLocked(spec); err != nil {
+			r.mu.Unlock()
+			return err
+		}
+	}
+	r.mu.Unlock()
+	r.App.SetConfigHook(func(c *config.Config) error { return r.Apply() })
+	r.resetAutoOff()
+	return nil
+}
+
+func loopbackHosts(port int) []string {
+	return []string{
+		fmt.Sprintf("127.0.0.1:%d", port),
+		fmt.Sprintf("localhost:%d", port),
+		fmt.Sprintf("[::1]:%d", port),
+		"127.0.0.1", "localhost", "[::1]",
+	}
+}
+
+func loopbackOrigins(port int, scheme string) []string {
+	return []string{
+		fmt.Sprintf("%s://127.0.0.1:%d", scheme, port),
+		fmt.Sprintf("%s://localhost:%d", scheme, port),
+		fmt.Sprintf("%s://[::1]:%d", scheme, port),
+	}
+}
+
+func hostVariants(host string, port int) (hosts, origins []string) {
+	hosts = []string{host, fmt.Sprintf("%s:%d", host, port)}
+	for _, scheme := range []string{"http", "https"} {
+		origins = append(origins, fmt.Sprintf("%s://%s", scheme, host), fmt.Sprintf("%s://%s:%d", scheme, host, port))
+	}
+	return
+}
+
+func (r *Runtime) desired() ([]listenerSpec, error) {
+	cfg := r.App.Config()
+	scheme := "http"
+	if cfg.Sharing.TLSEnabled {
+		scheme = "https"
+	}
+	var specs []listenerSpec
+
+	// Admin: loopback only, separate port, its own gate.
+	adminPort := cfg.AdminPort
+	ag, err := guard.NewGate(loopbackHosts(adminPort), loopbackOrigins(adminPort, "http"), nil, true)
+	if err != nil {
+		return nil, err
+	}
+	r.Admin = admin.New(r.App, ag)
+	specs = append(specs, listenerSpec{name: "admin", addr: fmt.Sprintf("%s:%d", cfg.AdminHost, adminPort),
+		gate: ag, handler: r.Admin.Handler(), source: "admin"})
+
+	// Owner API: loopback only, no key required.
+	apiHosts, apiOrigins := loopbackHosts(cfg.APIPort), loopbackOrigins(cfg.APIPort, "http")
+	lg, err := guard.NewGate(apiHosts, apiOrigins, nil, false)
+	if err != nil {
+		return nil, err
+	}
+	specs = append(specs, listenerSpec{name: "api-loopback", addr: fmt.Sprintf("%s:%d", cfg.APIHost, cfg.APIPort),
+		gate: lg, handler: r.Proxy.APIHandler(false, "loopback"), source: "loopback"})
+
+	if cfg.Sharing.Mode == "network" {
+		ip, subnet, err := interfaceIP(cfg.Sharing.Interface)
+		if err != nil {
+			return nil, err
+		}
+		hosts := append([]string{}, loopbackHosts(cfg.APIPort)...)
+		origins := append([]string{}, loopbackOrigins(cfg.APIPort, scheme)...)
+		if ip != "" {
+			h, o := hostVariants(ip, cfg.APIPort)
+			hosts = append(hosts, h...)
+			origins = append(origins, o...)
+		}
+		if hn, _ := os.Hostname(); hn != "" {
+			h, o := hostVariants(hn, cfg.APIPort)
+			hosts = append(hosts, h...)
+			origins = append(origins, o...)
+		}
+		for _, ph := range cfg.Sharing.PublicHosts {
+			h, o := hostVariants(ph, cfg.APIPort)
+			hosts = append(hosts, h...)
+			origins = append(origins, o...)
+		}
+		cidrs := cfg.Sharing.AllowedCIDRs
+		if len(cidrs) == 0 && subnet != "" {
+			cidrs = []string{subnet}
+		}
+		g, err := guard.NewGate(hosts, origins, cidrs, false)
+		if err != nil {
+			return nil, err
+		}
+		addr := fmt.Sprintf("%s:%d", ip, cfg.APIPort)
+		specs = append(specs, listenerSpec{name: "api-lan", addr: addr, gate: g,
+			handler: r.Proxy.APIHandler(true, "network"), source: "network",
+			certFile: cfg.Sharing.TLSCertFile, keyFile: cfg.Sharing.TLSKeyFile})
+	}
+
+	if cfg.Sharing.Mode == "internet" {
+		hosts := append([]string{}, loopbackHosts(cfg.Sharing.Tunnel.ListenerPort)...)
+		origins := append([]string{}, loopbackOrigins(cfg.Sharing.Tunnel.ListenerPort, "http")...)
+		if cfg.Sharing.Tunnel.PublicHost != "" {
+			h, _ := hostVariants(cfg.Sharing.Tunnel.PublicHost, 443)
+			hosts = append(hosts, h...)
+			hosts = append(hosts, cfg.Sharing.Tunnel.PublicHost)
+			origins = append(origins, "https://"+cfg.Sharing.Tunnel.PublicHost, "http://"+cfg.Sharing.Tunnel.PublicHost)
+		}
+		for _, ph := range cfg.Sharing.PublicHosts {
+			hosts = append(hosts, ph)
+			origins = append(origins, "https://"+ph, "http://"+ph)
+		}
+		g, err := guard.NewGate(hosts, origins, nil, true)
+		if err != nil {
+			return nil, err
+		}
+		addr := fmt.Sprintf("127.0.0.1:%d", cfg.Sharing.Tunnel.ListenerPort)
+		if cfg.Sharing.Tunnel.ListenerPort == 0 {
+			addr = "127.0.0.1:8799"
+		}
+		specs = append(specs, listenerSpec{name: "api-tunnel", addr: addr, gate: g,
+			handler: r.Proxy.APIHandler(true, "internet"), source: "internet",
+			requireIdentity: cfg.Sharing.Tunnel.RequireIdentity})
+	}
+	return specs, nil
+}
+
+func interfaceIP(name string) (string, string, error) {
+	if name == "" {
+		return "", "", errors.New("network interface is empty")
+	}
+	ifc, err := net.InterfaceByName(name)
+	if err != nil {
+		return "", "", err
+	}
+	addrs, err := ifc.Addrs()
+	if err != nil {
+		return "", "", err
+	}
+	for _, a := range addrs {
+		if ipnet, ok := a.(*net.IPNet); ok && ipnet.IP.To4() != nil {
+			ones, _ := ipnet.Mask.Size()
+			return ipnet.IP.String(), fmt.Sprintf("%s/%d", ipnet.IP.Mask(ipnet.Mask).String(), ones), nil
+		}
+	}
+	return "", "", errors.New("interface has no IPv4 address")
+}
+
+func (r *Runtime) fingerprint(s listenerSpec) string {
+	hosts := make([]string, 0, len(s.gate.AllowedHosts))
+	for k := range s.gate.AllowedHosts {
+		hosts = append(hosts, k)
+	}
+	origins := make([]string, 0, len(s.gate.AllowedOrigins))
+	for k := range s.gate.AllowedOrigins {
+		origins = append(origins, k)
+	}
+	sort.Strings(hosts)
+	sort.Strings(origins)
+	b, _ := json.Marshal([]any{s.addr, s.certFile, s.keyFile, s.requireIdentity, hosts, origins, len(s.gate.AllowedNets)})
+	return string(b)
+}
+
+func (r *Runtime) Apply() error {
+	specs, err := r.desired()
+	if err != nil {
+		r.App.Share.KillAll()
+		return err
+	}
+	if r.App.Config().Sharing.Mode != "off" {
+		active, _ := r.App.Store.CountPeople(false)
+		if active == 0 {
+			r.App.Share.KillAll()
+			return errors.New("sharing refused: no active person key (H2)")
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil
+	}
+	want := map[string]listenerSpec{}
+	for _, s := range specs {
+		want[s.name] = s
+	}
+	for name, cur := range r.running {
+		next, ok := want[name]
+		if !ok || r.fingerprint(cur.spec) != r.fingerprint(next) {
+			_ = cur.srv.Close()
+			delete(r.running, name)
+			log.Printf("listener closed: %s (%s)", name, cur.spec.addr)
+		}
+	}
+	for _, s := range specs {
+		if _, ok := r.running[s.name]; ok {
+			continue
+		}
+		if err := r.startLocked(s); err != nil {
+			return err
+		}
+	}
+	if r.App.Config().Sharing.Mode == "off" {
+		r.App.Share.KillAll()
+	} else {
+		r.App.Share.SetOpen(true)
+	}
+	r.resetAutoOffLocked()
+	return nil
+}
+
+func (r *Runtime) startLocked(s listenerSpec) error {
+	base := s.handler
+	handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if err := s.gate.Check(req); err != nil {
+			if ge, ok := err.(*guard.GateError); ok {
+				http.Error(w, ge.Msg, ge.Status)
+			} else {
+				http.Error(w, "forbidden", 403)
+			}
+			return
+		}
+		if s.gate.CORS(w, req) {
+			return
+		}
+		if s.requireIdentity && !hasTunnelIdentity(req) {
+			http.Error(w, "tunnel identity header missing", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if strings.HasPrefix(req.URL.Path, "/v1") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		start := time.Now()
+		rec := &statusWriter{ResponseWriter: w, status: 200}
+		base.ServeHTTP(rec, req)
+		if req.URL.Path != "/healthz" {
+			log.Printf("%s %s %s %d %s", s.name, req.Method, req.URL.Path, rec.status, time.Since(start).Round(time.Millisecond))
+		}
+	})
+	srv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+		BaseContext:       func(net.Listener) context.Context { return context.Background() },
+	}
+	var ln net.Listener
+	var err error
+	if s.certFile != "" && s.keyFile != "" {
+		cert, e := tls.LoadX509KeyPair(s.certFile, s.keyFile)
+		if e != nil {
+			return fmt.Errorf("tls %s: %w", s.name, e)
+		}
+		ln, err = tls.Listen("tcp", s.addr, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}})
+	} else {
+		ln, err = net.Listen("tcp", s.addr)
+	}
+	if err != nil {
+		return fmt.Errorf("listen %s (%s): %w", s.name, s.addr, err)
+	}
+	r.running[s.name] = &running{spec: s, srv: srv, ln: ln}
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("listener %s stopped: %v", s.name, err)
+		}
+	}()
+	log.Printf("listener %s on %s", s.name, s.addr)
+	return nil
+}
+
+func hasTunnelIdentity(r *http.Request) bool {
+	for _, h := range []string{"Tailscale-User-Login", "Cf-Access-Authenticated-User-Email", "X-Tunnel-Identity"} {
+		if strings.TrimSpace(r.Header.Get(h)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Runtime) resetAutoOff() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.resetAutoOffLocked()
+}
+
+func (r *Runtime) resetAutoOffLocked() {
+	if r.autoOffTimer != nil {
+		r.autoOffTimer.Stop()
+		r.autoOffTimer = nil
+	}
+	cfg := r.App.Config()
+	if cfg.Sharing.Mode == "off" || cfg.Sharing.AutoOffMinutes <= 0 {
+		return
+	}
+	d := time.Duration(cfg.Sharing.AutoOffMinutes) * time.Minute
+	r.autoOffTimer = time.AfterFunc(d, func() {
+		log.Printf("sharing auto-off after %s", d)
+		r.App.Share.KillAll()
+		_ = r.App.Update(func(c *config.Config) error { c.Sharing.Mode = "off"; return nil })
+		r.App.Store.Audit("system", "sharing_auto_off", d.String())
+	})
+}
+
+func (r *Runtime) Close() {
+	r.mu.Lock()
+	r.closed = true
+	if r.autoOffTimer != nil {
+		r.autoOffTimer.Stop()
+	}
+	for name, x := range r.running {
+		_ = x.srv.Close()
+		delete(r.running, name)
+	}
+	r.mu.Unlock()
+}
+
+func (r *Runtime) Addresses() map[string]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := map[string]string{}
+	for name, x := range r.running {
+		out[name] = x.spec.addr
+	}
+	return out
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status  int
+	written bool
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if !w.written {
+		w.status = code
+		w.written = true
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if !w.written {
+		w.written = true
+	}
+	return w.ResponseWriter.Write(b)
+}
+func (w *statusWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// TunnelInfo detects a local Tailscale daemon without making any network calls.
+func TunnelInfo() string {
+	out, err := exec.Command("tailscale", "status", "--json").Output()
+	if err != nil {
+		return ""
+	}
+	var st struct {
+		Self struct {
+			DNSName      string   `json:"DNSName"`
+			TailscaleIPs []string `json:"TailscaleIPs"`
+		} `json:"Self"`
+	}
+	if json.Unmarshal(out, &st) != nil {
+		return ""
+	}
+	name := strings.TrimSuffix(st.Self.DNSName, ".")
+	if name != "" {
+		return name
+	}
+	if len(st.Self.TailscaleIPs) > 0 {
+		return st.Self.TailscaleIPs[0]
+	}
+	return ""
+}

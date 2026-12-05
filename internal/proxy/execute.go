@@ -1,0 +1,580 @@
+package proxy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tekinaltun/llm-router/internal/codec"
+	"github.com/tekinaltun/llm-router/internal/config"
+	"github.com/tekinaltun/llm-router/internal/core"
+	"github.com/tekinaltun/llm-router/internal/provider"
+	"github.com/tekinaltun/llm-router/internal/store"
+)
+
+type execResult struct {
+	status      string
+	httpStatus  int
+	usage       core.Usage
+	cost        core.Cost
+	errMsg      string
+	attempts    int
+	estimated   bool
+	respText    string
+	headersSent bool
+	server      string
+}
+
+func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.ChatRequest,
+	pr *Principal, d *core.Decision, model core.Model, reqID string, started time.Time, source string) {
+	cfg := p.App.Config()
+	allowPrivate := false
+	if prov, ok := cfg.Provider(model.ProviderID); ok {
+		allowPrivate = prov.AllowPrivate
+	}
+	client := p.App.Registry.Client(allowPrivate)
+	var attempts []store.Attempt
+	var lastStatus int
+	var lastBody []byte
+	var lastErr error
+	var lastModel core.Model
+	var lastTarget provider.Target
+	result := execResult{httpStatus: 502, status: "error"}
+
+	for i, cand := range d.Candidates {
+		m, ok := cfg.Model(cand.ModelID)
+		if !ok {
+			continue
+		}
+		if prov, ok := cfg.Provider(m.ProviderID); ok && prov.FreeTier {
+			now := time.Now().UTC()
+			dayBucket := now.Format("2006-01-02")
+			minBucket := now.Format("200601021504")
+			if prov.FreeRPD > 0 {
+				n, _ := p.App.Store.IncrQuota(prov.ID, "day", dayBucket)
+				if n > int64(prov.FreeRPD) {
+					d.Warnings = append(d.Warnings, fmt.Sprintf("%s günlük ücretsiz kotası doldu; yedek hedefe geçildi", prov.Name))
+					attempts = append(attempts, store.Attempt{RequestID: reqID, TS: time.Now().UTC(), Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "quota", Error: "daily free quota exhausted"})
+					continue
+				}
+			}
+			if prov.FreeRPM > 0 {
+				n, _ := p.App.Store.IncrQuota(prov.ID, "minute", minBucket)
+				if n > int64(prov.FreeRPM) {
+					d.Warnings = append(d.Warnings, fmt.Sprintf("%s dakikalık ücretsiz kotası doldu; yedek hedefe geçildi", prov.Name))
+					attempts = append(attempts, store.Attempt{RequestID: reqID, TS: time.Now().UTC(), Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "quota", Error: "minute free quota exhausted"})
+					continue
+				}
+			}
+		}
+		target, err := p.App.Registry.Resolve(m, parsed.Format)
+		if err != nil {
+			lastErr = err
+			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: time.Now().UTC(),
+				Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "config", Error: err.Error()})
+			continue
+		}
+		limitEstimate := parsed.EstTokens + limitOutputEstimate(parsed, cfg.Routing.OutputReserveTokens)
+		if err := p.App.Limits.CheckProvider(target.Provider, limitEstimate); err != nil {
+			lastErr = err
+			d.Warnings = append(d.Warnings, err.Error())
+			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: time.Now().UTC(),
+				Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "quota", Error: err.Error()})
+			continue
+		}
+		releaseProv, ok := p.App.Limiter.Acquire("provider:"+target.Provider.ID, target.Provider.MaxConcurrency)
+		if !ok {
+			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
+			lastErr = fmt.Errorf("%s concurrency limit reached", target.Provider.Name)
+			d.Warnings = append(d.Warnings, lastErr.Error())
+			continue
+		}
+		bodyUp, warns, err := codec.ToUpstream(parsed, target.Format, m.UpstreamID)
+		if err != nil {
+			releaseProv()
+			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
+			lastErr = err
+			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: time.Now().UTC(),
+				Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "translation", Error: err.Error()})
+			continue
+		}
+		d.Warnings = append(d.Warnings, warns...)
+		if target.Provider.Kind == "openrouter" {
+			d.Warnings = append(d.Warnings, "OpenRouter alt sağlayıcı sırası onaylı listeye sabitlendi")
+		}
+		if cfg.Features.CacheMarkers && m.HasCap(core.CapCaching) {
+			if target.Format == core.FormatAnthropic {
+				if marked, added, err := codec.AddAnthropicCacheMarker(bodyUp, int64(m.Price.MinCacheTokens), parsed.EstTokens); err == nil && added {
+					bodyUp = marked
+					d.Warnings = append(d.Warnings, "eksik önbellek işareti eklendi (anthropic cache_control: ephemeral)")
+				}
+			} else if target.Provider.Kind == "dashscope" {
+				d.Warnings = append(d.Warnings, "DashScope bağlam önbelleği otomatiktir; işaret eklenmedi")
+			}
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
+		req, err := p.App.Registry.Build(ctx, target, parsed.Format, bodyUp, parsed.Stream)
+		if err != nil {
+			cancel()
+			releaseProv()
+			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
+			lastErr = err
+			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: time.Now().UTC(),
+				Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "config", Error: err.Error()})
+			continue
+		}
+		attemptStart := time.Now()
+		resp, err := client.Do(req)
+		dur := time.Since(attemptStart).Milliseconds()
+		if err == nil && resp != nil {
+			if snap, ok := provider.SnapshotFromHeaders(resp.Header); ok {
+				_ = p.App.Store.SetProviderLimit(target.Provider.ID, snap.JSON())
+			}
+		}
+		if err != nil {
+			cancel()
+			releaseProv()
+			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
+			class := "transport"
+			if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout") {
+				class = "timeout"
+			}
+			p.markFailure(m.ID, class, err.Error())
+			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
+				Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: class, Error: err.Error(), DurationMS: dur})
+			lastErr = err
+			lastStatus = 504
+			lastModel, lastTarget = m, target
+			continue
+		}
+		if resp.StatusCode >= 400 {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+			resp.Body.Close()
+			cancel()
+			releaseProv()
+			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
+			class, retry := classifyStatus(resp.StatusCode)
+			msg := providerErrorMessage(body)
+			if retry {
+				p.markFailure(m.ID, class, msg)
+			}
+			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
+				Provider: m.ProviderID, Model: m.ID, Server: resp.Header.Get("X-Provider"), OK: false,
+				HTTPStatus: resp.StatusCode, ErrorClass: class, Error: msg, DurationMS: dur})
+			lastStatus, lastBody, lastErr = resp.StatusCode, body, errors.New(msg)
+			lastModel, lastTarget = m, target
+			if retry && i < len(d.Candidates)-1 {
+				continue
+			}
+			result.status = "error"
+			result.httpStatus = resp.StatusCode
+			result.errMsg = msg
+			result.attempts = len(attempts)
+			p.finish(w, parsed, pr, d, m, reqID, started, source, result, attempts)
+			return
+		}
+
+		// Success at the HTTP level.
+		if parsed.Stream {
+			p.streamSuccess(w, r, resp, cancel, parsed, pr, d, m, target, reqID, started, source, attemptStart, attempts)
+			releaseProv()
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+		_ = resp.Body.Close()
+		cancel()
+		if err != nil {
+			releaseProv()
+			p.markFailure(m.ID, "transport", err.Error())
+			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
+				Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "transport", Error: err.Error(), DurationMS: dur})
+			lastErr = err
+			continue
+		}
+		usage, hasUsage := codec.UsageFromResponse(target.Format, body)
+		p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, usage.Total())
+		if !hasUsage {
+			usage = core.Usage{InputTokens: parsed.EstTokens, OutputTokens: int64(len([]rune(codec.ResponseText(target.Format, body)))/4) + 1}
+		}
+		if codec.IsRefusal(target.Format, body) && i < len(d.Candidates)-1 {
+			p.markRefusal(m.ID)
+			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
+				Provider: m.ProviderID, Model: m.ID, OK: false, HTTPStatus: resp.StatusCode,
+				ErrorClass: "refusal", Error: "provider refused; trying the next candidate", Usage: usage,
+				DurationMS: dur})
+			lastErr = errors.New("provider refusal")
+			continue
+		}
+		outBody := body
+		if target.Format != parsed.Format {
+			outBody, err = codec.TranslateResponse(target.Format, parsed.Format, body, m.UpstreamID)
+			if err != nil {
+				lastErr = err
+				attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
+					Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "translation", Error: err.Error()})
+				continue
+			}
+		}
+		cost := core.ComputeCost(m.Price, usage, attemptStart)
+		p.markSuccess(m.ID)
+		attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
+			Provider: m.ProviderID, Model: m.ID, Server: resp.Header.Get("X-Provider"), OK: true,
+			HTTPStatus: resp.StatusCode, Usage: usage, Cost: cost.Total, DurationMS: dur})
+		if i > 0 {
+			_ = p.App.Engine.RebindAfterFailover(pr.ID, d.SessionID, d.Task, d.Tier, d.Effort, m.ID)
+		}
+		p.setDecisionHeaders(w, d, m, cost.Total, !hasUsage, len(attempts))
+		w.Header().Set("X-LLM-Cache", "miss")
+		ct := resp.Header.Get("Content-Type")
+		if ct == "" {
+			ct = "application/json"
+		}
+		w.Header().Set("Content-Type", ct)
+		w.WriteHeader(resp.StatusCode)
+		_, _ = w.Write(outBody)
+		if cfg.Features.ResponseCache {
+			key := cacheKey(parsed.Format, pr.ID, d.ModelID, parsed.Raw)
+			_ = p.App.Store.CachePut(key, d.ModelID, resp.StatusCode, ct, outBody, 10*time.Minute)
+		}
+		result.status = "ok"
+		result.server = firstNonEmpty(resp.Header.Get("X-Provider"), resp.Header.Get("X-OpenRouter-Provider"), codec.ResponseProvider(body))
+		if codec.IsRefusal(target.Format, body) {
+			result.status = "refused"
+		}
+		result.httpStatus = resp.StatusCode
+		result.usage = usage
+		result.cost = cost
+		result.attempts = len(attempts)
+		result.estimated = !hasUsage
+		result.respText = codec.ResponseText(target.Format, body)
+		releaseProv()
+		p.finish(w, parsed, pr, d, m, reqID, started, source, result, attempts)
+		return
+	}
+
+	if lastErr == nil {
+		lastErr = errors.New("no upstream candidate was attempted")
+	}
+	status := lastStatus
+	if status == 0 {
+		status = http.StatusBadGateway
+	}
+	msg := lastErr.Error()
+	if len(lastBody) > 0 {
+		msg = providerErrorMessage(lastBody)
+	}
+	_ = lastModel
+	_ = lastTarget
+	result.status = "error"
+	result.httpStatus = status
+	result.errMsg = msg
+	result.attempts = len(attempts)
+	p.finish(w, parsed, pr, d, lastModel, reqID, started, source, result, attempts)
+}
+
+func classifyStatus(code int) (string, bool) {
+	switch {
+	case code == 429:
+		return "rate_limit", true
+	case code == 408, code == 409, code == 425:
+		return "timeout", true
+	case code == 401, code == 403, code == 404:
+		return "upstream_auth", true
+	case code >= 500:
+		return "upstream", true
+	case code == 400, code == 413, code == 422:
+		return "invalid_request", false
+	default:
+		return "upstream", false
+	}
+}
+
+func providerErrorMessage(body []byte) string {
+	var m struct {
+		Error struct {
+			Message string `json:"message"`
+			Type    string `json:"type"`
+		} `json:"error"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(body, &m) == nil {
+		if m.Error.Message != "" {
+			return m.Error.Message
+		}
+		if m.Message != "" {
+			return m.Message
+		}
+	}
+	s := strings.TrimSpace(string(body))
+	if len(s) > 400 {
+		s = s[:400] + "…"
+	}
+	if s == "" {
+		s = "upstream error"
+	}
+	return s
+}
+
+func (p *Proxy) markFailure(modelID, class, msg string) {
+	failures, until, _, _ := p.App.Store.Health(modelID)
+	failures++
+	var cooldown time.Duration
+	if failures >= 3 {
+		cooldown = time.Minute << (failures - 3)
+		if cooldown > 15*time.Minute {
+			cooldown = 15 * time.Minute
+		}
+		until = time.Now().Add(cooldown)
+	}
+	p.App.Store.SetHealth(modelID, failures, until, class+": "+msg)
+	if failures >= 3 {
+		p.App.Bus.Publish("health", map[string]any{"model": modelID, "failures": failures, "until": until})
+	}
+}
+
+func (p *Proxy) markRefusal(modelID string) {
+	// Policy refusals are not outages; they do not trigger the cooldown.
+}
+
+func (p *Proxy) markSuccess(modelID string) {
+	p.App.Store.SetHealth(modelID, 0, time.Time{}, "")
+}
+
+func (p *Proxy) streamSuccess(w http.ResponseWriter, r *http.Request, resp *http.Response, cancel context.CancelFunc,
+	parsed *core.ChatRequest, pr *Principal, d *core.Decision, m core.Model, target provider.Target,
+	reqID string, started time.Time, source string, attemptStart time.Time, attempts []store.Attempt) {
+	defer cancel()
+	defer resp.Body.Close()
+	// Pre-stream cost is an estimate; the final amount is recorded after usage.
+	est := core.ComputeCost(m.Price, core.Usage{InputTokens: parsed.EstTokens, OutputTokens: d.Estimate.OutputTokens}, attemptStart)
+	p.setDecisionHeaders(w, d, m, est.Total, true, len(attempts)+1)
+	w.Header().Set("X-LLM-Cache", "miss")
+	ct := resp.Header.Get("Content-Type")
+	if ct == "" || !strings.Contains(ct, "event-stream") {
+		if parsed.Format == core.FormatAnthropic {
+			ct = "text/event-stream; charset=utf-8"
+		} else if ct == "" {
+			ct = "text/event-stream; charset=utf-8"
+		}
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(resp.StatusCode)
+	flush := sseFlush(w)
+	flush()
+	var dst io.Writer = w
+	var hb *heartbeatWriter
+	if source == "internet" {
+		hb = &heartbeatWriter{w: w, flush: flush}
+		hb.start()
+		dst = hb
+	}
+	st, err := codec.RelayStream(dst, resp.Body, target.Format, parsed.Format, m.UpstreamID, func() {
+		if hb != nil {
+			hb.Flush()
+		} else {
+			flush()
+		}
+	})
+	if hb != nil {
+		hb.stop()
+	}
+	dur := time.Since(attemptStart).Milliseconds()
+	usage := st.Usage
+	sawUsage := st.SawUsage
+	if usage.InputTokens == 0 && usage.CacheReadTokens == 0 && usage.CacheWriteTokens == 0 {
+		usage.InputTokens = parsed.EstTokens
+	}
+	if usage.OutputTokens == 0 {
+		usage.OutputTokens = int64(len([]rune(st.Text))/4) + 1
+	}
+	cost := core.ComputeCost(m.Price, usage, attemptStart)
+	p.App.Limits.AdjustProvider(m.ProviderID, parsed.EstTokens+limitOutputEstimate(parsed, 512), usage.Total())
+	status := "ok"
+	class := ""
+	if st.Refusal {
+		status = "refused"
+		class = "refusal"
+	}
+	if st.Error != "" {
+		status = "error"
+		class = "upstream"
+	}
+	if err != nil {
+		if r.Context().Err() != nil {
+			status = "cancelled"
+		} else {
+			status = "error"
+			class = "transport"
+		}
+	}
+	if class != "" && class != "refusal" {
+		p.markFailure(m.ID, class, firstNonEmpty(st.Error, errString(err)))
+	} else if status == "ok" {
+		p.markSuccess(m.ID)
+	}
+	attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
+		Provider: m.ProviderID, Model: m.ID, Server: resp.Header.Get("X-Provider"), OK: status == "ok",
+		HTTPStatus: resp.StatusCode, ErrorClass: class, Error: firstNonEmpty(st.Error, errString(err)),
+		Usage: usage, Cost: cost.Total, DurationMS: dur})
+	result := execResult{status: status, httpStatus: resp.StatusCode, usage: usage, cost: cost, headersSent: true, server: firstNonEmpty(resp.Header.Get("X-Provider"), resp.Header.Get("X-OpenRouter-Provider")),
+		errMsg: firstNonEmpty(st.Error, errString(err)), attempts: len(attempts), estimated: !sawUsage,
+		respText: st.Text}
+	p.finish(w, parsed, pr, d, m, reqID, started, source, result, attempts)
+}
+
+func (p *Proxy) finish(w http.ResponseWriter, parsed *core.ChatRequest, pr *Principal, d *core.Decision,
+	m core.Model, reqID string, started time.Time, source string, res execResult, attempts []store.Attempt) {
+	cfg := p.App.Config()
+	p.App.Limits.AdjustPerson(pr.ID, parsed.EstTokens+limitOutputEstimate(parsed, cfg.Routing.OutputReserveTokens), res.usage.Total())
+	if res.status == "error" && res.httpStatus >= 400 && !res.headersSent {
+		// Nothing has been written by the caller yet.
+		retry := 0
+		if res.httpStatus == 429 {
+			retry = 30
+		}
+		p.setDecisionHeaders(w, d, m, res.cost.Total, true, res.attempts)
+		WriteError(w, parsed.Format, res.httpStatus, "upstream_error", res.errMsg, retry)
+	} else if res.status == "error" && res.httpStatus == 0 {
+		WriteError(w, parsed.Format, 502, "upstream_error", res.errMsg, 0)
+	}
+	rec := p.baseRecord(d, m, pr, reqID, started, parsed)
+	if m.ID != "" {
+		rec.Model = m.ID
+		rec.Provider = m.ProviderID
+		rec.UpstreamModel = m.UpstreamID
+	}
+	rec.Source = source
+	rec.Status = res.status
+	rec.HTTPStatus = res.httpStatus
+	rec.Usage = res.usage
+	rec.Cost = res.cost
+	rec.Cost.Currency = "USD"
+	rec.DurationMS = time.Since(started).Milliseconds()
+	rec.CacheHit = res.usage.CacheReadTokens > 0
+	rec.Attempts = len(attempts)
+	rec.EstimateUSD = d.Estimate.ColdUSD
+	rec.Server = res.server
+	rec.Error = res.errMsg
+	if res.estimated {
+		rec.Cost.Estimated = true
+	}
+	if res.status == "error" || res.status == "refused" {
+		rec.Error = firstNonEmpty(rec.Error, res.status)
+	}
+	rec.BaselineUSD = baselineCost(cfg, res.usage, m, started)
+	// Store baseline in the record's estimate field? It has its own column; the
+	// store API reads EstimateUSD for baseline in this version, so keep both
+	// values explicit in the log by using Cost.Total and a metadata field.
+	for _, a := range attempts {
+		_ = p.App.Store.InsertAttempt(a)
+	}
+	if err := p.App.Store.InsertRequest(rec); err != nil {
+		p.App.Store.Audit("router", "record_error", err.Error())
+	}
+	if cfg.Logging.ContentOptIn && pr.Owner && len(parsed.Raw) > 0 {
+		body := []byte(res.respText)
+		if len(body) > 0 {
+			ttl := time.Duration(cfg.Logging.ContentMinutes) * time.Minute
+			if ttl <= 0 {
+				ttl = 60 * time.Minute
+			}
+			if err := p.App.Store.SaveContent(reqID, d.SessionID, pr.ID, parsed.Raw, body, ttl); err == nil {
+				rec.ContentStored = true
+			}
+		}
+	}
+	p.App.Bus.Publish("request", rec)
+}
+
+// limit-only build: monetary budget events are intentionally not emitted.
+
+func baselineCost(cfg *config.Config, u core.Usage, actual core.Model, at time.Time) float64 {
+	if cfg.Routing.BaselineModel == "" || cfg.Routing.BaselineModel == actual.ID {
+		return 0
+	}
+	m, ok := cfg.Model(cfg.Routing.BaselineModel)
+	if !ok {
+		return 0
+	}
+	if u.Total() == 0 {
+		return 0
+	}
+	return core.ComputeCost(m.Price, u, at).Total
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func firstNonEmpty(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+type heartbeatWriter struct {
+	mu    sync.Mutex
+	w     io.Writer
+	flush func()
+	quit  chan struct{}
+	once  sync.Once
+}
+
+func (h *heartbeatWriter) start() {
+	h.quit = make(chan struct{})
+	go func() {
+		t := time.NewTicker(20 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-h.quit:
+				return
+			case <-t.C:
+				h.mu.Lock()
+				_, _ = io.WriteString(h.w, ": keepalive\n\n")
+				h.flush()
+				h.mu.Unlock()
+			}
+		}
+	}()
+}
+
+func (h *heartbeatWriter) stop() {
+	h.once.Do(func() { close(h.quit) })
+}
+
+func (h *heartbeatWriter) Write(p []byte) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.w.Write(p)
+}
+
+func (h *heartbeatWriter) Flush() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.flush()
+}
+
+func syncOnce(f func()) func() {
+	var called bool
+	return func() {
+		if !called {
+			called = true
+			f()
+		}
+	}
+}

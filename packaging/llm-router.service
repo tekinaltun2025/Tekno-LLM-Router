@@ -1,0 +1,16 @@
+[Unit]
+Description=Tekno LLM Router (local LLM routing gateway)
+Documentation=file:%h/.local/share/llm-router/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/llm-router
+Restart=on-failure
+RestartSec=5
+# The program itself only listens on 127.0.0.1 by default.
+# No secrets are placed in this unit file.
+
+[Install]
+WantedBy=default.target
