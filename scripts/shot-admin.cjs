@@ -25,12 +25,17 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.click('#login-form button[type=submit]');
   await page.waitForSelector('#app:not([hidden])', { timeout: 20000 });
   await wait(1000);
-  // İlk açılış onay penceresini kapat (varsa)
-  for (const label of ['Okudum, onaylıyorum', 'I understand']) {
-    const btn = page.getByRole('button', { name: label });
-    if (await btn.count()) { await btn.first().click(); await wait(1500); break; }
-  }
-  await wait(800);
+  // İlk açılış onay penceresini kapat (her görünüşte)
+  const dismissConsent = async () => {
+    for (let i = 0; i < 3; i += 1) {
+      const btn = page.getByRole('button', { name: /Okudum|understand/i });
+      if ((await btn.count()) === 0) return;
+      await btn.first().click().catch(() => {});
+      await wait(1200);
+    }
+  };
+  await dismissConsent();
+  await wait(500);
 
   const sections = [
     ['overview', 'genel-bakis'],
@@ -44,7 +49,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const btn = document.querySelector(`#nav button[data-section="${s}"]`);
       if (btn) btn.click();
     }, id);
-    await wait(2000);
+    await wait(1500);
+    await dismissConsent();
+    await wait(900);
     await page.screenshot({ path: path.join(OUT, name + '.png') });
     console.log('çekildi:', name + '.png');
   }
@@ -55,7 +62,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const btn = document.querySelector('#nav button[data-section="overview"]');
     if (btn) btn.click();
   });
-  await wait(1500);
+  await wait(1200);
+  await dismissConsent();
+  await wait(800);
   await page.screenshot({ path: path.join(OUT, 'mobil.png') });
   console.log('çekildi: mobil.png');
 
