@@ -267,6 +267,13 @@ func (r *Runtime) Apply() error {
 			return errors.New("sharing refused: no active person key (H2)")
 		}
 	}
+	return r.applySpecs(specs)
+}
+
+// applySpecs, verilen dinleyici kümesini çalışır hâle getirir. Yönetim ekranı
+// veya yerel API açılamazsa kapatılan dinleyicilere geri döner, böylece
+// çakışan bir port yedeği içe aktarıldığında arayüz erişilemez kalmaz.
+func (r *Runtime) applySpecs(specs []listenerSpec) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
@@ -276,13 +283,19 @@ func (r *Runtime) Apply() error {
 	for _, s := range specs {
 		want[s.name] = s
 	}
+	// Değişecek/kapanacak dinleyicileri önce yalnız işaretle: yeni portlar
+	// açılamazsa eski dinleyicilere geri dönebilmek için referansları sakla.
+	var stopping []*running
 	for name, cur := range r.running {
 		next, ok := want[name]
 		if !ok || r.fingerprint(cur.spec) != r.fingerprint(next) {
-			_ = cur.srv.Close()
-			delete(r.running, name)
-			log.Printf("listener closed: %s (%s)", name, cur.spec.addr)
+			stopping = append(stopping, cur)
 		}
+	}
+	for _, cur := range stopping {
+		_ = cur.srv.Close()
+		delete(r.running, cur.spec.name)
+		log.Printf("listener closed: %s (%s)", cur.spec.name, cur.spec.addr)
 	}
 	// Paylaşım dinleyicisi kurulamazsa yalnız o düşer; yönetim ekranı açık
 	// kalır ki kullanıcı arayüzden nedeni görüp düzeltebilsin.
@@ -296,15 +309,17 @@ func (r *Runtime) Apply() error {
 			if s.name == "api-lan" || s.name == "api-tunnel" {
 				r.App.SetShareErr(err.Error())
 			}
-			if s.name == "admin" || s.name == "api-loopback" {
-				if firstErr == nil {
-					firstErr = err
-				}
+			if (s.name == "admin" || s.name == "api-loopback") && firstErr == nil {
+				firstErr = err
 			}
 			continue
 		}
 	}
 	if firstErr != nil {
+		// Yönetim ekranı veya yerel API açılamadı: yeni portlara geçiş
+		// başarısız. Eski dinleyicileri geri getir ki kullanıcı arayüze
+		// erişmeye devam etsin ("Failed to fetch" olmasın).
+		r.restoreLocked(stopping)
 		return firstErr
 	}
 	if r.App.Config().Sharing.Mode == "off" {
@@ -314,6 +329,22 @@ func (r *Runtime) Apply() error {
 	}
 	r.resetAutoOffLocked()
 	return nil
+}
+
+// restoreLocked, Apply sırasında kapatılmış dinleyicileri yeniden açar.
+// Yalnız hata yolunda çağrılır; yeni portlar çakıştığında eski çalışan
+// yapılandırma geri gelir.
+func (r *Runtime) restoreLocked(stopped []*running) {
+	for _, cur := range stopped {
+		if _, ok := r.running[cur.spec.name]; ok {
+			continue
+		}
+		if err := r.startLocked(cur.spec); err != nil {
+			log.Printf("listener %s could not be restored on %s: %v", cur.spec.name, cur.spec.addr, err)
+			continue
+		}
+		log.Printf("listener %s restored on %s", cur.spec.name, cur.spec.addr)
+	}
 }
 
 func (r *Runtime) startLocked(s listenerSpec) error {

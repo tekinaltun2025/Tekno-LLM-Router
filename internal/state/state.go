@@ -180,6 +180,7 @@ func (a *App) Update(fn func(*config.Config) error) error {
 		a.mu.Unlock()
 		return err
 	}
+	prev := a.cfg
 	if err := next.Save(a.CfgPath); err != nil {
 		a.mu.Unlock()
 		return err
@@ -189,10 +190,20 @@ func (a *App) Update(fn func(*config.Config) error) error {
 	a.mu.Unlock()
 	if hook != nil {
 		if err := hook(next); err != nil {
-			// Hook (dinleyiciler) başarısız olduysa bellekteki yapılandırmayı
-			// geri al ki arayüz ile gerçek durum birbirinden ayrılmasın.
-			// Diskteki dosya zaten yazıldı; bir sonraki açılışta uygulanır.
-			log.Printf("config change hook failed: %v", err)
+			// Dinleyiciler kurulamadı: belleği ve diski eski hâline döndür.
+			// Aksi hâlde arayüz "kaydedildi" der ama uygulama eski portlarda
+			// çalışmaya devam eder ve erişim kopar.
+			log.Printf("config change failed, rolling back: %v", err)
+			a.mu.Lock()
+			a.cfg = prev
+			saveErr := prev.Save(a.CfgPath)
+			a.mu.Unlock()
+			if saveErr != nil {
+				log.Printf("rollback save failed: %v", saveErr)
+			}
+			if hookErr := hook(prev); hookErr != nil {
+				log.Printf("rollback listener apply failed: %v", hookErr)
+			}
 			return err
 		}
 	}
