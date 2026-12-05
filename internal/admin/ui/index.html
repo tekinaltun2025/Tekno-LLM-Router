@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Tekno LLM Router</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="login" class="login" hidden>
+    <form id="login-form" class="login-card">
+      <h1 data-i18n="app_title">Tekno LLM Router</h1>
+      <p class="muted" data-i18n="login_hint">Yönetim ekranı yalnız bu makinede açılır.</p>
+      <label for="password" data-i18n="password">Yönetim parolası</label>
+      <input id="password" type="password" autocomplete="current-password" required>
+      <button type="submit" data-i18n="login">Giriş</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </div>
+
+  <div id="app" hidden>
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="dot"></span>
+        <span>Tekno LLM Router</span>
+      </div>
+      <nav id="nav">
+        <button data-section="overview" data-i18n="nav_overview">Genel bakış</button>
+        <button data-section="providers" data-i18n="nav_providers">Sağlayıcılar</button>
+        <button data-section="routing" data-i18n="nav_routing">Yönlendirme tablosu</button>
+        <button data-section="requests" data-i18n="nav_requests">İstek akışı</button>
+        <button data-section="limits" data-i18n="nav_limits">Limitler</button>
+        <button data-section="sharing" data-i18n="nav_sharing">Paylaşım</button>
+        <button data-section="freebies" data-i18n="nav_freebies">Ücretsiz kaynaklar</button>
+        <button data-section="playground" data-i18n="nav_playground">Deneme kutusu</button>
+        <button data-section="settings" data-i18n="nav_settings">Ayarlar</button>
+      </nav>
+      <div class="sidebar-foot">
+        <span id="version"></span>
+      </div>
+    </aside>
+
+    <main>
+      <header class="topbar">
+        <div id="share-strip" class="share-strip" hidden>
+          <strong data-i18n="sharing_open">PAYLAŞIM AÇIK</strong>
+          <span id="share-strip-text"></span>
+          <button id="kill-share" class="danger small" data-i18n="kill_all">Herkesi şimdi kes</button>
+        </div>
+        <div class="topline">
+          <h2 id="section-title"></h2>
+          <div class="top-actions">
+            <span id="usage-pill" class="pill"></span>
+            <button id="lang-toggle" class="ghost small">EN</button>
+            <button id="logout" class="ghost small" data-i18n="logout">Çıkış</button>
+          </div>
+        </div>
+      </header>
+      <section id="content" class="content"></section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/i18n.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

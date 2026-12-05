@@ -1,0 +1,8 @@
+/llm-router
+/llm-router-connect
+/dist/
+*.exe
+*.db
+*.db-shm
+*.db-wal
+/tmp/

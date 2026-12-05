@@ -1,0 +1,457 @@
+package admin
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tekinaltun/llm-router/internal/config"
+	"github.com/tekinaltun/llm-router/internal/guard"
+	"github.com/tekinaltun/llm-router/internal/secure"
+	"github.com/tekinaltun/llm-router/internal/state"
+	"github.com/tekinaltun/llm-router/internal/store"
+)
+
+//go:embed ui/*
+var uiFS embed.FS
+
+type Server struct {
+	App  *state.App
+	Gate *guard.Gate
+
+	mu        sync.Mutex
+	approvals map[string]time.Time
+
+	checkMu   sync.Mutex
+	check     *modelCheckStatus
+	lastCheck time.Time
+}
+
+func New(app *state.App, gate *guard.Gate) *Server {
+	s := &Server{App: app, Gate: gate, approvals: map[string]time.Time{}}
+	go s.modelCheckScheduler()
+	return s
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /", s.index)
+	mux.HandleFunc("GET /app.js", s.asset("app.js", "application/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /style.css", s.asset("style.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /i18n.js", s.asset("i18n.js", "application/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
+
+	mux.HandleFunc("POST /admin/api/login", s.login)
+	mux.HandleFunc("POST /admin/api/logout", s.withAuth(s.logout, true))
+	mux.HandleFunc("GET /admin/api/me", s.withAuth(s.me, false))
+	mux.HandleFunc("GET /admin/api/overview", s.withAuth(s.overview, false))
+	mux.HandleFunc("GET /admin/api/config", s.withAuth(s.getConfig, false))
+	mux.HandleFunc("PUT /admin/api/config", s.withAuth(s.putConfig, true))
+	mux.HandleFunc("GET /admin/api/config/export", s.withAuth(s.exportConfig, false))
+	mux.HandleFunc("POST /admin/api/config/import", s.withAuth(s.importConfig, true))
+	mux.HandleFunc("PUT /admin/api/settings", s.withAuth(s.putSettings, true))
+
+	mux.HandleFunc("GET /admin/api/providers", s.withAuth(s.getProviders, false))
+	mux.HandleFunc("PUT /admin/api/providers", s.withAuth(s.putProviders, true))
+	mux.HandleFunc("POST /admin/api/providers/{id}/key", s.withAuth(s.putProviderKey, true))
+	mux.HandleFunc("DELETE /admin/api/providers/{id}/key", s.withAuth(s.deleteProviderKey, true))
+	mux.HandleFunc("POST /admin/api/providers/{id}/test", s.withAuth(s.testProvider, true))
+	mux.HandleFunc("POST /admin/api/providers/{id}/discover", s.withAuth(s.discoverProviderModels, true))
+	mux.HandleFunc("DELETE /admin/api/providers/{id}", s.withAuth(s.deleteProvider, true))
+
+	mux.HandleFunc("GET /admin/api/models", s.withAuth(s.getModels, false))
+	mux.HandleFunc("PUT /admin/api/models", s.withAuth(s.putModels, true))
+	mux.HandleFunc("GET /admin/api/models/check", s.withAuth(s.getModelCheck, false))
+	mux.HandleFunc("POST /admin/api/models/check", s.withAuth(s.startModelCheck, true))
+	mux.HandleFunc("POST /admin/api/models/check/schedule", s.withAuth(s.putModelCheckSchedule, true))
+	mux.HandleFunc("POST /admin/api/pricing/research", s.withAuth(s.researchPricing, true))
+	mux.HandleFunc("GET /admin/api/routing", s.withAuth(s.getRouting, false))
+	mux.HandleFunc("PUT /admin/api/routing", s.withAuth(s.putRouting, true))
+	mux.HandleFunc("GET /admin/api/limits", s.withAuth(s.getLimits, false))
+	mux.HandleFunc("PUT /admin/api/limits", s.withAuth(s.putLimits, true))
+
+	mux.HandleFunc("GET /admin/api/sharing", s.withAuth(s.getSharing, false))
+	mux.HandleFunc("PUT /admin/api/sharing", s.withAuth(s.putSharing, true))
+	mux.HandleFunc("POST /admin/api/sharing/kill", s.withAuth(s.killSharing, true))
+	mux.HandleFunc("POST /admin/api/quick-share", s.withAuth(s.quickShare, true))
+
+	mux.HandleFunc("GET /admin/api/people", s.withAuth(s.getPeople, false))
+	mux.HandleFunc("POST /admin/api/people", s.withAuth(s.postPerson, true))
+	mux.HandleFunc("PUT /admin/api/people/{id}", s.withAuth(s.putPerson, true))
+	mux.HandleFunc("DELETE /admin/api/people/{id}", s.withAuth(s.deletePerson, true))
+	mux.HandleFunc("POST /admin/api/people/{id}/reset-key", s.withAuth(s.resetPersonKey, true))
+
+	mux.HandleFunc("GET /admin/api/invites", s.withAuth(s.getInvites, false))
+	mux.HandleFunc("POST /admin/api/invites", s.withAuth(s.postInvite, true))
+	mux.HandleFunc("GET /admin/api/pairings", s.withAuth(s.getPairings, false))
+	mux.HandleFunc("POST /admin/api/pairings/{id}/approve", s.withAuth(s.approvePairing, true))
+	mux.HandleFunc("POST /admin/api/pairings/{id}/deny", s.withAuth(s.denyPairing, true))
+
+	mux.HandleFunc("GET /admin/api/requests", s.withAuth(s.getRequests, false))
+	mux.HandleFunc("GET /admin/api/requests/{id}", s.withAuth(s.getRequest, false))
+	mux.HandleFunc("GET /admin/api/requests/{id}/content", s.withAuth(s.getContent, false))
+	mux.HandleFunc("GET /admin/api/stats", s.withAuth(s.getStats, false))
+	mux.HandleFunc("GET /admin/api/health", s.withAuth(s.getHealth, false))
+	mux.HandleFunc("GET /admin/api/audit", s.withAuth(s.getAudit, false))
+	mux.HandleFunc("GET /admin/api/events", s.withAuth(s.events, false))
+
+	mux.HandleFunc("POST /admin/api/playground", s.withAuth(s.playground, true))
+
+	mux.HandleFunc("GET /admin/api/rules/versions", s.withAuth(s.getRuleVersions, false))
+	mux.HandleFunc("POST /admin/api/rules/import", s.withAuth(s.importRules, true))
+	mux.HandleFunc("GET /admin/api/rules/export", s.withAuth(s.exportRules, false))
+	mux.HandleFunc("POST /admin/api/rules/rollback/{id}", s.withAuth(s.rollbackRules, true))
+
+	mux.HandleFunc("GET /admin/api/freebies", s.withAuth(s.getFreebies, false))
+	mux.HandleFunc("POST /admin/api/freebies/scan", s.withAuth(s.scanFreebies, true))
+	mux.HandleFunc("POST /admin/api/freebies/search", s.withAuth(s.searchFreebies, true))
+	mux.HandleFunc("POST /admin/api/freebies/add", s.withAuth(s.addFreebies, true))
+	mux.HandleFunc("POST /admin/api/freebies/{id}/add", s.withAuth(s.addFreebie, true))
+	mux.HandleFunc("POST /admin/api/freebies/{id}/block", s.withAuth(s.blockFreebie, true))
+
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := s.Gate.Check(r); err != nil {
+			if ge, ok := err.(*guard.GateError); ok {
+				http.Error(w, ge.Msg, ge.Status)
+			} else {
+				http.Error(w, "forbidden", http.StatusForbidden)
+			}
+			return
+		}
+		if s.Gate.CORS(w, r) {
+			return
+		}
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy",
+			"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		if strings.HasPrefix(r.URL.Path, "/admin/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) asset(name, ct string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		b, err := fs.ReadFile(uiFS, "ui/"+name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(b)
+	}
+}
+
+func (s *Server) index(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+	b, err := fs.ReadFile(uiFS, "ui/index.html")
+	if err != nil {
+		http.Error(w, "ui missing", 500)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(b)
+}
+
+type sessionCtx struct {
+	CSRF string
+}
+
+func (s *Server) withAuth(fn func(http.ResponseWriter, *http.Request, sessionCtx), requireCSRF bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		cookie, err := r.Cookie("llmr_admin")
+		if err != nil || cookie.Value == "" {
+			WriteJSON(w, 401, map[string]any{"error": "login required"})
+			return
+		}
+		csrf, ok, err := s.App.Store.AdminSession(secure.HashToken(cookie.Value))
+		if err != nil || !ok {
+			WriteJSON(w, 401, map[string]any{"error": "session expired"})
+			return
+		}
+		if requireCSRF {
+			if r.Header.Get("X-Admin-CSRF") != csrf {
+				WriteJSON(w, 403, map[string]any{"error": "invalid CSRF token"})
+				return
+			}
+		}
+		fn(w, r, sessionCtx{CSRF: csrf})
+	}
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	ip := remoteIP(r)
+	if banned, wait := s.App.Limiter.Banned("admin:" + ip); banned {
+		WriteJSON(w, 429, map[string]any{"error": "too many attempts", "retry_after": int(wait.Seconds()) + 1})
+		return
+	}
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := decode(r, &body); err != nil || body.Password == "" {
+		WriteJSON(w, 400, map[string]any{"error": "password required"})
+		return
+	}
+	hash, ok, err := s.App.Store.AdminHash()
+	if err != nil || !ok {
+		WriteJSON(w, 500, map[string]any{"error": "admin account is not initialised"})
+		return
+	}
+	if !secure.VerifyPassword(hash, body.Password) {
+		s.App.Limiter.FailAuth("admin:" + ip)
+		s.App.Store.Audit("admin", "login_failure", "ip="+ip)
+		WriteJSON(w, 401, map[string]any{"error": "wrong password"})
+		return
+	}
+	token, err := secure.RandomToken(32)
+	if err != nil {
+		WriteJSON(w, 500, map[string]any{"error": "entropy error"})
+		return
+	}
+	csrf, _ := secure.RandomToken(24)
+	expires := time.Now().Add(12 * time.Hour)
+	if err := s.App.Store.CreateAdminSession(secure.HashToken(token), csrf, expires); err != nil {
+		WriteJSON(w, 500, map[string]any{"error": "could not create session"})
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: "llmr_admin", Value: token, Path: "/", HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, Expires: expires, MaxAge: 12 * 3600})
+	s.App.Store.Audit("admin", "login_success", "ip="+ip)
+	WriteJSON(w, 200, map[string]any{"ok": true, "csrf": csrf, "expires_at": expires})
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
+	if c, err := r.Cookie("llmr_admin"); err == nil {
+		s.App.Store.DeleteAdminSession(secure.HashToken(c.Value))
+	}
+	http.SetCookie(w, &http.Cookie{Name: "llmr_admin", Value: "", Path: "/", HttpOnly: true, MaxAge: -1,
+		SameSite: http.SameSiteStrictMode})
+	WriteJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
+	cfg := s.App.Config()
+	WriteJSON(w, 200, map[string]any{"authenticated": true, "csrf": sc.CSRF, "version": s.App.Version,
+		"language": cfg.Language, "api_base": cfg.APIBaseURL(), "admin_base": cfg.AdminBaseURL(),
+		"config_path": s.App.CfgPath, "data_dir": s.App.DataDir,
+		"consent_accepted": cfg.Consent.Accepted})
+}
+
+func (s *Server) overview(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
+	cfg := s.App.Config()
+	day, month := dayStart(), monthStart()
+	today, _ := s.App.Store.Summary(day, "")
+	monthTot, _ := s.App.Store.Summary(month, "")
+	ratio, total, _ := s.App.Store.CacheRatio(day)
+	byProvider, _ := s.App.Store.Stats("provider", day)
+	byModel, _ := s.App.Store.Stats("model", day)
+	byTask, _ := s.App.Store.Stats("task", day)
+	recent, _ := s.App.Store.ListRequests(store.RequestFilter{Limit: 40})
+	health, _ := s.App.Store.ListHealth()
+	people, _ := s.App.Store.CountPeople(false)
+	spend, _ := s.App.Store.DailySpend(30)
+	snap := s.App.Budget.Snapshot(budgetLimits(cfg))
+	WriteJSON(w, 200, map[string]any{
+		"version": s.App.Version, "started": s.App.Started, "language": cfg.Language,
+		"today": today, "month": monthTot, "cache_ratio": ratio, "cache_samples": total,
+		"by_provider": byProvider, "by_model": byModel, "by_task": byTask,
+		"recent": recent, "health": health, "people": people, "spend_series": spend,
+		"urls":   s.connectionURLs(cfg),
+		"budget": snap, "sharing": map[string]any{"mode": cfg.Sharing.Mode, "open": s.App.Share.Open(),
+			"tls": cfg.Sharing.TLSEnabled, "public_hosts": cfg.Sharing.PublicHosts},
+		"savings": map[string]any{"baseline_usd": today.BaselineUSD, "actual_usd": today.CostUSD,
+			"net_usd":           round6(today.BaselineUSD - today.CostUSD),
+			"per_completed_job": perJob(today.CostUSD, today.OK)},
+	})
+}
+
+func (s *Server) connectionURLs(cfg *config.Config) map[string]string {
+	localAPI := cfg.APIBaseURL() + "/v1"
+	out := map[string]string{"admin": cfg.AdminBaseURL(), "local_api": localAPI, "client_api": localAPI}
+	scheme := "http"
+	if cfg.Sharing.TLSEnabled {
+		scheme = "https"
+	}
+	if cfg.Sharing.Mode == "network" && cfg.Sharing.Interface != "" {
+		if ifc, err := net.InterfaceByName(cfg.Sharing.Interface); err == nil {
+			if addrs, err := ifc.Addrs(); err == nil {
+				for _, a := range addrs {
+					if ipnet, ok := a.(*net.IPNet); ok && ipnet.IP.To4() != nil {
+						out["lan_api"] = fmt.Sprintf("%s://%s:%d/v1", scheme, ipnet.IP.String(), cfg.APIPort)
+						out["client_api"] = out["lan_api"]
+						break
+					}
+				}
+			}
+		}
+	}
+	if cfg.Sharing.Mode == "internet" {
+		host := cfg.Sharing.Tunnel.PublicHost
+		if host == "" && len(cfg.Sharing.PublicHosts) > 0 {
+			host = cfg.Sharing.PublicHosts[0]
+		}
+		if host != "" {
+			out["public_api"] = "https://" + host + "/v1"
+			out["client_api"] = out["public_api"]
+		}
+	}
+	return out
+}
+
+func perJob(cost float64, jobs int64) float64 {
+	if jobs == 0 {
+		return 0
+	}
+	return round6(cost / float64(jobs))
+}
+
+func round6(v float64) float64 { return float64(int64(v*1e6+0.5)) / 1e6 }
+
+func dayStart() time.Time {
+	n := time.Now().UTC()
+	return time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+func monthStart() time.Time {
+	n := time.Now().UTC()
+	return time.Date(n.Year(), n.Month(), 1, 0, 0, 0, 0, time.UTC)
+}
+
+func (s *Server) getConfig(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
+	WriteJSON(w, 200, s.App.Config())
+}
+
+func (s *Server) putConfig(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
+	var next config.Config
+	if err := decode(r, &next); err != nil {
+		WriteJSON(w, 400, map[string]any{"error": err.Error()})
+		return
+	}
+	if err := next.Validate(); err != nil {
+		WriteJSON(w, 400, map[string]any{"error": err.Error()})
+		return
+	}
+	cur := map[string]config.Provider{}
+	for _, p := range s.App.Config().Providers {
+		cur[p.ID] = p
+	}
+	for _, p := range next.Providers {
+		if p.Kind == "custom" && p.Enabled {
+			old, exists := cur[p.ID]
+			if !exists || old.Kind != "custom" || strings.TrimRight(old.BaseURL, "/") != strings.TrimRight(p.BaseURL, "/") {
+				if !s.isApproved(p.ID, p.BaseURL) {
+					WriteJSON(w, 400, map[string]any{"error": "custom provider address must be tested and approved first"})
+					return
+				}
+			}
+			if err := guard.ValidateUpstreamURL(p.BaseURL, p.AllowPrivate); err != nil {
+				WriteJSON(w, 400, map[string]any{"error": "address rejected: " + err.Error()})
+				return
+			}
+		}
+	}
+	err := s.App.Update(func(c *config.Config) error {
+		*c = next
+		return nil
+	})
+	if err != nil {
+		WriteJSON(w, 400, map[string]any{"error": err.Error()})
+		return
+	}
+	s.App.Store.Audit("admin", "config_replace", "")
+	WriteJSON(w, 200, map[string]any{"ok": true})
+}
+
+func budgetLimits(cfg *config.Config) budgetLimitsType {
+	return budgetLimitsType{DailyUSD: cfg.Budget.DailyUSD, MonthlyUSD: cfg.Budget.MonthlyUSD,
+		PerRequestUSD: cfg.Budget.PerRequestUSD, WarnPercent: cfg.Budget.WarnPercent, Action: cfg.Budget.OverageAction}
+}
+
+type budgetLimitsType = struct {
+	DailyUSD      float64
+	MonthlyUSD    float64
+	PerRequestUSD float64
+	WarnPercent   int
+	Action        string
+}
+
+// --- helpers -------------------------------------------------------------
+
+func decode(r *http.Request, v any) error {
+	r.Body = http.MaxBytesReader(nil, r.Body, 16<<20)
+	dec := json.NewDecoder(r.Body)
+	dec.UseNumber()
+	return dec.Decode(v)
+}
+
+func WriteJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func remoteIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func newID(prefix string) string {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+	return prefix + hex.EncodeToString(b)
+}
+
+func hashKey(k string) string { return secure.HashToken(k) }
+
+func readLimited(r io.Reader, n int64) ([]byte, error) {
+	return io.ReadAll(io.LimitReader(r, n))
+}
+
+func parseInt(s string, def int) int {
+	if s == "" {
+		return def
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return def
+	}
+	return n
+}
+
+func strPtr(s string) *string { return &s }
+
+var (
+	_ = fmt.Sprint
+	_ = os.Getenv
+	_ = errors.New
+	_ = sha256.Sum256
+	_ = strings.TrimSpace
+)
