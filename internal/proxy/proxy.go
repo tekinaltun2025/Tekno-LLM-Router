@@ -406,11 +406,13 @@ func (p *Proxy) models(w http.ResponseWriter, r *http.Request, requireAuth bool)
 	}
 	// 3) Tüm sağlayıcıların modelleri: "provider/model" ve eagerly upstream kimliği.
 	providerName := map[string]string{}
+	providerOn := map[string]bool{}
 	for _, pv := range cfg.Providers {
 		providerName[pv.ID] = pv.Name
+		providerOn[pv.ID] = pv.Enabled
 	}
 	for _, m := range cfg.Models {
-		if !m.Enabled {
+		if !m.Enabled || !providerOn[m.ProviderID] {
 			continue
 		}
 		if len(pr.Person.AllowedModels) > 0 && !contains(pr.Person.AllowedModels, m.ID) {
@@ -432,8 +434,10 @@ func (p *Proxy) geminiModels(w http.ResponseWriter, r *http.Request, requireAuth
 	}
 	cfg := p.App.Config()
 	providerName := map[string]string{}
+	providerOn := map[string]bool{}
 	for _, pv := range cfg.Providers {
 		providerName[pv.ID] = pv.Name
+		providerOn[pv.ID] = pv.Enabled
 	}
 	type gmodel struct {
 		Name        string `json:"name"`
@@ -456,7 +460,7 @@ func (p *Proxy) geminiModels(w http.ResponseWriter, r *http.Request, requireAuth
 		add(alias, alias, "Tekno LLM Router alias")
 	}
 	for _, m := range cfg.Models {
-		if !m.Enabled {
+		if !m.Enabled || !providerOn[m.ProviderID] {
 			continue
 		}
 		if len(pr.Person.AllowedModels) > 0 && !contains(pr.Person.AllowedModels, m.ID) {
