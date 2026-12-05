@@ -1,10 +1,81 @@
 # Tekno LLM Router
 
-One API endpoint for all your applications, plus a single admin screen in the browser. It routes each request by task type and quality tier using explicit rules, pins the model for the session, and enforces per-provider and per-person request/token limits before the request leaves the machine.
+> One local API endpoint for every AI application on your machine, with a single
+> admin screen, named route groups, real cost tracking and strict limit
+> enforcement.
 
-The UI never shows money budgets or cost calculations; only usage and remaining limits.
+**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `0.2.15`**
 
-**Türkçe doküman: [README.tr.md](README.tr.md)**
+[![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
+[![License](https://img.shields.io/badge/license-see%20LICENSE-blue)]()
+
+---
+
+## Table of contents
+
+- [What it is](#what-it-is)
+- [Screenshots](#screenshots)
+- [Why use it](#why-use-it)
+- [Quick start](#quick-start)
+- [Providers](#providers)
+- [Route groups (your own model names)](#route-groups-your-own-model-names)
+- [Model check and cost research](#model-check-and-cost-research)
+- [What clients see in `/v1/models`](#what-clients-see-in-v1models)
+- [Connecting clients](#connecting-clients)
+- [Sharing to other machines](#sharing-to-other-machines)
+- [Limits](#limits)
+- [Backup: export and import](#backup-export-and-import)
+- [Claude Code bridge](#claude-code-bridge)
+- [Free resources](#free-resources)
+- [Security model](#security-model)
+- [Command reference](#command-reference)
+- [Configuration](#configuration)
+- [Building from source](#building-from-source)
+- [Packages](#packages)
+- [How it works](#how-it-works)
+- [Gaps and limits](#gaps-and-limits)
+- [FAQ](#faq)
+- [License](#license)
+
+---
+
+## What it is
+
+Tekno LLM Router is a **single self-contained binary** that runs on your own
+machine and exposes one OpenAI-compatible API (`/v1`) plus one Anthropic-style
+API and one Gemini-style API. Your applications talk to the router; the router
+talks to whatever providers you configured.
+
+```
+┌──────────────┐   ┌────────────────┐   ┌───────────────────────┐
+│ Claude Code  │   │  OpenWebUI     │   │  Cline / Continue     │
+│ Cursor       │──▶│  Tekno Router  │──▶│  Anthropic / OpenAI   │
+│ Hermes       │   │  127.0.0.1:8787│   │  Google / DashScope   │
+│ your scripts │   └────────────────┘   │  OpenRouter / LM Studio│
+└──────────────┘            │           │  Command Code          │
+                            │           │  Claude Code (abonelik)│
+                    ┌───────▼────────┐  └───────────────────────┘
+                    │ Admin  :8788   │
+                    │ SQLite + JSON  │
+                    └────────────────┘
+```
+
+Key properties:
+
+- **One binary, no dependencies.** No cgo, no Node, no Docker. SQLite is embedded.
+- **No cloud account.** Keys, usage and configuration stay on your machine.
+- **Three API shapes at once.** OpenAI Chat Completions, Anthropic Messages and
+  Gemini `generateContent` are accepted on the same port.
+- **Your own route names.** Create `auto`, `code`, `chat`, `fast`, `best`, or any
+  name you like; list the models you want in the order you want.
+- **Real cost data.** Official pricing pages are parsed into per-million-token
+  prices, and capability/price labels are shown per model.
+- **Strict limits.** Per-provider and per-person request/token limits are checked
+  *before* the request leaves the machine, with `429` + `Retry-After`.
+- **No telemetry, no self-update, no phone-home.**
+
+---
 
 ## Screenshots
 
@@ -16,134 +87,276 @@ Real screenshots from a clean demo instance (no personal data).
 ### Providers — model check, refresh schedule, compact provider cards
 ![Providers](docs/screenshots/saglayicilar.png)
 
-### What clients see in `/v1/models`
-
-The list is ordered for easy picking:
-
-1. **Your route groups first** (`code`, `chat`, `auto`, `fast`, `best`, …) — `owned_by: tekno-route`.
-2. Classic aliases (`auto/ekonomik`, `auto/dengeli`, `auto/en-iyi`).
-3. **Every enabled model of every provider**, as `provider/model` (e.g. `anthropic/claude-sonnet-5-5`), with the provider name in `owned_by`.
-
-Gemini clients get the same order from `GET /v1beta/models` (`name: models/...`, display name prefixed with the provider).
-
-## Routing — your own route groups, provider tree with capability and price labels
+### Routing — named groups, provider tree with capability and price labels
 ![Routing](docs/screenshots/yonlendirme.png)
 
 ### Limits — per-provider request/token limits
 ![Limits](docs/screenshots/limitler.png)
 
-### Settings — features and full configuration export/import
+### Settings — feature flags and full configuration export/import
 ![Settings](docs/screenshots/ayarlar.png)
 
 ### Mobile layout
 <img src="docs/screenshots/mobil.png" width="320" alt="Mobile layout">
 
-## Status
+---
 
-| Stage | Scope | Status |
-|---|---|---|
-| 1a | A–G [1] items, H2/H3/H9 | Done and tested |
-| 1b | Remaining H [1] items | Done and tested (invites, person keys, Host/Origin, temporary ban, cut sharing) |
-| 2a | A–G [2] items | Mostly done; see gaps below |
-| 2b | H15–H18, I1–I9 | Connect app, pairing, signed requests, pinning and status work; Tailscale/Cloudflare setup is yours |
-| 2c | J1–J9 | Scan, trust classification, approved add, quota tracking work; J10 re-verification is missing |
-| 3 | Remaining [3] items | Partial; listed explicitly below |
+## Why use it
 
-Gaps are never presented as done: see [Gaps and limits](#gaps-and-limits).
+| Problem | What the router does |
+|---|---|
+| Every app needs its own API key and base URL | One endpoint, one key, many providers |
+| You do not know which model fits which job | Named route groups with ordered fallbacks |
+| A provider goes down mid-task | Automatic fallback to the next model in the group |
+| You cannot tell what a model actually costs | Official per-token prices + capability/price labels |
+| Someone shares your key and burns your quota | Per-key request/token limits, rate limit, expiry, revoke |
+| You want a local model for sensitive text | Mark providers local; sensitive requests never leave the machine |
+| Each tool speaks a different API shape | OpenAI, Anthropic and Gemini inputs on one port |
 
-## Install
+---
 
-Requires Go 1.27 or newer. The SQLite driver does not need cgo.
+## Quick start
 
-```bash
-go mod verify
-go build -trimpath -o llm-router ./cmd/llm-router
-go build -trimpath -o llm-router-connect ./cmd/llm-router-connect
-go build -trimpath -o claude-bridge ./cmd/claude-bridge
-```
+### Windows (portable, no installer)
 
-Cross-compile and package for Windows, Linux and macOS:
+1. Download `tekno-llm-router-<v>-windows-amd64.zip` from
+   [Releases](https://github.com/tekinaltun2025/Tekno-LLM-Router/releases).
+2. Unzip anywhere.
+3. Double-click `TeknoLLMRouter\Tekno LLM Router.bat`.
+4. Your browser opens `http://127.0.0.1:8788`.
+5. **The admin password is printed once in the console window — copy it.**
 
-```bash
-make cross        # raw binaries under dist/
-./scripts/package.sh 0.2.3
-# dist/tekno-llm-router-0.2.3-windows-amd64.zip
-# dist/tekno-llm-router-0.2.3-linux-amd64.tar.gz
-# dist/tekno-llm-router-0.2.3-darwin-arm64.tar.gz
-# dist/tekno-llm-router-0.2.3-all-platforms.zip + SHA256SUMS.txt
-```
+Stop with `Durdur.bat`.
 
-The version lives in `VERSION`; `./scripts/bump-version.sh` raises the patch number.
-
-### Portable packages (no installer)
-
-- **Windows:** unzip, run `TeknoLLMRouter\Tekno LLM Router.bat`. `Durdur.bat` stops it.
-- **Linux:** extract, run `./install.sh` (desktop icon + `~/.local/bin`) or `Tekno LLM Router.sh`; `./install.sh --service` for a systemd user unit.
-- **macOS:** extract and run `./install.sh`; if Gatekeeper blocks it, `xattr -d com.apple.quarantine`.
-
-Binaries are unsigned; SmartScreen and Gatekeeper may warn.
-
-## First run
+### Linux
 
 ```bash
-./llm-router
+tar xzf tekno-llm-router-<v>-linux-amd64.tar.gz
+cd tekno-llm-router-<v>-linux-amd64
+./install.sh              # installs to ~/.local/bin + desktop entry
+./install.sh --service    # additionally installs a systemd user unit
+llm-router                # start (or use the desktop icon)
 ```
 
-The admin password is printed **once**; store it. Then open <http://127.0.0.1:8788>.
+### macOS
 
-- API: `http://127.0.0.1:8787/v1`
-- Admin: `http://127.0.0.1:8788`
-- Reset password: `llm-router --reset-admin`
+```bash
+tar xzf tekno-llm-router-<v>-darwin-arm64.tar.gz
+cd tekno-llm-router-<v>-darwin-arm64
+./install.sh
+xattr -dr com.apple.quarantine ~/.local/bin/llm-router   # if Gatekeeper blocks
+llm-router
+```
 
-Configuration: `~/.config/llm-router/config.json`
-Data: `~/.local/share/llm-router/`
+### First run output
+
+```
+Tekno LLM Router 0.2.15
+  API    : http://127.0.0.1:8787/v1
+  Admin  : http://127.0.0.1:8788
+  Config : /home/you/.config/llm-router/config.json
+  Data   : /home/you/.local/share/llm-router
+  Sharing: off
+
+============================================================
+  YÖNETİM PAROLASI — BİR KEZ GÖSTERİLİR, ŞİMDİ KAYDEDİN
+  xxxx-xxxx-xxxx-xxxx
+============================================================
+```
+
+Lost it? `llm-router --reset-admin`
+
+---
 
 ## Providers
 
-Admin → **Providers**:
+Admin → **Providers**.
 
-1. Put the key's environment variable in **Env var** (recommended), or paste the key into **API key** and press **Save key**.
-2. The key is kept in the OS keyring (`secret-tool` / macOS `security`) when available, otherwise in a local vault encrypted with `master.key`.
-3. Verify with **Test connection**. A custom provider address can only be enabled after a successful test.
-4. Keys are never returned by any endpoint; the screen shows only the last four characters or the env var name.
+### Adding a key
 
-Built-in cards: Anthropic, OpenAI, Google Gemini, Alibaba DashScope (International), OpenRouter, LM Studio (local), and a Claude Code bridge (local use with a subscription; see `docs/CLAUDE-CODE.md`). Any OpenAI- or Anthropic-compatible custom address can be added.
+1. Paste the key into **API key** and press **Save** (or keep it in an env var
+   and put the variable name in **Env var** — recommended for CI).
+2. Press **Test** to verify. A custom provider address can only be enabled after
+   a successful test.
+3. Tick **Etkin / Enabled**.
 
-### Checking models and costs
+Keys are stored in the OS keyring (`secret-tool` on Linux, `security` on macOS)
+when available, otherwise in a local vault encrypted with `master.key`
+(`0600`). **No endpoint ever returns a key** — only the last four characters.
 
-- **Check models** refreshes each provider's `/models` list, tests every model with a tiny request, disables the ones that fail, and removes them from all routes. It can also run on a schedule (minutes).
-- **Research costs** pulls real per-token prices from official sources (Command Code pricing page, OpenRouter `/api/v1/models`) and writes input/output/cache prices plus a verification date.
-- Model rows carry two labels: **capability** (highest / balanced / basic + fast/slow) and **price class** (free / subscription / best price / cheap / normal / expensive).
+### Built-in provider cards
 
-## Client connection
+Anthropic · OpenAI · Google Gemini · Alibaba DashScope (International) ·
+OpenRouter · LM Studio (local) · **Claude Code (subscription bridge)** ·
+any OpenAI- or Anthropic-compatible custom address.
 
-Create a key first: **Genel bakış → API anahtarı üret** (one click, also opens the router to your local network) or **Sharing → Add person / app**. The key is shown once.
+### Compact cards
 
-### OpenAI-compatible clients (OpenCode, Cline, Continue, your scripts)
+The list shows **working providers first** (enabled + key present) and collapses
+the rest under *Other providers*. Every card is one line; press **Edit** to open
+its details. **Remove** resets a provider to its default state (custom providers
+are deleted).
+
+---
+
+## Route groups (your own model names)
+
+Admin → **Routing**. This is the core feature.
+
+```
+┌ Route name ────────────────────────────────────────────────┐
+│  auto   [Try next on failure ▾]                            │
+│  code   [Try next on failure ▾]                            │
+│  chat   [Next in turn per request ▾]                       │
+└────────────────────────────────────────────────────────────┘
+```
+
+**Create a group** → type a name (`code`, `chat`, `auto`, `Kod Yazma`, …) → **Add**.
+
+**Fill it** → pick the group, then press **+** next to any model in the provider
+tree on the right.
+
+**Order matters** → the left list is numbered:
+
+| # | Model | Capability | Price | Actions |
+|---|---|---|---|---|
+| 1 | Claude Haiku 5.5 | basic · fast | cheap | ⤒ ↑ ↓ Remove |
+| 2 | Qwen 3.7 Plus | balanced | cheap | ⤒ ↑ ↓ Remove |
+
+- **1st = primary**, the rest are fallbacks in order.
+- **⤒** moves a model straight to the top, **↑ ↓** move it one step.
+- **Only models in the list are ever used.** If all fail, the request fails —
+  nothing outside the group is tried.
+
+### Group behaviour
+
+| Mode | Meaning |
+|---|---|
+| **Try next on failure** | Use #1; on error/429/timeout go to #2, then #3… |
+| **Next in turn per request** | Round-robin: each request starts at the next model |
+| **Random** | Pick a random model in the group each request |
+
+### Auto-create
+
+**Otomatik oluştur / Auto-create** builds the standard groups from your enabled
+models:
+
+| Group | Contents |
+|---|---|
+| `auto` | every usable model, best capability first |
+| `code` | code-named models + highest capability ones |
+| `chat` | balanced/economy non-code models |
+| `fast` | models labelled fast |
+| `best` | highest-capability models only |
+
+Existing groups with the same name are updated; others are untouched.
+
+### How a client selects a group
+
+Put the **group name in the `model` field**:
+
+```json
+{ "model": "code", "messages": [{ "role": "user", "content": "refactor this" }] }
+```
+
+`model: "code"` → only the models in `code`. A concrete model id still works and
+bypasses groups entirely.
+
+---
+
+## Model check and cost research
+
+Both live on the **Providers** screen.
+
+### Check models
+
+**Modelleri check et / Check models**
+
+1. Refreshes each enabled provider's `/models` list (new models are added).
+2. Tests every model with a tiny real request.
+3. Models that fail or disappeared are disabled.
+4. They are removed from **every route group** and from the legacy fallback
+   chains, so nothing points at a dead model.
+5. New models are added to matching groups (`code` → code models, `fast` → fast
+   models, …) and to groups that already contain a model from the same provider.
+
+**Schedule:** *Every (minutes)* — `0` disables it, `60` runs hourly. Progress is
+shown live (`Checking: 12/99`).
+
+> Cost warning: this makes one tiny call per model and can consume quota.
+
+### Research costs
+
+**Maliyet araştır / Research costs** reads official sources and writes real
+per-million-token prices:
+
+| Source | Parsed from |
+|---|---|
+| Command Code | `commandcode.ai/docs/resources/pricing-limits` (embedded model table) |
+| OpenRouter | `openrouter.ai/api/v1/models` |
+
+Each updated model gets `input/output/cache` prices plus a verification date.
+Other providers need manual entry — their pricing pages cannot be parsed
+reliably, and writing a wrong price is worse than writing none.
+
+### Labels
+
+Every model row shows two independent labels:
+
+| Label | Values | Meaning |
+|---|---|---|
+| **Capability** | highest / balanced / basic (+ fast / slow) | model class from its naming hierarchy (`opus`/`max`/`ultra` > `sonnet`/`pro` > `flash`/`lite`/`mini`) |
+| **Price** | free / subscription / best price / cheap / normal / expensive | average of input+output price per 1M tokens |
+
+---
+
+## What clients see in `/v1/models`
+
+The list is ordered for easy picking:
+
+1. **Your route groups first** (`code`, `chat`, `auto`, …) — `owned_by: tekno-route`
+2. Classic aliases: `auto/ekonomik`, `auto/dengeli`, `auto/en-iyi`
+3. **Every enabled model of every enabled provider**, as `provider/model`
+   (e.g. `anthropic/claude-sonnet-5-5`), with the provider name in `owned_by`
+
+Models from **disabled providers are not listed** — no dead entries.
+
+Gemini clients get the same order from `GET /v1beta/models`
+(`name: models/…`, display name prefixed with the provider).
+
+---
+
+## Connecting clients
+
+Create a key first: **Overview → API anahtarı üret** (one click, also opens the
+router to your LAN), or **Sharing → Add person / app**. The key is shown once.
+
+### OpenAI-compatible clients
 
 - Base URL: `http://127.0.0.1:8787/v1`
-- API key: the person/app key you created
-- Model: `auto`, `auto/ekonomik`, `auto/dengeli`, `auto/en-iyi`, any custom route name you created (e.g. `code`, `chat`), or a concrete catalog model id
+- API key: your `llmr_...` key
+- Model: a group name (`code`, `chat`, `auto`) or a concrete id
 
-OpenCode example (`opencode.json`):
+**OpenCode** (`opencode.json`):
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "provider": {
-    "llmrouter": {
+    "tekno": {
       "npm": "@ai-sdk/openai-compatible",
       "options": { "baseURL": "http://127.0.0.1:8787/v1", "apiKey": "llmr_..." },
-      "models": { "auto": { "name": "Tekno LLM Router auto" } }
+      "models": { "auto": { "name": "Tekno auto" }, "code": { "name": "Tekno code" } }
     }
   },
-  "model": "llmrouter/auto"
+  "model": "tekno/auto"
 }
 ```
 
-Cline/Continue: pick "OpenAI Compatible", enter the base URL and key, put `auto` in the model field.
+**Cline / Continue / OpenWebUI / Hermes**: choose *OpenAI Compatible*, enter the
+base URL and the key, put `auto` in the model field.
 
-### Claude Code (Anthropic Messages)
+### Anthropic-compatible clients
 
 ```bash
 export ANTHROPIC_BASE_URL=http://127.0.0.1:8787
@@ -152,98 +365,313 @@ export ANTHROPIC_MODEL=auto
 claude
 ```
 
-If Claude Code insists on validating the model name, pass a catalog id such as `claude-sonnet-5-5` instead of `auto`. The router treats that as a manual choice and **does not switch models**; it only translates the format when the provider is not Anthropic.
+### Gemini-compatible clients
 
-### Your own app / curl
+Base URL `http://127.0.0.1:8787`, key `llmr_...`, model `auto`.
+
+### curl
 
 ```bash
 curl http://127.0.0.1:8787/v1/chat/completions \
   -H 'Authorization: Bearer llmr_...' \
   -H 'Content-Type: application/json' \
   -H 'X-LLM-Session-Id: my-session' \
-  -H 'X-LLM-Task: deep' \
-  -H 'X-LLM-Tier: dengeli' \
   -d '{"model":"auto","messages":[{"role":"user","content":"Hello"}]}'
 ```
 
-Response headers: `X-LLM-Request-Id`, `X-LLM-Provider`, `X-LLM-Model`, `X-LLM-Model-ID`, `X-LLM-Task`, `X-LLM-Tier`, `X-LLM-Effort`, `X-LLM-Rule`, `X-LLM-Reason`, `X-LLM-Attempts`, `X-LLM-Cache`, `X-LLM-Warning-B64`.
+### Streaming
 
-## Routing
+Send `"stream": true` for Server-Sent Events on all three formats.
 
-Admin → **Routing**. Create your own named routes (`auto`, `code`, `chat`, `fast`, `best`, …):
+### Response headers
 
-- Pick a route, then press **+** next to a model in the provider tree to add it.
-- The list is ordered: #1 is primary, the rest are fallbacks.
-- Each route has a behaviour combo: **try next on failure**, **next in turn per request** (round-robin), or **random**.
-- **Auto-create** builds the standard groups; **Research costs** fills real prices.
-- **Only models you added are used.** If all of them fail, the request fails — nothing outside the list is tried.
-- The legacy 5×3 task/tier table is kept under **Advanced** for compatibility with `auto/ekonomik`, `auto/dengeli`, `auto/en-iyi`.
+`X-LLM-Request-Id` · `X-LLM-Provider` · `X-LLM-Model` · `X-LLM-Model-ID` ·
+`X-LLM-Task` · `X-LLM-Tier` · `X-LLM-Effort` · `X-LLM-Rule` · `X-LLM-Reason` ·
+`X-LLM-Attempts` · `X-LLM-Cache` · `X-LLM-Warning-B64`
+
+---
+
+## Sharing to other machines
+
+### Local network (one click)
+
+**Overview → API anahtarı üret**
+
+1. Finds your LAN interface and IP automatically (`192.168.x.x`).
+2. Opens the API to the local network on that interface.
+3. Creates a **named** API key.
+4. Shows the URL, the key and a ready-to-run `curl` example.
+
+Each key keeps a name, prefix, last-used time and a **Delete** button. Keys keep
+working until deleted; deleting the last one closes LAN access automatically.
+
+`http://<server-ip>:8787/v1` is then reachable from any machine on the same
+Wi-Fi/LAN. The admin screen (`8788`) **stays loopback-only**.
+
+### Internet
+
+**Sharing** → mode *internet*, tunnel provider (Tailscale / Cloudflare /
+custom), TLS certificate and identity header. This part is your setup; the
+router provides the listener and header validation.
+
+> LAN sharing without TLS is plain HTTP. Anyone on the same network can read
+> traffic. Acceptable on a trusted home network — not on guest Wi-Fi.
+
+---
 
 ## Limits
 
-Admin → **Limits**. Set per-provider and per-person limits for requests and tokens (daily, monthly), rate per minute and concurrency. Enforcement is atomic and returns `429` with `Retry-After`; when a limit is reached the next allowed fallback is used. Limits travel with the request, never after the fact.
+Admin → **Limits**. Per provider and per person:
 
-## Sharing
+- requests per minute / per day / per month
+- tokens per day / per month
+- concurrency
+- per-key rate limit, expiry, allowed models
 
-**Genel bakış → API anahtarı üret** creates a named key and opens the API to your local network (same Wi-Fi/LAN). Keys stay valid until you delete them; each key has a name, a prefix, last-use time and a **Delete** button. Deleting the last key closes LAN access automatically.
+Enforcement is atomic and happens **before** the provider call. When a limit is
+hit, the next allowed fallback is used; if none, `429` with `Retry-After`.
 
-For internet exposure use **Sharing** with a tunnel (Tailscale/Cloudflare) plus TLS and identity headers.
+---
 
-## Connect app (`llm-router-connect`)
+## Backup: export and import
 
-Pairs a second machine with an invite, stores the key with `0600`, signs requests with Ed25519, rejects replayed nonces, pins the SPKI and reports status.
+Admin → **Settings → Backup**.
+
+- **Export**: one JSON file with providers, models, routes, limits, feature flags,
+  provider secrets (encrypted) and person keys (SHA-256 hashes only — the plain
+  key is never in the file).
+- **Import**: two modes
+  - **Merge (keep existing)** — adds/updates what is in the file, keeps the rest.
+  - **Replace everything** — the configuration becomes exactly the file (asks for
+    confirmation).
+
+Invalid files are rejected before anything changes.
+
+---
+
+## Claude Code bridge
+
+Use a **Claude subscription** through the router without copying any token.
+
+```
+Client → router :8787 → claude-bridge :8791 → claude CLI (your session)
+```
+
+- Runs the official, unmodified `claude` binary with `-p`.
+- Uses *your* subscription session; no OAuth token is extracted or stored.
+- `ANTHROPIC_API_KEY` is stripped from the child process so you are not billed
+  per token.
+- Tools are disabled (`--tools ""`) and the bridge binds to `127.0.0.1` only.
+
+Requirements: `claude` installed and logged in.
+
+```bash
+claude --version
+claude auth status     # loggedIn: true
+systemctl --user status llm-router-claude-bridge
+curl -s http://127.0.0.1:8791/health
+```
+
+Models appear as `claudecode/haiku|sonnet|opus`.
+
+⚠️ **Read this first.** Anthropic's terms intend subscription OAuth for Claude
+Code and native Anthropic apps, not for third-party routing. This bridge is for
+**personal, single-user, local** use. Do not expose it, do not share it, and
+expect the provider to be able to restrict it. Each request starts a new `claude`
+process (~2–4 s) and carries Claude Code's system context (~80k prompt tokens),
+so the subscription limit drains much faster than the API.
+
+Details: [docs/CLAUDE-CODE.md](docs/CLAUDE-CODE.md)
+
+---
+
+## Free resources
+
+Admin → **Free resources**: one button scans the internet (Hacker News, GitHub,
+official directories) for permanent and temporary free providers/models,
+classifies trust, and lets you add the safe ones with a key. Community results
+are shown for reference only.
+
+---
+
+## Security model
+
+| Control | Behaviour |
+|---|---|
+| Bind address | API and admin default to `127.0.0.1`; LAN sharing is explicit |
+| Admin isolation | Separate port, own gate, loopback-only |
+| Auth | argon2id password, session cookie, CSRF token on every write |
+| Host / Origin | Validated; a spoofed `Host` returns `421` |
+| Keys | OS keyring or `master.key`-encrypted vault, `0600`; never returned |
+| Person keys | SHA-256 hash only, shown once at creation |
+| Logging | Content logging opt-in, metadata-only by default |
+| Network | No telemetry, no self-update, no outbound call except to your providers |
+
+---
+
+## Command reference
+
+```bash
+llm-router                     # start
+llm-router --version           # print version
+llm-router --reset-admin       # new admin password (printed once)
+llm-router --config <path>     # alternate config file
+llm-router --data <dir>        # alternate data directory
+```
+
+Other binaries in the package:
+
+| Binary | Purpose |
+|---|---|
+| `llm-router` | The router itself |
+| `llm-router-connect` | Pair a second machine, signed requests, SPKI pinning |
+| `claude-bridge` | Local Claude subscription bridge (`127.0.0.1:8791`) |
+
+`llm-router-connect`:
 
 ```bash
 llm-router-connect pair --server http://192.168.1.10:8787 --invite <invite> --name laptop
 llm-router-connect run
+llm-router-connect status
 ```
 
-## Free resources
+---
 
-Admin → **Free resources**: one button scans the internet (Hacker News, GitHub, official directories) for permanent and temporary free providers/models, classifies trust, and lets you add the safe ones with a key. Community results are shown for reference only.
+## Configuration
 
-## Security summary
+| Path | Contents |
+|---|---|
+| `~/.config/llm-router/config.json` | Providers, models, routes, limits, flags (`0600`) |
+| `~/.local/share/llm-router/router.db` | Usage, sessions, person keys, sessions |
+| `~/.local/share/llm-router/master.key` | 32-byte encryption key (`0600`, generated on first run) |
+| `~/.config/llm-router/` | Windows: `%USERPROFILE%\.config\llm-router\` |
 
-- API and admin default to loopback only; sharing must be enabled explicitly.
-- Admin on its own port with CSRF, session cookie, argon2id password, Host/Origin validation.
-- Provider keys encrypted at rest (`master.key`, `0600`) or kept in the OS keyring; never returned by the API.
-- Content logging is opt-in and metadata-only by default; retention is configurable.
-- No telemetry, no self-update, no outbound calls except to the providers you configured.
+Copy `config.json` **and** `master.key` together — without the key, stored
+provider secrets cannot be decrypted. The cleanest migration is
+**Settings → Export / Import**.
 
-## Backup
+Key configuration fields:
 
-Admin → **Settings → Backup**: export the whole configuration (providers, models, routes, limits, person keys) as one JSON file; import it back in *merge* or *replace* mode. Provider secrets are included encrypted; person keys only as SHA-256 hashes.
+| Field | Meaning |
+|---|---|
+| `api_host` / `api_port` | API listener (default `127.0.0.1:8787`) |
+| `admin_host` / `admin_port` | Admin listener (default `127.0.0.1:8788`) |
+| `sharing.mode` | `off` · `network` · `internet` |
+| `sharing.interface` / `allowed_cidrs` | Which interface/CIDRs may reach the API |
+| `routing.routes[]` | Your named groups: `{name, models[], mode}` |
+| `routing.rules[]` | Legacy 5×3 task/tier table |
+| `features.model_check_minutes` | Automatic model check interval (`0` = off) |
 
-## Tests
+---
+
+## Building from source
+
+Requires Go 1.27+ (no cgo).
 
 ```bash
-go test ./...
+git clone https://github.com/tekinaltun2025/Tekno-LLM-Router
+cd Tekno-LLM-Router
+go mod verify
+make build        # llm-router, llm-router-connect, claude-bridge
+make test         # full test suite
+make cross        # cross-compile all platforms into dist/
+./scripts/package.sh   # versioned Windows/Linux/macOS packages
 ```
 
-Fake providers drive end-to-end tests; there are suites for concurrency limits, security and pairing.
+Version lives in `VERSION`; `./scripts/bump-version.sh` raises the patch number.
+
+---
+
+## Packages
+
+| File | Platform |
+|---|---|
+| `tekno-llm-router-<v>-windows-amd64.zip` | Windows 10/11 x64 |
+| `tekno-llm-router-<v>-windows-arm64.zip` | Windows ARM64 |
+| `tekno-llm-router-<v>-linux-amd64.tar.gz` | Linux x64 |
+| `tekno-llm-router-<v>-linux-arm64.tar.gz` | Linux ARM64 |
+| `tekno-llm-router-<v>-darwin-amd64.tar.gz` | macOS Intel |
+| `tekno-llm-router-<v>-darwin-arm64.tar.gz` | macOS Apple Silicon |
+| `tekno-llm-router-<v>-all-platforms.zip` | All of the above |
+| `SHA256SUMS.txt` | Checksums |
+
+Binaries are unsigned: Windows SmartScreen and macOS Gatekeeper may warn.
+
+---
+
+## How it works
+
+```
+request ──▶ parse (OpenAI | Anthropic | Gemini)
+        ──▶ authenticate key → person/app
+        ──▶ limit check (requests, tokens, rate, concurrency)
+        ──▶ route decision
+              ├─ explicit model id      → that model
+              ├─ named group            → its ordered models
+              └─ auto/*                 → legacy 5×3 table
+        ──▶ capability filter (vision, tools, thinking, context)
+        ──▶ translate body to the provider's format
+        ──▶ call upstream, on failure try the next candidate
+        ──▶ translate the response back to the caller's format
+        ──▶ record usage, tokens, duration, decision reason
+```
+
+- Format translation preserves thinking blocks, tool call ids and cache markers.
+- Parameters that cannot be carried produce a **visible warning**, never silent loss.
+- The decision (provider, model, rule, reason, attempts) is recorded per request
+  and visible in **Request stream**.
+
+---
 
 ## Gaps and limits
 
-These are deliberately not done or only partial:
+Listed honestly; nothing here is presented as finished.
 
-- **B14/B15**: no small classifier and no tier suggestion from history.
-- **C5/C6/C7/C9/C10/C11/C12/C13**: no cache-busting warning, no TTL choice, no tool-output trimming, no short-reply style, no discounted tier, no batch queue, no history summarisation, no local-first escalation.
-- **A8/A9**: no periodic health probing or model discovery/import beyond the manual/check button; health uses error counters.
-- **D4**: no provider-level rate limiting (per-person RPM/concurrency exists).
-- **E4**: cache hit rate is global; no per-session/route breakdown or drop alarm.
-- **E6**: content logging is global opt-in, not per session.
-- **F2/F4**: no side-by-side comparison and no rule replay from history.
-- **G8**: OpenAI Responses and Gemini formats work non-streaming; SSE translation is not implemented (returns 501).
-- **H15/H16**: tunnel listener and identity header exist; Tailscale/Cloudflare setup is yours, no Cloudflare named-tunnel automation.
-- **H18**: no guest self-service page; `/v1/usage/me` JSON exists.
-- **H19/H20**: no embedded network or mDNS.
-- **I10**: no signed installers or signed updates (paid certificate required).
-- **J10**: no timed re-verification and diffing of free resources.
-- **Person reset interval**: stored and shown; the limit window is currently UTC day/month.
-- **Effort**: decisions and downshift are recorded; injecting `reasoning_effort`/thinking budget upstream is limited to the caller's own parameters.
-- **Price research** covers Command Code and OpenRouter only; other providers need a manual price entry because their pricing pages cannot be parsed reliably.
-- **Capability labels** are derived from model naming (opus/max/ultra > sonnet/pro > flash/lite/mini), not from benchmark scores.
+- **B14/B15** — no small classifier, no tier suggestion from history.
+- **C5–C13** — no cache-busting warning, TTL choice, tool-output trimming, short
+  reply style, discounted tier, batch queue, history summarisation, local-first
+  escalation.
+- **A8/A9** — health is error-counter based; no periodic probing outside the
+  manual/scheduled model check.
+- **D4** — no provider-level rate limiting (per-person RPM/concurrency exists).
+- **E4** — cache hit rate is global; no per-session/route breakdown.
+- **E6** — content logging is a global opt-in, not per session.
+- **G8** — OpenAI Responses and Gemini work non-streaming; SSE translation for
+  those two formats is not implemented (`501`).
+- **I10** — no signed installers or signed updates.
+- **J10** — no timed re-verification of free resources.
+- **Cost research** covers Command Code and OpenRouter only.
+- **Capability labels** come from model naming, not from benchmarks.
+- **Route groups** have no per-group limits; limits are per provider/person.
 
-## License and liability
+---
 
-Use at your own risk. No warranty. Provider terms and prices are your responsibility.
+## FAQ
+
+**Does it need internet?** Only to reach the providers you configure. Nothing
+else is contacted.
+
+**Can several people use it?** Yes — create a key per person/app with its own
+limits.
+
+**Is my API key stored in the repo?** No. Keys live in `config.json`/`router.db`
+on your machine, encrypted; the repository contains no personal data.
+
+**Why does `auto` pick a different model each time?** It uses the legacy table
+(or your group order). Use a named group for full control.
+
+**Can I use the same key on two machines?** Yes, if both can reach the router
+(`network` mode + key).
+
+**Does it work offline with LM Studio?** Yes — LM Studio is a normal provider at
+`127.0.0.1:1234`.
+
+**How do I move to a new machine?** Install the package, then **Settings →
+Export** on the old machine and **Import** on the new one.
+
+---
+
+## License
+
+See [LICENSE](LICENSE). Use at your own risk; no warranty. Provider terms and
+prices are your responsibility.
