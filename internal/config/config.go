@@ -587,6 +587,7 @@ func (c *Config) Normalize() {
 	}
 	c.migrateLocalProvider()
 	c.ensureClaudeCode()
+	c.ensureToolCaps()
 	// Load tarafında kalıcılaştırma için sonucu sakla.
 	c.classified = c.classifyUnsetModels()
 	for i := range c.Routing.Routes {
@@ -598,6 +599,41 @@ func (c *Config) Normalize() {
 	}
 	sort.Slice(c.Providers, func(i, j int) bool { return c.Providers[i].ID < c.Providers[j].ID })
 	sort.Slice(c.Models, func(i, j int) bool { return c.Models[i].ID < c.Models[j].ID })
+}
+
+// ensureToolCaps, sağlayıcıdan keşfedilen OpenAI-uyumlu modellere "tools"
+// yeteneği ekler. Bu modeller function calling destekler; aksi hâlde araç
+// kullanan istemciler (Hermes, Cline...) tüm modelleri reddediyordu.
+func (c *Config) ensureToolCaps() {
+	kinds := map[string]string{}
+	for _, p := range c.Providers {
+		kinds[p.ID] = p.Kind
+	}
+	change := false
+	for i := range c.Models {
+		m := &c.Models[i]
+		if !strings.Contains(m.Notes, "Discovered from") {
+			continue
+		}
+		k := kinds[m.ProviderID]
+		if k != "custom" && k != "openai" && k != "google" && k != "dashscope" && k != "openrouter" {
+			continue
+		}
+		has := false
+		for _, cp := range m.Capabilities {
+			if cp == "tools" {
+				has = true
+				break
+			}
+		}
+		if !has {
+			m.Capabilities = append(m.Capabilities, "tools")
+			change = true
+		}
+	}
+	if change {
+		c.classified = true
+	}
 }
 
 // classifyUnsetModels, yetenek/hız etiketi boş kalmış (özellikle keşifle eklenen)

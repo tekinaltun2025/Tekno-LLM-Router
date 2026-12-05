@@ -282,10 +282,15 @@ func (s *Server) discoverModels(ctx context.Context, p config.Provider) (int, er
 				maxOut = ctxWindow
 			}
 			quality, speed := config.ClassifyModel(dm.ID + " " + name)
+			caps := []string{core.CapText}
+			if p.Kind == "custom" || p.Kind == "openai" || p.Kind == "google" ||
+				p.Kind == "dashscope" || p.Kind == "openrouter" {
+				caps = append(caps, core.CapTools)
+			}
 			c.Models = append(c.Models, core.Model{
 				ID: p.ID + "/" + dm.ID, ProviderID: p.ID, UpstreamID: dm.ID,
 				DisplayName: name, ContextWindow: ctxWindow, MaxOutput: maxOut,
-				Capabilities: []string{core.CapText}, Quality: quality, Speed: speed,
+				Capabilities: caps, Quality: quality, Speed: speed,
 				Enabled: true, SourceURL: source, VerifiedAt: config.VerifiedAt,
 				Price: core.Price{}, Notes: "Discovered from " + p.Name + " /v1/models.",
 			})
