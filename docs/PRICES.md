@@ -1,5 +1,8 @@
 # Fiyat kaynakları ve doğrulama
 
+> Bu belge Türkçedir. English docs: [README.md](../README.md)
+
+
 Doğrulama tarihi: **2026-12-03**. Her satır katalogda `source_url` ve `verified_at` taşır. 30 günden eski satırlar yönetim ekranında uyarır.
 
 Bu tablo bir kopyadır; gerçek kaynak yapılandırmadaki model satırlarıdır. Fiyatlar USD / 1M token.

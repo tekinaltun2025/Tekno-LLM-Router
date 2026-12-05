@@ -1,5 +1,8 @@
 # Güvenlik modeli ve bilinen sınırlar
 
+> Bu belge Türkçedir. English docs: [README.md](../README.md)
+
+
 ## Varsayılanlar
 
 - API, yönetim ve bağlantı köprüsü yalnız `127.0.0.1` üzerinde dinler.
