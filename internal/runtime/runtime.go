@@ -293,9 +293,16 @@ func (r *Runtime) applySpecs(specs []listenerSpec) error {
 		}
 	}
 	for _, cur := range stopping {
-		_ = cur.srv.Close()
+		// Yalnız yeni bağlantı kabulünü durdur; açık bağlantılar (bu isteği
+		// işleyen dâhil) cevabını gönderebilsin. Aksi hâlde uygulama, kendi
+		// yanıtını taşıyan bağlantıyı kapatır ve tarayıcı "Failed to fetch"
+		// görür.
+		if cur.ln != nil {
+			_ = cur.ln.Close()
+		}
 		delete(r.running, cur.spec.name)
 		log.Printf("listener closed: %s (%s)", cur.spec.name, cur.spec.addr)
+		go retireServer(cur.srv)
 	}
 	// Paylaşım dinleyicisi kurulamazsa yalnız o düşer; yönetim ekranı açık
 	// kalır ki kullanıcı arayüzden nedeni görüp düzeltebilsin.
@@ -344,6 +351,17 @@ func (r *Runtime) restoreLocked(stopped []*running) {
 			continue
 		}
 		log.Printf("listener %s restored on %s", cur.spec.name, cur.spec.addr)
+	}
+}
+
+// retireServer, kapanan dinleyicinin sürmekte olan isteklerini bitirmesine
+// kısa bir süre tanır, sonra sunucuyu kapatır. Bağlantıyı hemen kesmek
+// işlenmekte olan yanıtı (port değiştiren yapılandırma isteği gibi) yok eder.
+func retireServer(srv *http.Server) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		_ = srv.Close()
 	}
 }
 
