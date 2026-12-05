@@ -221,7 +221,7 @@ window.I18N = {
     model_tree_hint: "Modelin yanındaki + ile seçili yönlendirmeye ekle.",
     fetch_models: "Modelleri getir",
     model_check: "Model kontrolü",
-    check_models: "Modelleri check et",
+    check_models: "Modelleri dene",
     check_hint: "Önce sağlayıcıların model listesi yenilenir, sonra her model küçük bir istekle denenir; çalışmayanlar listeden ve yönlendirmelerden çıkarılır. Kota harcar ve uzun sürebilir.",
     check_never: "Henüz kontrol yapılmadı.",
     check_running: "Kontrol ediliyor:",

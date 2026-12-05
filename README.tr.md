@@ -4,7 +4,7 @@
 > yönetim ekranı, adlandırılmış yönlendirme grupları, gerçek maliyet takibi ve
 > katı limit denetimi.
 
-**English documentation: [README.md](README.md)** · **Sürüm: `0.2.15`**
+**English documentation: [README.md](README.md)** · **Sürüm: `0.2.18`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -81,22 +81,22 @@ router sizin tanımladığınız sağlayıcılara gider.
 Temiz bir demo örneğinden alınmış gerçek ekran görüntüleri (kişisel veri yok).
 
 ### Genel bakış — bağlantı bilgileri, tek tıkla API anahtarı, kullanım kartları
-![Genel bakış](docs/screenshots/genel-bakis.png)
+![Genel bakış](docs/screenshots/tr-overview.png)
 
 ### Sağlayıcılar — model kontrolü, yenileme zamanlaması, kompakt kartlar
-![Sağlayıcılar](docs/screenshots/saglayicilar.png)
+![Sağlayıcılar](docs/screenshots/tr-providers.png)
 
 ### Yönlendirme — adlandırılmış gruplar, yetenek ve ücret etiketli model ağacı
-![Yönlendirme](docs/screenshots/yonlendirme.png)
+![Yönlendirme](docs/screenshots/tr-routing.png)
 
 ### Limitler — sağlayıcı başına istek/token limitleri
-![Limitler](docs/screenshots/limitler.png)
+![Limitler](docs/screenshots/tr-limits.png)
 
 ### Ayarlar — özellik bayrakları ve tam yapılandırma dışa/içe aktarma
-![Ayarlar](docs/screenshots/ayarlar.png)
+![Ayarlar](docs/screenshots/tr-settings.png)
 
 ### Mobil görünüm
-<img src="docs/screenshots/mobil.png" width="320" alt="Mobil görünüm">
+<img src="docs/screenshots/tr-mobile.png" width="320" alt="Mobil görünüm">
 
 ---
 
@@ -150,7 +150,7 @@ llm-router
 ### İlk çalıştırma çıktısı
 
 ```
-Tekno LLM Router 0.2.15
+Tekno LLM Router 0.2.18
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
   Config : /home/kullanici/.config/llm-router/config.json
@@ -268,9 +268,9 @@ yazarsanız gruplar devre dışı kalır.
 
 İkisi de **Sağlayıcılar** ekranındadır.
 
-### Modelleri check et
+### Modelleri dene
 
-**Modelleri check et**
+**Modelleri dene**
 
 1. Her etkin sağlayıcının `/models` listesini tazeler (yeni modeller eklenir).
 2. Her modeli küçük bir gerçek istekle dener.
