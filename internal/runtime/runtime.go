@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -101,10 +102,6 @@ func hostVariants(host string, port int) (hosts, origins []string) {
 
 func (r *Runtime) desired() ([]listenerSpec, error) {
 	cfg := r.App.Config()
-	scheme := "http"
-	if cfg.Sharing.TLSEnabled {
-		scheme = "https"
-	}
 	var specs []listenerSpec
 
 	// Admin: loopback only, separate port, its own gate.
@@ -127,67 +124,98 @@ func (r *Runtime) desired() ([]listenerSpec, error) {
 		gate: lg, handler: r.Proxy.APIHandler(false, "loopback"), source: "loopback"})
 
 	if cfg.Sharing.Mode == "network" {
-		ip, subnet, err := interfaceIP(cfg.Sharing.Interface)
+		spec, err := r.lanSpec(cfg)
 		if err != nil {
-			return nil, err
+			// Paylaşım kurulamadı diye yönetim ekranını ve yerel API'yi
+			// kapatmayız: kullanıcı hatayı görüp arayüzden düzeltebilmeli.
+			log.Printf("sharing listener skipped: %v", err)
+			r.App.SetShareErr(err.Error())
+		} else {
+			specs = append(specs, spec)
+			r.App.SetShareErr("")
 		}
-		hosts := append([]string{}, loopbackHosts(cfg.APIPort)...)
-		origins := append([]string{}, loopbackOrigins(cfg.APIPort, scheme)...)
-		if ip != "" {
-			h, o := hostVariants(ip, cfg.APIPort)
-			hosts = append(hosts, h...)
-			origins = append(origins, o...)
-		}
-		if hn, _ := os.Hostname(); hn != "" {
-			h, o := hostVariants(hn, cfg.APIPort)
-			hosts = append(hosts, h...)
-			origins = append(origins, o...)
-		}
-		for _, ph := range cfg.Sharing.PublicHosts {
-			h, o := hostVariants(ph, cfg.APIPort)
-			hosts = append(hosts, h...)
-			origins = append(origins, o...)
-		}
-		cidrs := cfg.Sharing.AllowedCIDRs
-		if len(cidrs) == 0 && subnet != "" {
-			cidrs = []string{subnet}
-		}
-		g, err := guard.NewGate(hosts, origins, cidrs, false)
-		if err != nil {
-			return nil, err
-		}
-		addr := fmt.Sprintf("%s:%d", ip, cfg.APIPort)
-		specs = append(specs, listenerSpec{name: "api-lan", addr: addr, gate: g,
-			handler: r.Proxy.APIHandler(true, "network"), source: "network",
-			certFile: cfg.Sharing.TLSCertFile, keyFile: cfg.Sharing.TLSKeyFile})
 	}
 
 	if cfg.Sharing.Mode == "internet" {
-		hosts := append([]string{}, loopbackHosts(cfg.Sharing.Tunnel.ListenerPort)...)
-		origins := append([]string{}, loopbackOrigins(cfg.Sharing.Tunnel.ListenerPort, "http")...)
-		if cfg.Sharing.Tunnel.PublicHost != "" {
-			h, _ := hostVariants(cfg.Sharing.Tunnel.PublicHost, 443)
-			hosts = append(hosts, h...)
-			hosts = append(hosts, cfg.Sharing.Tunnel.PublicHost)
-			origins = append(origins, "https://"+cfg.Sharing.Tunnel.PublicHost, "http://"+cfg.Sharing.Tunnel.PublicHost)
-		}
-		for _, ph := range cfg.Sharing.PublicHosts {
-			hosts = append(hosts, ph)
-			origins = append(origins, "https://"+ph, "http://"+ph)
-		}
-		g, err := guard.NewGate(hosts, origins, nil, true)
+		spec, err := r.tunnelSpec(cfg)
 		if err != nil {
-			return nil, err
+			log.Printf("tunnel listener skipped: %v", err)
+			r.App.SetShareErr(err.Error())
+		} else {
+			specs = append(specs, spec)
+			r.App.SetShareErr("")
 		}
-		addr := fmt.Sprintf("127.0.0.1:%d", cfg.Sharing.Tunnel.ListenerPort)
-		if cfg.Sharing.Tunnel.ListenerPort == 0 {
-			addr = "127.0.0.1:8799"
-		}
-		specs = append(specs, listenerSpec{name: "api-tunnel", addr: addr, gate: g,
-			handler: r.Proxy.APIHandler(true, "internet"), source: "internet",
-			requireIdentity: cfg.Sharing.Tunnel.RequireIdentity})
 	}
 	return specs, nil
+}
+
+// lanSpec, yerel ağ paylaşım dinleyicisini hazırlar. Arayüz çözülemezse
+// (Wi-Fi kapalı, ad değişmiş, VPN) hata döner; çağıran bunu ölümcül saymaz.
+func (r *Runtime) lanSpec(cfg *config.Config) (listenerSpec, error) {
+	ip, subnet, err := interfaceIP(cfg.Sharing.Interface)
+	if err != nil {
+		return listenerSpec{}, err
+	}
+	if ip == "" {
+		return listenerSpec{}, errors.New("sharing interface has no IPv4 address")
+	}
+	scheme := "http"
+	if cfg.Sharing.TLSEnabled {
+		scheme = "https"
+	}
+	hosts := append([]string{}, loopbackHosts(cfg.APIPort)...)
+	origins := append([]string{}, loopbackOrigins(cfg.APIPort, scheme)...)
+	h, o := hostVariants(ip, cfg.APIPort)
+	hosts = append(hosts, h...)
+	origins = append(origins, o...)
+	if hn, _ := os.Hostname(); hn != "" {
+		h, o := hostVariants(hn, cfg.APIPort)
+		hosts = append(hosts, h...)
+		origins = append(origins, o...)
+	}
+	for _, ph := range cfg.Sharing.PublicHosts {
+		h, o := hostVariants(ph, cfg.APIPort)
+		hosts = append(hosts, h...)
+		origins = append(origins, o...)
+	}
+	cidrs := cfg.Sharing.AllowedCIDRs
+	if len(cidrs) == 0 && subnet != "" {
+		cidrs = []string{subnet}
+	}
+	g, err := guard.NewGate(hosts, origins, cidrs, false)
+	if err != nil {
+		return listenerSpec{}, err
+	}
+	return listenerSpec{name: "api-lan", addr: fmt.Sprintf("%s:%d", ip, cfg.APIPort), gate: g,
+		handler: r.Proxy.APIHandler(true, "network"), source: "network",
+		certFile: cfg.Sharing.TLSCertFile, keyFile: cfg.Sharing.TLSKeyFile}, nil
+}
+
+// tunnelSpec, internet tüneli dinleyicisini hazırlar.
+func (r *Runtime) tunnelSpec(cfg *config.Config) (listenerSpec, error) {
+	hosts := append([]string{}, loopbackHosts(cfg.Sharing.Tunnel.ListenerPort)...)
+	origins := append([]string{}, loopbackOrigins(cfg.Sharing.Tunnel.ListenerPort, "http")...)
+	if cfg.Sharing.Tunnel.PublicHost != "" {
+		h, _ := hostVariants(cfg.Sharing.Tunnel.PublicHost, 443)
+		hosts = append(hosts, h...)
+		hosts = append(hosts, cfg.Sharing.Tunnel.PublicHost)
+		origins = append(origins, "https://"+cfg.Sharing.Tunnel.PublicHost, "http://"+cfg.Sharing.Tunnel.PublicHost)
+	}
+	for _, ph := range cfg.Sharing.PublicHosts {
+		hosts = append(hosts, ph)
+		origins = append(origins, "https://"+ph, "http://"+ph)
+	}
+	g, err := guard.NewGate(hosts, origins, nil, true)
+	if err != nil {
+		return listenerSpec{}, err
+	}
+	addr := fmt.Sprintf("127.0.0.1:%d", cfg.Sharing.Tunnel.ListenerPort)
+	if cfg.Sharing.Tunnel.ListenerPort == 0 {
+		addr = "127.0.0.1:8799"
+	}
+	return listenerSpec{name: "api-tunnel", addr: addr, gate: g,
+		handler: r.Proxy.APIHandler(true, "internet"), source: "internet",
+		requireIdentity: cfg.Sharing.Tunnel.RequireIdentity}, nil
 }
 
 func interfaceIP(name string) (string, string, error) {
@@ -256,13 +284,28 @@ func (r *Runtime) Apply() error {
 			log.Printf("listener closed: %s (%s)", name, cur.spec.addr)
 		}
 	}
+	// Paylaşım dinleyicisi kurulamazsa yalnız o düşer; yönetim ekranı açık
+	// kalır ki kullanıcı arayüzden nedeni görüp düzeltebilsin.
+	var firstErr error
 	for _, s := range specs {
 		if _, ok := r.running[s.name]; ok {
 			continue
 		}
 		if err := r.startLocked(s); err != nil {
-			return err
+			log.Printf("listener %s could not start: %v", s.name, err)
+			if s.name == "api-lan" || s.name == "api-tunnel" {
+				r.App.SetShareErr(err.Error())
+			}
+			if s.name == "admin" || s.name == "api-loopback" {
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
+			continue
 		}
+	}
+	if firstErr != nil {
+		return firstErr
 	}
 	if r.App.Config().Sharing.Mode == "off" {
 		r.App.Share.KillAll()
@@ -297,6 +340,20 @@ func (r *Runtime) startLocked(s listenerSpec) error {
 		}
 		start := time.Now()
 		rec := &statusWriter{ResponseWriter: w, status: 200}
+		// Bir panic, yanıtsız kapanan bağlantı ("Failed to fetch") yerine
+		// okunabilir bir 500'e dönüşür; süreç ayakta kalır.
+		defer func() {
+			if p := recover(); p != nil {
+				log.Printf("panic on %s %s: %v\n%s", req.Method, req.URL.Path, p, debug.Stack())
+				if !rec.written {
+					w.Header().Set("Content-Type", "application/json; charset=utf-8")
+					w.WriteHeader(500)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"error": map[string]any{"message": "internal error", "type": "api_error", "code": "internal"},
+					})
+				}
+			}
+		}()
 		base.ServeHTTP(rec, req)
 		if req.URL.Path != "/healthz" {
 			log.Printf("%s %s %s %d %s", s.name, req.Method, req.URL.Path, rec.status, time.Since(start).Round(time.Millisecond))

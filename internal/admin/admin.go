@@ -281,6 +281,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request, sc sessionCtx)
 		"by_provider": byProvider, "by_model": byModel, "by_task": byTask,
 		"recent": recent, "health": health, "people": people, "spend_series": spend,
 		"urls":   s.connectionURLs(cfg),
+		"sharing_error": s.App.ShareErr(),
 		"budget": snap, "sharing": map[string]any{"mode": cfg.Sharing.Mode, "open": s.App.Share.Open(),
 			"tls": cfg.Sharing.TLSEnabled, "public_hosts": cfg.Sharing.PublicHosts},
 		"savings": map[string]any{"baseline_usd": today.BaselineUSD, "actual_usd": today.CostUSD,

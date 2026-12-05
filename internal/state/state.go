@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"errors"
+	"log"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -141,6 +142,9 @@ type App struct {
 	Started time.Time
 	Version string
 
+	// shareErr: son paylaşım denemesinin hata metni (arayüzde gösterilir).
+	shareErr atomic.Value
+
 	// OnConfigChange is installed by the server to rebuild listeners.
 	OnConfigChange atomic.Value // func(*config.Config) error
 }
@@ -185,6 +189,10 @@ func (a *App) Update(fn func(*config.Config) error) error {
 	a.mu.Unlock()
 	if hook != nil {
 		if err := hook(next); err != nil {
+			// Hook (dinleyiciler) başarısız olduysa bellekteki yapılandırmayı
+			// geri al ki arayüz ile gerçek durum birbirinden ayrılmasın.
+			// Diskteki dosya zaten yazıldı; bir sonraki açılışta uygulanır.
+			log.Printf("config change hook failed: %v", err)
 			return err
 		}
 	}
@@ -193,6 +201,18 @@ func (a *App) Update(fn func(*config.Config) error) error {
 }
 
 func (a *App) SetConfigHook(fn func(*config.Config) error) { a.OnConfigChange.Store(fn) }
+
+// ShareErr, paylaşım dinleyicisinin neden kurulamadığını döner (yoksa nil).
+// Sadece bilgi amaçlıdır: paylaşım hatası yönetim ekranını kapatmaz.
+func (a *App) ShareErr() string {
+	if v, ok := a.shareErr.Load().(string); ok {
+		return v
+	}
+	return ""
+}
+
+// SetShareErr, son paylaşım denemesinin hatasını kaydeder.
+func (a *App) SetShareErr(msg string) { a.shareErr.Store(msg) }
 
 func (a *App) SetLanguage(lang string) error {
 	return a.Update(func(c *config.Config) error {

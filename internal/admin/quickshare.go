@@ -117,7 +117,7 @@ func pickLANInterface() (name, ip, cidr string, err error) {
 		}
 	}
 	if bestScore < 0 {
-		return "", "", "", fmt.Errorf("yerel ağ arayüzü bulunamadı (Wi-Fi/Ethernet bağlı mı?)")
+		return "", "", "", fmt.Errorf("no local network interface found — connect to Wi-Fi or Ethernet, then try again")
 	}
 	return name, ip, cidr, nil
 }

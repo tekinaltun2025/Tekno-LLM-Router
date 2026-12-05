@@ -263,6 +263,7 @@ async function renderOverview() {
       field(t("router_admin_url"), h("div", { class: "keyrow" }, h("div", { class: "mono", style: "flex:1", text: adminURL }), copyBtn(adminURL))),
       field(t("client_api_url"), h("div", { class: "keyrow" }, h("div", { class: "mono", style: "flex:1", text: clientURL }), copyBtn(clientURL)))),
     h("p", { class: "hint", style: "margin-top:8px", text: urls.public_api ? t("public_api_note") : urls.lan_api ? t("lan_api_note") : t("local_only_note") }),
+    ov.sharing_error ? h("p", { class: "hint bad", style: "margin-top:6px", text: t("sharing_failed") + ": " + ov.sharing_error }) : null,
     h("div", { class: "model-order-note" },
       h("p", { class: "hint", text: t("model_list_order") }),
       h("div", { class: "row", style: "margin-top:4px" },
