@@ -588,8 +588,9 @@ func (c *Config) Normalize() {
 	c.migrateLocalProvider()
 	c.ensureClaudeCode()
 	c.ensureToolCaps()
-	// Load tarafında kalıcılaştırma için sonucu sakla.
-	c.classified = c.classifyUnsetModels()
+	// Load tarafında kalıcılaştırma için sonucu sakla (önceki adımların
+	// işaretini ezme).
+	c.classified = c.classifyUnsetModels() || c.classified
 	for i := range c.Routing.Routes {
 		switch c.Routing.Routes[i].Mode {
 		case "fallback", "round_robin", "random":
