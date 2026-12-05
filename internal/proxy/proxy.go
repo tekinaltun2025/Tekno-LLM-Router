@@ -57,6 +57,10 @@ func (p *Proxy) APIHandler(requireAuth bool, source string) http.Handler {
 	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
 		p.models(w, r, requireAuth)
 	})
+	// Gemini istemcileri model listesini bu yoldan ister.
+	mux.HandleFunc("GET /v1beta/models", func(w http.ResponseWriter, r *http.Request) {
+		p.geminiModels(w, r, requireAuth)
+	})
 	mux.HandleFunc("GET /v1/usage/me", func(w http.ResponseWriter, r *http.Request) {
 		p.usageMe(w, r, requireAuth)
 	})
@@ -417,6 +421,56 @@ func (p *Proxy) models(w http.ResponseWriter, r *http.Request, requireAuth bool)
 		add(m.UpstreamID, providerName[m.ProviderID])
 	}
 	WriteJSON(w, 200, map[string]any{"object": "list", "data": data})
+}
+
+// geminiModels, /v1beta/models için Gemini biçiminde liste döner.
+// Sıra OpenAI ucuyla aynıdır: önce yönlendirme grupları, sonra tüm modeller.
+func (p *Proxy) geminiModels(w http.ResponseWriter, r *http.Request, requireAuth bool) {
+	pr, ok := p.authenticate(w, r, core.FormatGemini, requireAuth, nil)
+	if !ok {
+		return
+	}
+	cfg := p.App.Config()
+	providerName := map[string]string{}
+	for _, pv := range cfg.Providers {
+		providerName[pv.ID] = pv.Name
+	}
+	type gmodel struct {
+		Name        string `json:"name"`
+		DisplayName string `json:"displayName"`
+		Description string `json:"description,omitempty"`
+	}
+	seen := map[string]bool{}
+	out := []gmodel{}
+	add := func(id, display, desc string) {
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		out = append(out, gmodel{Name: "models/" + id, DisplayName: display, Description: desc})
+	}
+	for _, rt := range cfg.Routing.Routes {
+		add(rt.Name, rt.Name+" (route)", "Tekno LLM Router route")
+	}
+	for _, alias := range []string{"auto", "auto/ekonomik", "auto/dengeli", "auto/en-iyi"} {
+		add(alias, alias, "Tekno LLM Router alias")
+	}
+	for _, m := range cfg.Models {
+		if !m.Enabled {
+			continue
+		}
+		if len(pr.Person.AllowedModels) > 0 && !contains(pr.Person.AllowedModels, m.ID) {
+			continue
+		}
+		name := providerName[m.ProviderID]
+		display := m.DisplayName
+		if name != "" {
+			display = name + " · " + m.DisplayName
+		}
+		add(m.ID, display, "Provider: "+name)
+		add(m.UpstreamID, display, "Provider: "+name)
+	}
+	WriteJSON(w, 200, map[string]any{"models": out})
 }
 
 func contains(xs []string, v string) bool {

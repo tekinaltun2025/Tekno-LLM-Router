@@ -16,7 +16,17 @@ Real screenshots from a clean demo instance (no personal data).
 ### Providers — model check, refresh schedule, compact provider cards
 ![Providers](docs/screenshots/saglayicilar.png)
 
-### Routing — your own route groups, provider tree with capability and price labels
+### What clients see in `/v1/models`
+
+The list is ordered for easy picking:
+
+1. **Your route groups first** (`code`, `chat`, `auto`, `fast`, `best`, …) — `owned_by: tekno-route`.
+2. Classic aliases (`auto/ekonomik`, `auto/dengeli`, `auto/en-iyi`).
+3. **Every enabled model of every provider**, as `provider/model` (e.g. `anthropic/claude-sonnet-5-5`), with the provider name in `owned_by`.
+
+Gemini clients get the same order from `GET /v1beta/models` (`name: models/...`, display name prefixed with the provider).
+
+## Routing — your own route groups, provider tree with capability and price labels
 ![Routing](docs/screenshots/yonlendirme.png)
 
 ### Limits — per-provider request/token limits

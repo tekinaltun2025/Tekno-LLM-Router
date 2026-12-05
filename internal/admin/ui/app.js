@@ -819,7 +819,13 @@ async function renderRouting() {
     : h("div", { class: "empty", text: t("no_data") });
 
   // --- Gelişmiş: eski 5x3 tablo -------------------------------------------
-  const modelOpts = [["", "—"]].concat(models.map((m) => [m.id, m.id + " · " + m.display_name + " (" + m.quality + ")"]));
+  const routeNames = routes.map((r) => r.name);
+  const modelOpts = [["", "—"]]
+    .concat(routeNames.map((n) => [n, "★ " + n + "  (yönlendirme)"]))
+    .concat(models.filter((m) => m.enabled).map((m) => {
+      const pv = providers.find((x) => x.id === m.provider_id);
+      return [m.id, (pv ? pv.name + " / " : "") + modelLabel(m)];
+    }));
   const rows = [];
   data.tasks.forEach((task) => {
     data.tiers.forEach((tier) => {
@@ -1367,7 +1373,16 @@ async function renderPlayground() {
   const fmt = selectEl("", [["openai", "OpenAI Chat Completions"], ["anthropic", "Anthropic Messages"]], "openai");
   const body = h("textarea", { spellcheck: "false" });
   body.value = JSON.stringify({ model: "auto", messages: [{ role: "user", content: "Merhaba, kısaca kendini tanıt." }], max_tokens: 256 }, null, 2);
-  const model = h("input", { placeholder: "auto / auto/ekonomik / model id" });
+  let pgModels = [];
+  try {
+    const pg = await api("/admin/api/models");
+    pgModels = (pg.models || []).filter((m) => m.enabled);
+  } catch (_) { pgModels = []; }
+  const model = selectEl("", [["", "— (varsayılan)"]]
+    .concat(routes.map((r) => [r.name, "★ " + r.name]))
+    .concat(["auto", "auto/ekonomik", "auto/dengeli", "auto/en-iyi"].map((a) => [a, a]))
+    .concat(pgModels.map((m) => [m.id, m.provider_id + " / " + m.display_name])));
+  model.style.maxWidth = "360px";
   const task = selectEl("", [["", "—"], ["default", "default"], ["background", "background"], ["deep", "deep"], ["long_context", "long_context"], ["web_search", "web_search"]], "");
   const tier = selectEl("", [["", "—"], ["ekonomik", "ekonomik"], ["dengeli", "dengeli"], ["en-iyi", "en-iyi"]], "");
   const sensitive = h("input", { type: "checkbox" });
