@@ -186,8 +186,15 @@ func TestCustomRouteValidation(t *testing.T) {
 	if err := c.Validate(); err == nil {
 		t.Fatal("yinelenen yönlendirme kabul edildi")
 	}
-	c.Routing.Routes = []CustomRoute{{Name: "bad name", Models: nil}}
-	if err := c.Validate(); err == nil {
-		t.Fatal("geçersiz ad kabul edildi")
+	// Türkçe harf ve boşluk artık geçerli.
+	c.Routing.Routes = []CustomRoute{{Name: "Kod Yazma", Models: nil}}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("Türkçe ad reddedildi: %v", err)
+	}
+	for _, bad := range []string{"", "  ", " a", "a/b", "a\\b", "a:b", "a*b"} {
+		c.Routing.Routes = []CustomRoute{{Name: bad, Models: nil}}
+		if err := c.Validate(); err == nil {
+			t.Fatalf("geçersiz ad kabul edildi: %q", bad)
+		}
 	}
 }

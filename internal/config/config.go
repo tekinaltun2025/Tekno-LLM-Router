@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/tekinaltun/llm-router/internal/core"
 )
@@ -789,12 +790,18 @@ func (c *Config) Validate() error {
 
 // ValidRouteName, API'de model alanına yazılacak yönlendirme adını doğrular.
 func ValidRouteName(s string) bool {
-	if s == "" || len(s) > 40 {
+	if s == "" || len([]rune(s)) > 40 {
+		return false
+	}
+	if strings.TrimSpace(s) != s {
 		return false
 	}
 	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			continue
+		}
+		switch r {
+		case ' ', '.', '_', '-', '·', '&':
 		default:
 			return false
 		}
