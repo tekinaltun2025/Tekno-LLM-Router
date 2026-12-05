@@ -285,7 +285,7 @@ func (s *Server) discoverModels(ctx context.Context, p config.Provider) (int, er
 			caps := []string{core.CapText}
 			if p.Kind == "custom" || p.Kind == "openai" || p.Kind == "google" ||
 				p.Kind == "dashscope" || p.Kind == "openrouter" {
-				caps = append(caps, core.CapTools)
+				caps = append(caps, core.CapTools, core.CapThinking, core.CapCaching)
 			}
 			c.Models = append(c.Models, core.Model{
 				ID: p.ID + "/" + dm.ID, ProviderID: p.ID, UpstreamID: dm.ID,
