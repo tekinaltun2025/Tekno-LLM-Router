@@ -4,7 +4,7 @@
 > admin screen, named route groups, real cost tracking and strict limit
 > enforcement.
 
-**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `0.2.15`**
+**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `0.2.18`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -82,22 +82,22 @@ Key properties:
 Real screenshots from a clean demo instance (no personal data).
 
 ### Overview — connection info, one-click API key, usage cards
-![Overview](docs/screenshots/genel-bakis.png)
+![Overview](docs/screenshots/en-overview.png)
 
 ### Providers — model check, refresh schedule, compact provider cards
-![Providers](docs/screenshots/saglayicilar.png)
+![Providers](docs/screenshots/en-providers.png)
 
 ### Routing — named groups, provider tree with capability and price labels
-![Routing](docs/screenshots/yonlendirme.png)
+![Routing](docs/screenshots/en-routing.png)
 
 ### Limits — per-provider request/token limits
-![Limits](docs/screenshots/limitler.png)
+![Limits](docs/screenshots/en-limits.png)
 
 ### Settings — feature flags and full configuration export/import
-![Settings](docs/screenshots/ayarlar.png)
+![Settings](docs/screenshots/en-settings.png)
 
 ### Mobile layout
-<img src="docs/screenshots/mobil.png" width="320" alt="Mobile layout">
+<img src="docs/screenshots/en-mobile.png" width="320" alt="Mobile layout">
 
 ---
 
@@ -151,7 +151,7 @@ llm-router
 ### First run output
 
 ```
-Tekno LLM Router 0.2.15
+Tekno LLM Router 0.2.18
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
   Config : /home/you/.config/llm-router/config.json
