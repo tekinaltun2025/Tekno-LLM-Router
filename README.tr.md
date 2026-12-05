@@ -16,7 +16,17 @@ Temiz bir demo örneğinden alınmış gerçek ekran görüntüleri (kişisel ve
 ### Sağlayıcılar — model kontrolü, yenileme zamanlaması, kompakt kartlar
 ![Sağlayıcılar](docs/screenshots/saglayicilar.png)
 
-### Yönlendirme — kendi grupların, yetenek ve ücret etiketli model ağacı
+### İstemcilerin `/v1/models` listesinde gördüğü
+
+Sıra seçim kolaylığı için şöyle:
+
+1. **Önce senin yönlendirme grupların** (`code`, `chat`, `auto`, `fast`, `best`…) — `owned_by: tekno-route`.
+2. Klasik kısayollar (`auto/ekonomik`, `auto/dengeli`, `auto/en-iyi`).
+3. **Tüm sağlayıcıların etkin modelleri**, `sağlayıcı/model` biçiminde (ör. `anthropic/claude-sonnet-5-5`); sağlayıcı adı `owned_by` alanında.
+
+Gemini istemcileri aynı sırayı `GET /v1beta/models` üzerinden alır.
+
+## Yönlendirme — kendi grupların, yetenek ve ücret etiketli model ağacı
 ![Yönlendirme](docs/screenshots/yonlendirme.png)
 
 ### Limitler — sağlayıcı başına istek/token limitleri
