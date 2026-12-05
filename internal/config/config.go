@@ -588,6 +588,7 @@ func (c *Config) Normalize() {
 	c.migrateLocalProvider()
 	c.ensureClaudeCode()
 	c.ensureToolCaps()
+	c.NormalizeModelIDs()
 	// Load tarafında kalıcılaştırma için sonucu sakla (önceki adımların
 	// işaretini ezme).
 	c.classified = c.classifyUnsetModels() || c.classified
@@ -600,6 +601,169 @@ func (c *Config) Normalize() {
 	}
 	sort.Slice(c.Providers, func(i, j int) bool { return c.Providers[i].ID < c.Providers[j].ID })
 	sort.Slice(c.Models, func(i, j int) bool { return c.Models[i].ID < c.Models[j].ID })
+}
+
+// NormalizeModelIDs, keşiften gelen çok slash'lı kimlikleri istemcilerin
+// ayrıştırabileceği tek slash'lı biçime çevirir:
+//
+//	custom-commandcode-393/MiniMaxAI/MiniMax-M2.5
+//	→ commandcode/minimax-m2-5
+//
+// Sağlayıcının öneki, o sağlayıcının mevcut tek slash'lı modellerinden alınır;
+// yoksa sağlayıcı adından türetilir. Zaten tek slash'lı kimlikler ve slaşsız
+// özel adlar değiştirilmez. Yönlendirme/kural referansları da güncellenir.
+// Idempotenttir.
+func (c *Config) NormalizeModelIDs() {
+	prefixes := map[string]string{}
+	rename := map[string]string{}
+	taken := map[string]bool{}
+	for _, m := range c.Models {
+		taken[m.ID] = true
+	}
+	for i := range c.Models {
+		m := &c.Models[i]
+		slash := strings.Index(m.ID, "/")
+		if slash < 0 {
+			continue // slaşsız özel ad: kullanıcıya ait
+		}
+		curPrefix := m.ID[:slash]
+		base := slugify(lastSegment(m.UpstreamID))
+		if base == "" {
+			base = slugify(m.DisplayName)
+		}
+		if strings.Count(m.ID, "/") == 1 {
+			// Tek slash'lı kimlik yalnız otomatik türetilmiş önek taşıyorsa ve
+			// son parçası upstream adıyla aynıysa düzeltilir. Elle verilmiş
+			// takma adlar (ID ≠ sağlayıcı/upstream) korunur.
+			if !isGeneratedPrefix(curPrefix, m.ProviderID) ||
+				slugify(lastSegment(m.ID)) != base {
+				continue
+			}
+		}
+		prefix, ok := prefixes[m.ProviderID]
+		if !ok {
+			prefix = c.providerPrefix(m.ProviderID)
+			prefixes[m.ProviderID] = prefix
+		}
+		newID := prefix + "/" + base
+		cand, n := newID, 2
+		for taken[cand] {
+			cand = fmt.Sprintf("%s-%d", newID, n)
+			n++
+		}
+		taken[cand] = true
+		rename[m.ID] = cand
+		m.ID = cand
+	}
+	if len(rename) == 0 {
+		return
+	}
+	for i := range c.Routing.Routes {
+		for j, id := range c.Routing.Routes[i].Models {
+			if n, ok := rename[id]; ok {
+				c.Routing.Routes[i].Models[j] = n
+			}
+		}
+	}
+	for i := range c.Routing.Rules {
+		if n, ok := rename[c.Routing.Rules[i].Primary]; ok {
+			c.Routing.Rules[i].Primary = n
+		}
+		for j, id := range c.Routing.Rules[i].Fallbacks {
+			if n, ok := rename[id]; ok {
+				c.Routing.Rules[i].Fallbacks[j] = n
+			}
+		}
+	}
+	c.classified = true
+}
+
+// providerPrefix, sağlayıcının modellerinde kullanılan "sağlayıcı" önekini
+// bulur: önce mevcut tek slash'lı modellerin en yaygın öneki, yoksa sağlayıcı
+// adından türetilen slug.
+func (c *Config) providerPrefix(providerID string) string {
+	counts := map[string]int{}
+	for _, m := range c.Models {
+		if m.ProviderID != providerID || strings.Count(m.ID, "/") != 1 {
+			continue
+		}
+		p := m.ID[:strings.Index(m.ID, "/")]
+		if isGeneratedPrefix(p, providerID) {
+			continue // "custom-…" / "free-…" üretilmiş önek, tercih edilmez
+		}
+		counts[p]++
+	}
+	best, bestN := "", 0
+	for p, n := range counts {
+		if n > bestN || (n == bestN && p < best) {
+			best, bestN = p, n
+		}
+	}
+	if best != "" {
+		return best
+	}
+	for _, p := range c.Providers {
+		if p.ID == providerID {
+			if s := slugify(p.Name); s != "" {
+				return s
+			}
+			return slugify(p.ID)
+		}
+	}
+	return slugify(providerID)
+}
+
+// UniqueModelID, yeni keşfedilen bir model için çakışmayan kanonik kimlik
+// üretir: "sağlayıcıÖneki/model".
+func (c *Config) UniqueModelID(providerID, upstreamID string) string {
+	base := slugify(lastSegment(upstreamID))
+	if base == "" {
+		base = slugify(upstreamID)
+	}
+	newID := c.providerPrefix(providerID) + "/" + base
+	taken := map[string]bool{}
+	for _, m := range c.Models {
+		taken[m.ID] = true
+	}
+	cand, n := newID, 2
+	for taken[cand] {
+		cand = fmt.Sprintf("%s-%d", newID, n)
+		n++
+	}
+	return cand
+}
+
+// isGeneratedPrefix, kimlik önekinin sağlayıcı kimliğinden otomatik türetilmiş
+// ("custom-…", "free-…") olduğunu söyler; bunların yerine sağlayıcı adı tercih edilir.
+func isGeneratedPrefix(prefix, providerID string) bool {
+	return prefix == providerID &&
+		(strings.HasPrefix(providerID, "custom-") || strings.HasPrefix(providerID, "free-"))
+}
+
+// lastSegment, "vendor/model" biçimindeki upstream kimliğin son parçasını döner.
+func lastSegment(s string) string {
+	if i := strings.LastIndex(s, "/"); i >= 0 && i+1 < len(s) {
+		return s[i+1:]
+	}
+	return s
+}
+
+func slugify(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	var b strings.Builder
+	dash := false
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			dash = false
+			continue
+		}
+		if !dash && b.Len() > 0 {
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	return strings.Trim(b.String(), "-")
 }
 
 // ensureToolCaps, sağlayıcıdan keşfedilen OpenAI-uyumlu modellere "tools"

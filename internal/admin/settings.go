@@ -288,7 +288,7 @@ func (s *Server) discoverModels(ctx context.Context, p config.Provider) (int, er
 				caps = append(caps, core.CapTools, core.CapThinking, core.CapCaching)
 			}
 			c.Models = append(c.Models, core.Model{
-				ID: p.ID + "/" + dm.ID, ProviderID: p.ID, UpstreamID: dm.ID,
+				ID: c.UniqueModelID(p.ID, dm.ID), ProviderID: p.ID, UpstreamID: dm.ID,
 				DisplayName: name, ContextWindow: ctxWindow, MaxOutput: maxOut,
 				Capabilities: caps, Quality: quality, Speed: speed,
 				Enabled: true, SourceURL: source, VerifiedAt: config.VerifiedAt,
