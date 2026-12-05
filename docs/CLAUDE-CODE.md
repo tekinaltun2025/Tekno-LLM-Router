@@ -1,5 +1,8 @@
 # Claude Code Köprüsü (abonelikle yerel kullanım)
 
+> Bu belge Türkçedir. English docs: [README.md](../README.md)
+
+
 Bu özellik, **Claude Pro/Team aboneliğini** llm-router üzerinden kullanmak için
 resmî `claude` CLI'sini yerel bir köprüyle OpenAI uyumlu uca bağlar.
 
