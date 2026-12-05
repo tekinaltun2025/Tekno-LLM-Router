@@ -177,10 +177,32 @@ async function go(section) {
   }
 }
 
+// Yeniden çizimde kaydırma konumunu koru: pencere + [data-scroll-key] kapları.
+function captureScroll() {
+  const state = { windowY: window.scrollY || 0, boxes: {} };
+  document.querySelectorAll("[data-scroll-key]").forEach((el) => {
+    state.boxes[el.dataset.scrollKey] = el.scrollTop;
+  });
+  return state;
+}
+
+function restoreScroll(state) {
+  if (!state) return;
+  requestAnimationFrame(() => {
+    document.querySelectorAll("[data-scroll-key]").forEach((el) => {
+      const top = state.boxes[el.dataset.scrollKey];
+      if (typeof top === "number") el.scrollTop = top;
+    });
+    window.scrollTo(0, state.windowY);
+  });
+}
+
 function setContent(...nodes) {
   const content = $("#content");
+  const scroll = captureScroll();
   clear(content);
   nodes.flat().forEach((n) => n && content.appendChild(n));
+  restoreScroll(scroll);
 }
 
 function stat(label, value, sub) {
@@ -763,7 +785,7 @@ async function renderRouting() {
     await persistRoutes(routes.map((r) => r.name === selected.name ? { name: r.name, models: ids } : r), selected.name);
   };
   const routeList = selected && selected.models.length
-    ? h("div", { class: "route-list" }, selected.models.map((id, idx) => {
+    ? h("div", { class: "route-list", "data-scroll-key": "route-list" }, selected.models.map((id, idx) => {
         const m = models.find((x) => x.id === id);
         const prov = m ? providers.find((x) => x.id === m.provider_id) : null;
         const active = !!(m && m.enabled && prov && prov.enabled);
@@ -822,7 +844,7 @@ async function renderRouting() {
       })) : h("div", { class: "hint", style: "margin-top:6px", text: t("no_provider_models") }));
   });
   const treeBox = tree.length
-    ? h("div", { class: "grid", style: "gap:8px;max-height:560px;overflow:auto;padding-right:4px" }, tree)
+    ? h("div", { class: "grid", "data-scroll-key": "model-tree", style: "gap:8px;max-height:560px;overflow:auto;padding-right:4px" }, tree)
     : h("div", { class: "empty", text: t("no_data") });
 
   // --- Gelişmiş: eski 5x3 tablo -------------------------------------------
