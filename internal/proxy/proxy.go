@@ -384,17 +384,26 @@ func (p *Proxy) models(w http.ResponseWriter, r *http.Request, requireAuth bool)
 	}
 	seen := map[string]bool{}
 	var data []item
-	for _, alias := range []string{"auto", "auto/ekonomik", "auto/dengeli", "auto/en-iyi"} {
-		seen[alias] = true
-		data = append(data, item{ID: alias, Object: "model", OwnedBy: "llm-router"})
-	}
-	// Kullanıcı tanımlı yönlendirme adları da model gibi seçilebilir.
-	for _, r := range cfg.Routing.Routes {
-		if r.Name == "" || seen[r.Name] {
-			continue
+	add := func(id, owner string) {
+		if id == "" || seen[id] {
+			return
 		}
-		seen[r.Name] = true
-		data = append(data, item{ID: r.Name, Object: "model", OwnedBy: "llm-router"})
+		seen[id] = true
+		data = append(data, item{ID: id, Object: "model", OwnedBy: owner, Created: 0})
+	}
+
+	// 1) Kullanıcı tanımlı yönlendirme grupları EN ÜSTTE (code, chat, auto…).
+	for _, r := range cfg.Routing.Routes {
+		add(r.Name, "tekno-route")
+	}
+	// 2) Klasik kademe kısayolları.
+	for _, alias := range []string{"auto", "auto/ekonomik", "auto/dengeli", "auto/en-iyi"} {
+		add(alias, "tekno-route")
+	}
+	// 3) Tüm sağlayıcıların modelleri: "provider/model" ve eagerly upstream kimliği.
+	providerName := map[string]string{}
+	for _, pv := range cfg.Providers {
+		providerName[pv.ID] = pv.Name
 	}
 	for _, m := range cfg.Models {
 		if !m.Enabled {
@@ -403,12 +412,9 @@ func (p *Proxy) models(w http.ResponseWriter, r *http.Request, requireAuth bool)
 		if len(pr.Person.AllowedModels) > 0 && !contains(pr.Person.AllowedModels, m.ID) {
 			continue
 		}
-		if seen[m.UpstreamID] {
-			continue
-		}
-		seen[m.UpstreamID] = true
-		data = append(data, item{ID: m.UpstreamID, Object: "model", OwnedBy: m.ProviderID})
-		data = append(data, item{ID: m.ID, Object: "model", OwnedBy: m.ProviderID})
+		// "anthropic/claude-sonnet-5-5" biçimi zaten m.ID.
+		add(m.ID, providerName[m.ProviderID])
+		add(m.UpstreamID, providerName[m.ProviderID])
 	}
 	WriteJSON(w, 200, map[string]any{"object": "list", "data": data})
 }
