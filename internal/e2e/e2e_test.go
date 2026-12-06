@@ -1245,14 +1245,14 @@ func TestTunnelSharingEnforcement(t *testing.T) {
 	if r := do(map[string]string{"Authorization": "Bearer " + key}); r.StatusCode != 401 {
 		t.Fatalf("missing identity header accepted: %d", r.StatusCode)
 	}
-	if r := do(map[string]string{"Authorization": "Bearer " + key, "Tailscale-User-Login": "owner@example"}); r.StatusCode != 200 {
+	if r := do(map[string]string{"Authorization": "Bearer " + key, "X-Tunnel-Identity": "owner@example"}); r.StatusCode != 200 {
 		t.Fatalf("valid tunnel request failed: %d", r.StatusCode)
 	}
 	req, _ := http.NewRequest("POST", url, bytes.NewReader(openAIBody("auto", false)))
 	req.Host = "evil.example"
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Tailscale-User-Login", "owner@example")
+	req.Header.Set("X-Tunnel-Identity", "owner@example")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

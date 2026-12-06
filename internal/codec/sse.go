@@ -11,6 +11,13 @@ import (
 	"github.com/tekinaltun/llm-router/internal/core"
 )
 
+// jsonStr, bir string'i geçerli JSON string literal'ine çevirir (Go'nun
+// fmt tırnaklaması \x1b, \a gibi JSON'da geçersiz kaçışlar üretir).
+func jsonStr(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
 // StreamStats is collected while relaying an SSE response.
 type StreamStats struct {
 	Usage    core.Usage
@@ -312,7 +319,7 @@ func relayOpenAIToAnthropic(dst io.Writer, src io.Reader, model string, flush fu
 			return
 		}
 		started = true
-		emit("message_start", fmt.Sprintf(`{"type":"message_start","message":{"id":%q,"type":"message","role":"assistant","model":%q,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}`, msgID, currentModel))
+		emit("message_start", fmt.Sprintf(`{"type":"message_start","message":{"id":%s,"type":"message","role":"assistant","model":%s,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}`, jsonStr(msgID), jsonStr(currentModel)))
 	}
 
 	err := readSSE(src, func(e sseEvent) error {
@@ -353,7 +360,7 @@ func relayOpenAIToAnthropic(dst io.Writer, src io.Reader, model string, flush fu
 		}
 		if chunk.Error != nil {
 			st.Error = chunk.Error.Message
-			emit("error", fmt.Sprintf(`{"type":"error","error":{"type":"api_error","message":%q}}`, chunk.Error.Message))
+			emit("error", fmt.Sprintf(`{"type":"error","error":{"type":"api_error","message":%s}}`, jsonStr(chunk.Error.Message)))
 			return nil
 		}
 		if chunk.ID != "" {
@@ -383,7 +390,7 @@ func relayOpenAIToAnthropic(dst io.Writer, src io.Reader, model string, flush fu
 					emit("content_block_start", fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":{"type":"thinking","thinking":""}}`, thinkingIndex))
 					thinkingOpen = true
 				}
-				emit("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"thinking_delta","thinking":%q}}`, thinkingIndex, d.ReasoningContent))
+				emit("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"thinking_delta","thinking":%s}}`, thinkingIndex, jsonStr(d.ReasoningContent)))
 				st.Text += d.ReasoningContent
 			}
 			if d.Content != "" {
@@ -394,7 +401,7 @@ func relayOpenAIToAnthropic(dst io.Writer, src io.Reader, model string, flush fu
 					emit("content_block_start", fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":{"type":"text","text":""}}`, textIndex))
 					textOpen = true
 				}
-				emit("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"text_delta","text":%q}}`, textIndex, d.Content))
+				emit("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"text_delta","text":%s}}`, textIndex, jsonStr(d.Content)))
 				st.Text += d.Content
 			}
 			for _, tc := range d.ToolCalls {
@@ -405,11 +412,11 @@ func relayOpenAIToAnthropic(dst io.Writer, src io.Reader, model string, flush fu
 					toolBlocks[idx] = nextIndex
 					nextIndex++
 					name := tc.Function.Name
-					emit("content_block_start", fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","id":%q,"name":%q,"input":{}}}`, toolBlocks[idx], tc.ID, name))
+					emit("content_block_start", fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","id":%s,"name":%s,"input":{}}}`, toolBlocks[idx], jsonStr(tc.ID), jsonStr(name)))
 					toolOpen[idx] = true
 				}
 				if tc.Function.Arguments != "" {
-					emit("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"input_json_delta","partial_json":%q}}`, toolBlocks[idx], tc.Function.Arguments))
+					emit("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"input_json_delta","partial_json":%s}}`, toolBlocks[idx], jsonStr(tc.Function.Arguments)))
 					st.Text += tc.Function.Arguments
 				}
 			}
@@ -442,7 +449,7 @@ func relayOpenAIToAnthropic(dst io.Writer, src io.Reader, model string, flush fu
 		"cache_read_input_tokens": st.Usage.CacheReadTokens, "cache_creation_input_tokens": st.Usage.CacheWriteTokens,
 	}
 	ub, _ := json.Marshal(usage)
-	emit("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":%q,"stop_sequence":null},"usage":%s}`, stopReason, ub))
+	emit("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":%s,"stop_sequence":null},"usage":%s}`, jsonStr(stopReason), ub))
 	emit("message_stop", `{"type":"message_stop"}`)
 	return st, nil
 }
@@ -470,10 +477,10 @@ func relayAnthropicToOpenAI(dst io.Writer, src io.Reader, model string, flush fu
 			return
 		}
 		sentRole = true
-		emit(fmt.Sprintf(`{"id":%q,"object":"chat.completion.chunk","created":%d,"model":%q,"choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`, id, created, currentModel))
+		emit(fmt.Sprintf(`{"id":%s,"object":"chat.completion.chunk","created":%d,"model":%s,"choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`, jsonStr(id), created, jsonStr(currentModel)))
 	}
 	delta := func(payload string) {
-		emit(fmt.Sprintf(`{"id":%q,"object":"chat.completion.chunk","created":%d,"model":%q,"choices":[{"index":0,"delta":%s,"finish_reason":null}]}`, id, created, currentModel, payload))
+		emit(fmt.Sprintf(`{"id":%s,"object":"chat.completion.chunk","created":%d,"model":%s,"choices":[{"index":0,"delta":%s,"finish_reason":null}]}`, jsonStr(id), created, jsonStr(currentModel), payload))
 	}
 
 	err := readSSE(src, func(e sseEvent) error {
@@ -516,7 +523,7 @@ func relayAnthropicToOpenAI(dst io.Writer, src io.Reader, model string, flush fu
 		}
 		if ev.Error != nil {
 			st.Error = ev.Error.Message
-			emit(fmt.Sprintf(`{"error":{"message":%q,"type":"api_error"}}`, ev.Error.Message))
+			emit(fmt.Sprintf(`{"error":{"message":%s,"type":"api_error"}}`, jsonStr(ev.Error.Message)))
 			return nil
 		}
 		if ev.Message != nil {
@@ -547,27 +554,27 @@ func relayAnthropicToOpenAI(dst io.Writer, src io.Reader, model string, flush fu
 				toolIndex[ev.Index] = ti
 				nextTool++
 				roleChunk()
-				delta(fmt.Sprintf(`{"tool_calls":[{"index":%d,"id":%q,"type":"function","function":{"name":%q,"arguments":""}}]}`, ti, cb.ID, cb.Name))
+				delta(fmt.Sprintf(`{"tool_calls":[{"index":%d,"id":%s,"type":"function","function":{"name":%s,"arguments":""}}]}`, ti, jsonStr(cb.ID), jsonStr(cb.Name)))
 			}
 		case "content_block_delta":
 			switch ev.Delta.Type {
 			case "text_delta":
 				if ev.Delta.Text != "" {
 					roleChunk()
-					delta(fmt.Sprintf(`{"content":%q}`, ev.Delta.Text))
+					delta(fmt.Sprintf(`{"content":%s}`, jsonStr(ev.Delta.Text)))
 					st.Text += ev.Delta.Text
 				}
 			case "thinking_delta":
 				if ev.Delta.Thinking != "" {
 					roleChunk()
-					delta(fmt.Sprintf(`{"reasoning_content":%q}`, ev.Delta.Thinking))
+					delta(fmt.Sprintf(`{"reasoning_content":%s}`, jsonStr(ev.Delta.Thinking)))
 					st.Text += ev.Delta.Thinking
 				}
 			case "input_json_delta":
 				if ev.Delta.PartialJSON != "" {
 					ti := toolIndex[ev.Index]
 					roleChunk()
-					delta(fmt.Sprintf(`{"tool_calls":[{"index":%d,"function":{"arguments":%q}}]}`, ti, ev.Delta.PartialJSON))
+					delta(fmt.Sprintf(`{"tool_calls":[{"index":%d,"function":{"arguments":%s}}]}`, ti, jsonStr(ev.Delta.PartialJSON)))
 					st.Text += ev.Delta.PartialJSON
 				}
 			}
@@ -602,7 +609,7 @@ func relayAnthropicToOpenAI(dst io.Writer, src io.Reader, model string, flush fu
 			}
 		case "message_stop":
 			roleChunk()
-			emit(fmt.Sprintf(`{"id":%q,"object":"chat.completion.chunk","created":%d,"model":%q,"choices":[{"index":0,"delta":{},"finish_reason":%q}]}`, id, created, currentModel, firstNonEmpty(finish, "stop")))
+			emit(fmt.Sprintf(`{"id":%s,"object":"chat.completion.chunk","created":%d,"model":%s,"choices":[{"index":0,"delta":{},"finish_reason":%s}]}`, jsonStr(id), created, jsonStr(currentModel), jsonStr(firstNonEmpty(finish, "stop"))))
 			u := map[string]any{
 				"prompt_tokens":         st.Usage.InputTokens + st.Usage.CacheReadTokens + st.Usage.CacheWriteTokens,
 				"completion_tokens":     st.Usage.OutputTokens,
@@ -610,7 +617,7 @@ func relayAnthropicToOpenAI(dst io.Writer, src io.Reader, model string, flush fu
 				"prompt_tokens_details": map[string]any{"cached_tokens": st.Usage.CacheReadTokens},
 			}
 			ub, _ := json.Marshal(u)
-			emit(fmt.Sprintf(`{"id":%q,"object":"chat.completion.chunk","created":%d,"model":%q,"choices":[],"usage":%s}`, id, created, currentModel, ub))
+			emit(fmt.Sprintf(`{"id":%s,"object":"chat.completion.chunk","created":%d,"model":%s,"choices":[],"usage":%s}`, jsonStr(id), created, jsonStr(currentModel), ub))
 			emit("[DONE]")
 		}
 		_ = openBlock

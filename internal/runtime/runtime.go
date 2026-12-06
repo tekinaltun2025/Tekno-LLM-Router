@@ -110,9 +110,16 @@ func (r *Runtime) desired() ([]listenerSpec, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.Admin = admin.New(r.App, ag)
+	// Tek bir admin.Server ve tek zamanlayıcı yaşatılır; yeni kapı Apply
+	// içinde SetGate ile verilir.
+	r.mu.Lock()
+	if r.Admin == nil {
+		r.Admin = admin.New(r.App, ag)
+	}
+	adm := r.Admin
+	r.mu.Unlock()
 	specs = append(specs, listenerSpec{name: "admin", addr: fmt.Sprintf("%s:%d", cfg.AdminHost, adminPort),
-		gate: ag, handler: r.Admin.Handler(), source: "admin"})
+		gate: ag, handler: adm.Handler(), source: "admin"})
 
 	// Owner API: loopback only, no key required.
 	apiHosts, apiOrigins := loopbackHosts(cfg.APIPort), loopbackOrigins(cfg.APIPort, "http")
@@ -267,7 +274,22 @@ func (r *Runtime) Apply() error {
 			return errors.New("sharing refused: no active person key (H2)")
 		}
 	}
-	return r.applySpecs(specs)
+	// Yönetim kapısı yeni porta göre yenilenir; dinleyiciler açılamazsa
+	// eski kapıya dönülür ki geri gelen eski dinleyici 421 vermesin.
+	var oldGate *guard.Gate
+	for _, sp := range specs {
+		if sp.name == "admin" {
+			oldGate = r.Admin.Gate()
+			r.Admin.SetGate(sp.gate)
+		}
+	}
+	if err := r.applySpecs(specs); err != nil {
+		if oldGate != nil {
+			r.Admin.SetGate(oldGate)
+		}
+		return err
+	}
+	return nil
 }
 
 // applySpecs, verilen dinleyici kümesini çalışır hâle getirir. Yönetim ekranı
@@ -379,7 +401,7 @@ func (r *Runtime) startLocked(s listenerSpec) error {
 		if s.gate.CORS(w, req) {
 			return
 		}
-		if s.requireIdentity && !hasTunnelIdentity(req) {
+		if s.requireIdentity && !hasTunnelIdentity(req, r.App.Config().Sharing.Tunnel.Provider) {
 			http.Error(w, "tunnel identity header missing", http.StatusUnauthorized)
 			return
 		}
@@ -439,13 +461,11 @@ func (r *Runtime) startLocked(s listenerSpec) error {
 	return nil
 }
 
-func hasTunnelIdentity(r *http.Request) bool {
-	for _, h := range []string{"Tailscale-User-Login", "Cf-Access-Authenticated-User-Email", "X-Tunnel-Identity"} {
-		if strings.TrimSpace(r.Header.Get(h)) != "" {
-			return true
-		}
-	}
-	return false
+// hasTunnelIdentity, yalnız yapılandırılmış tünel sağlayıcısının kimlik
+// başlığına bakar; başka başlıklar sayılmaz.
+func hasTunnelIdentity(r *http.Request, provider string) bool {
+	h := proxy.IdentityHeader(provider)
+	return h != "" && strings.TrimSpace(r.Header.Get(h)) != ""
 }
 
 func (r *Runtime) resetAutoOff() {
@@ -477,6 +497,9 @@ func (r *Runtime) Close() {
 	r.closed = true
 	if r.autoOffTimer != nil {
 		r.autoOffTimer.Stop()
+	}
+	if r.Admin != nil {
+		r.Admin.Close()
 	}
 	for name, x := range r.running {
 		_ = x.srv.Close()

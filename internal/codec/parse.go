@@ -126,8 +126,14 @@ func parseOpenAI(raw []byte, h map[string]string) (*core.ChatRequest, error) {
 		if err != nil {
 			return nil, err
 		}
-		if m.Role == "system" || (m.Role == "developer" && len(r.Messages) == 0) {
-			r.System = joinContentText(m.Content)
+		if m.Role == "system" || m.Role == "developer" {
+			// Tüm system/developer mesajları sırayla, boş satırla birleşir.
+			if t := joinContentText(m.Content); t != "" {
+				if r.System != "" {
+					r.System += "\n\n"
+				}
+				r.System += t
+			}
 		}
 		r.Messages = append(r.Messages, m)
 	}
@@ -274,6 +280,10 @@ func parseAnthropic(raw []byte, h map[string]string) (*core.ChatRequest, error) 
 					_ = json.Unmarshal(p["type"], &typ)
 					if typ == "text" {
 						_ = json.Unmarshal(p["text"], &txt)
+						// Bloklar arasında boş satır bırak, yapıştırma.
+						if sb.Len() > 0 {
+							sb.WriteString("\n\n")
+						}
 						sb.WriteString(txt)
 					}
 					if cc, ok := p["cache_control"]; ok {

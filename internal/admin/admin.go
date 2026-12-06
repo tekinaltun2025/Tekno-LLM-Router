@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tekinaltun/llm-router/internal/config"
@@ -29,8 +30,10 @@ import (
 var uiFS embed.FS
 
 type Server struct {
-	App  *state.App
-	Gate *guard.Gate
+	App *state.App
+	// gate, işleyiciler tarafından eşzamanlı okunur; yapılandırma
+	// değişince SetGate ile yenilenir.
+	gate atomic.Pointer[guard.Gate]
 
 	mu        sync.Mutex
 	approvals map[string]time.Time
@@ -38,13 +41,26 @@ type Server struct {
 	checkMu   sync.Mutex
 	check     *modelCheckStatus
 	lastCheck time.Time
+
+	done     chan struct{}
+	doneOnce sync.Once
 }
 
 func New(app *state.App, gate *guard.Gate) *Server {
-	s := &Server{App: app, Gate: gate, approvals: map[string]time.Time{}}
+	s := &Server{App: app, approvals: map[string]time.Time{}, done: make(chan struct{})}
+	s.gate.Store(gate)
 	go s.modelCheckScheduler()
 	return s
 }
+
+// Gate, geçerli erişim kapısını döndürür.
+func (s *Server) Gate() *guard.Gate { return s.gate.Load() }
+
+// SetGate, yeni erişim kapısını eşzamanlı güvenle yerine koyar.
+func (s *Server) SetGate(g *guard.Gate) { s.gate.Store(g) }
+
+// Close, model kontrol zamanlayıcısını durdurur.
+func (s *Server) Close() { s.doneOnce.Do(func() { close(s.done) }) }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -52,6 +68,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /app.js", s.asset("app.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /style.css", s.asset("style.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /i18n.js", s.asset("i18n.js", "application/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /theme-sinyal.css", s.asset("theme-sinyal.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /theme-prizma.css", s.asset("theme-prizma.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /theme-picker.css", s.asset("theme-picker.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /overview.css", s.asset("overview.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /theme.js", s.asset("theme.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
 
 	mux.HandleFunc("POST /admin/api/login", s.login)
@@ -81,6 +102,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /admin/api/routing", s.withAuth(s.getRouting, false))
 	mux.HandleFunc("PUT /admin/api/routing", s.withAuth(s.putRouting, true))
 	mux.HandleFunc("GET /admin/api/limits", s.withAuth(s.getLimits, false))
+	mux.HandleFunc("GET /admin/api/quotas", s.withAuth(s.getQuotas, false))
+	mux.HandleFunc("PUT /admin/api/quotas", s.withAuth(s.putQuotas, true))
 	mux.HandleFunc("PUT /admin/api/limits", s.withAuth(s.putLimits, true))
 
 	mux.HandleFunc("GET /admin/api/sharing", s.withAuth(s.getSharing, false))
@@ -126,7 +149,8 @@ func (s *Server) Handler() http.Handler {
 		http.NotFound(w, r)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := s.Gate.Check(r); err != nil {
+		gate := s.Gate()
+		if err := gate.Check(r); err != nil {
 			if ge, ok := err.(*guard.GateError); ok {
 				http.Error(w, ge.Msg, ge.Status)
 			} else {
@@ -134,7 +158,7 @@ func (s *Server) Handler() http.Handler {
 			}
 			return
 		}
-		if s.Gate.CORS(w, r) {
+		if gate.CORS(w, r) {
 			return
 		}
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -256,7 +280,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 func (s *Server) me(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	cfg := s.App.Config()
 	WriteJSON(w, 200, map[string]any{"authenticated": true, "csrf": sc.CSRF, "version": s.App.Version,
-		"language": cfg.Language, "api_base": cfg.APIBaseURL(), "admin_base": cfg.AdminBaseURL(),
+		"language": cfg.Language, "theme": cfg.Theme, "api_base": cfg.APIBaseURL(), "admin_base": cfg.AdminBaseURL(),
 		"config_path": s.App.CfgPath, "data_dir": s.App.DataDir,
 		"consent_accepted": cfg.Consent.Accepted})
 }

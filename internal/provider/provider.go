@@ -392,6 +392,14 @@ func (r *Registry) DiscoverModels(ctx context.Context, providerID string) ([]Dis
 	return models, nil
 }
 
+// HTTPStatusError, upstream'in HTTP hata durumunu taşır (TestModel).
+type HTTPStatusError struct {
+	Status int
+	Body   string
+}
+
+func (e *HTTPStatusError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.Status, e.Body) }
+
 // TestModel, tek bir upstream modelin gerçekten yanıt verdiğini küçük bir
 // istekle ölçer. Claude Code köprüsünde CLI çalıştırmaz; yalnız /v1/models
 // listesinde olup olmadığını kontrol eder (abonelik kotası harcanmasın).
@@ -456,7 +464,7 @@ func (r *Registry) TestModel(ctx context.Context, providerID, upstreamID string)
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode >= 400 {
-		return time.Since(start).Milliseconds(), fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(string(b), 200))
+		return time.Since(start).Milliseconds(), &HTTPStatusError{Status: resp.StatusCode, Body: truncate(string(b), 200)}
 	}
 	return time.Since(start).Milliseconds(), nil
 }

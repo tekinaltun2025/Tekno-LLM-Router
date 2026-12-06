@@ -3,7 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -11,6 +11,7 @@ import (
 
 	"github.com/tekinaltun/llm-router/internal/config"
 	"github.com/tekinaltun/llm-router/internal/core"
+	"github.com/tekinaltun/llm-router/internal/provider"
 )
 
 type modelCheckStatus struct {
@@ -96,7 +97,12 @@ func (s *Server) putModelCheckSchedule(w http.ResponseWriter, r *http.Request, s
 func (s *Server) modelCheckScheduler() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
-	for range ticker.C {
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-ticker.C:
+		}
 		mins := s.App.Config().Features.ModelCheckMinutes
 		if mins <= 0 {
 			continue
@@ -158,7 +164,6 @@ func (s *Server) runModelCheck(st *modelCheckStatus) {
 	// 2) Keşifle bulunmayan modelleri kapat (yalnız kataloğu keşiften gelen türler).
 	if len(discovered) > 0 {
 		removed := 0
-		emptied := 0
 		_ = s.App.Update(func(c *config.Config) error {
 			for i := range c.Models {
 				m := &c.Models[i]
@@ -171,21 +176,12 @@ func (s *Server) runModelCheck(st *modelCheckStatus) {
 				}
 				m.Enabled = false
 				m.AutoDisabled = true
-				pruneModel(c, m.ID)
-			}
-			for i := range c.Routing.Routes {
-				if len(c.Routing.Routes[i].Models) == 0 {
-					emptied++
-				}
+				// Yönlendirmelerden çıkarılmaz: kapalı model zaten atlanır,
+				// geri açılınca kullanıcının sırası bozulmadan durur.
 			}
 			return nil
 		})
-		s.bumpCheck(func(x *modelCheckStatus) {
-			x.Removed += removed
-			if emptied > 0 {
-				x.LastError = fmt.Sprintf("%d grup boş kaldı; yönlendirme ekranından model ekleyin", emptied)
-			}
-		})
+		s.bumpCheck(func(x *modelCheckStatus) { x.Removed += removed })
 	}
 
 	// 2b) Yeni eklenen modelleri mevcut yönlendirmelere iliştir:
@@ -258,7 +254,8 @@ func (s *Server) runModelCheck(st *modelCheckStatus) {
 	sem := make(chan struct{}, 6)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	failed := map[string]bool{}
+	failed := map[string]bool{}       // sağlayıcı kesin ret verdi
+	inconclusive := map[string]bool{} // geçici hata: durum değişmez
 	for _, j := range jobs {
 		wg.Add(1)
 		sem <- struct{}{}
@@ -270,7 +267,11 @@ func (s *Server) runModelCheck(st *modelCheckStatus) {
 			cancel()
 			mu.Lock()
 			if err != nil {
-				failed[j.id] = true
+				if definitiveFailure(err) {
+					failed[j.id] = true
+				} else {
+					inconclusive[j.id] = true
+				}
 			}
 			mu.Unlock()
 			s.bumpCheck(func(x *modelCheckStatus) { x.Done++ })
@@ -282,11 +283,14 @@ func (s *Server) runModelCheck(st *modelCheckStatus) {
 	_ = s.App.Update(func(c *config.Config) error {
 		for i := range c.Models {
 			m := &c.Models[i]
-			if _, tested := failed[m.ID]; tested {
+			if inconclusive[m.ID] {
+				continue
+			}
+			if failed[m.ID] {
+				// Yalnızca kapatılır; yönlendirmelerdeki yeri korunur.
 				m.Enabled = false
 				m.AutoDisabled = true
 				failedCount++
-				pruneModel(c, m.ID)
 				continue
 			}
 			// test edilen ve başarılı olan modeller yeniden açılır
@@ -294,14 +298,25 @@ func (s *Server) runModelCheck(st *modelCheckStatus) {
 				m.Enabled = true
 				m.AutoDisabled = false
 			}
-			// Yetenek/hız etiketi isim hiyerarşisinden tazelenir.
-			q, sp := config.ClassifyModel(m.ID + " " + m.DisplayName)
-			m.Quality = q
-			m.Speed = sp
 		}
 		return nil
 	})
 	s.bumpCheck(func(x *modelCheckStatus) { x.Failed = failedCount })
+}
+
+// definitiveFailure, hatanın sağlayıcının kesin cevabı (401/403/404) olup
+// olmadığını söyler. 400 sabit "ping" sondasını beğenmeyen bir model de
+// olabilir; zaman aşımı, ağ hatası, 408/429 ve 5xx de geçicidir.
+func definitiveFailure(err error) bool {
+	var he *provider.HTTPStatusError
+	if !errors.As(err, &he) {
+		return false
+	}
+	switch he.Status {
+	case 401, 403, 404:
+		return true
+	}
+	return false
 }
 
 // routeCategory, grup adını bilinen kategoriye indirger.
@@ -337,35 +352,4 @@ func modelFitsCategory(cat string, m core.Model) bool {
 		return !strings.Contains(hay, "code") && (m.Quality == config.TierBalancedName || m.Quality == config.TierEconomyName)
 	}
 	return false
-}
-
-// pruneModel, kaldırılan modeli tüm özel yönlendirmelerden ve eski kural
-// zincirlerinden temizler.
-func pruneModel(c *config.Config, id string) {
-	for i := range c.Routing.Routes {
-		r := &c.Routing.Routes[i]
-		kept := r.Models[:0]
-		for _, m := range r.Models {
-			if m != id {
-				kept = append(kept, m)
-			}
-		}
-		r.Models = kept
-	}
-	for i := range c.Routing.Rules {
-		rule := &c.Routing.Rules[i]
-		if rule.Primary == id {
-			if len(rule.Fallbacks) > 0 {
-				rule.Primary = rule.Fallbacks[0]
-				rule.Fallbacks = rule.Fallbacks[1:]
-			}
-		}
-		kept := rule.Fallbacks[:0]
-		for _, f := range rule.Fallbacks {
-			if f != id && f != rule.Primary {
-				kept = append(kept, f)
-			}
-		}
-		rule.Fallbacks = kept
-	}
 }

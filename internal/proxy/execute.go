@@ -34,11 +34,23 @@ type execResult struct {
 func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.ChatRequest,
 	pr *Principal, d *core.Decision, model core.Model, reqID string, started time.Time, source string) {
 	cfg := p.App.Config()
-	allowPrivate := false
-	if prov, ok := cfg.Provider(model.ProviderID); ok {
-		allowPrivate = prov.AllowPrivate
+	// Her aday kendi sağlayıcısının AllowPrivate değerine uygun istemciyle denenir.
+	clients := map[bool]*http.Client{}
+	clientFor := func(allowPrivate bool) *http.Client {
+		c, ok := clients[allowPrivate]
+		if !ok {
+			c = p.App.Registry.Client(allowPrivate)
+			clients[allowPrivate] = c
+		}
+		return c
 	}
-	client := p.App.Registry.Client(allowPrivate)
+	// Eşzamanlılık yuvası: her turun başında ve çıkışta (defer) bırakılır; sızıntı olmaz.
+	var releaseProv func()
+	defer func() {
+		if releaseProv != nil {
+			releaseProv()
+		}
+	}()
 	var attempts []store.Attempt
 	var lastStatus int
 	var lastBody []byte
@@ -48,9 +60,17 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 	result := execResult{httpStatus: 502, status: "error"}
 
 	for i, cand := range d.Candidates {
+		if releaseProv != nil {
+			releaseProv()
+			releaseProv = nil
+		}
 		m, ok := cfg.Model(cand.ModelID)
 		if !ok {
 			continue
+		}
+		allowPrivate := false
+		if prov, ok := cfg.Provider(m.ProviderID); ok {
+			allowPrivate = prov.AllowPrivate
 		}
 		if prov, ok := cfg.Provider(m.ProviderID); ok && prov.FreeTier {
 			now := time.Now().UTC()
@@ -88,13 +108,14 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 				Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "quota", Error: err.Error()})
 			continue
 		}
-		releaseProv, ok := p.App.Limiter.Acquire("provider:"+target.Provider.ID, target.Provider.MaxConcurrency)
+		rel, ok := p.App.Limiter.Acquire("provider:"+target.Provider.ID, target.Provider.MaxConcurrency)
 		if !ok {
 			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
 			lastErr = fmt.Errorf("%s concurrency limit reached", target.Provider.Name)
 			d.Warnings = append(d.Warnings, lastErr.Error())
 			continue
 		}
+		releaseProv = syncOnce(rel)
 		bodyUp, warns, err := codec.ToUpstream(parsed, target.Format, m.UpstreamID)
 		if err != nil {
 			releaseProv()
@@ -130,7 +151,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 			continue
 		}
 		attemptStart := time.Now()
-		resp, err := client.Do(req)
+		resp, err := clientFor(allowPrivate).Do(req)
 		dur := time.Since(attemptStart).Milliseconds()
 		if err == nil && resp != nil {
 			if snap, ok := provider.SnapshotFromHeaders(resp.Header); ok {
@@ -191,6 +212,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 		cancel()
 		if err != nil {
 			releaseProv()
+			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
 			p.markFailure(m.ID, "transport", err.Error())
 			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
 				Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "transport", Error: err.Error(), DurationMS: dur})

@@ -1,5 +1,31 @@
 # Değişiklik Günlüğü
 
+## 2.0.0 — 2026-12-06
+
+Sürüm 1 (0.2.26) `v1` dalında ve `v1.0` etiketinde olduğu gibi saklanır.
+
+### Yeni
+
+- Yönetim ekranına **Temalar** bölümü: Prizma (varsayılan, derinlikli ve canlı renkli), Sinyal (açık/koyu) ve Klasik (önceki arayüz). Seçim sunucuda saklanır.
+- **Kotalar**: Claude abonelik kotası (Claude Code girişinden, 5 saat ve haftalık pencere), Command Code, Alibaba Cloud ve üçüncü taraf kotaları için elle girilen ölçerler.
+- Genel bakış kompakt: bağlantı bilgileri ve API anahtarları tek satırlık açılır satırlar; günlük kullanım alan grafiği (imleç/klavye ile okunur), gösterge kutularında küçük çizgi grafikler, sıralama listelerinde pay yüzdesi.
+
+### Düzeltilen
+
+- Her ayar kaydında yeni bir model kontrol zamanlayıcısı başlıyor ve kendini çoğaltıyordu.
+- Model kontrolü geçici hatada modeli yönlendirmelerden siliyor ve kalite etiketlerini eziyordu.
+- Yanlış anahtar yasağı anahtarsız sahibi de kilitliyordu; kimlik başlıklarına herkesten güveniliyordu.
+- Bulut modelinden yerel modele yedek geçiş çalışmıyordu; yedek geçişte eşzamanlılık yuvası sızıyordu.
+- Fiyatı girilmemiş modeller API anahtarı olanlara kapalıydı.
+- Gemini `countTokens` gerçek üretim çalıştırıyordu.
+- macOS'ta tüm sağlayıcı anahtarları tek anahtarlık kaydına yazılıyordu (anahtarları yeniden girin).
+- Araç çağrısı geçmişi Anthropic biçimine bozuk çevriliyordu; görseller ve çoklu sistem mesajları sessizce kayboluyordu; akış çevirisi geçersiz JSON üretebiliyordu.
+- Arayüz: ortalama süre yuvarlanmıyordu, durum etiketi `[object HTMLSpanElement]` yazıyordu, hiç kullanılmamış anahtarın tarihi `01.01.1` görünüyordu.
+
+### Bilinen
+
+- Deneme kutusu bölümü açılışta "routes is not defined" hatası veriyor.
+
 ## 0.1.0 — 2026-12-03
 
 İlk çalışan sürüm. Aşama 1a, 1b, 2b ve 2c çekirdeği; 2a'nın büyük kısmı. Para bütçesi ekrandan kaldırıldı; yerine istek/token limitleri geldi.
