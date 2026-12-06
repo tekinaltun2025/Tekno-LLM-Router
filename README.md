@@ -671,6 +671,12 @@ Export** on the old machine and **Import** on the new one.
 
 ---
 
+## ⭐ Support the project
+
+If this project saved you time, a **star** helps other people find it. It takes one click, and it is the clearest signal I get that this is worth maintaining.
+
+[![GitHub stars](https://img.shields.io/github/stars/tekinaltun2025/Tekno-LLM-Router?style=social)](https://github.com/tekinaltun2025/Tekno-LLM-Router/stargazers)
+
 ## License
 
 See [LICENSE](LICENSE). Use at your own risk; no warranty. Provider terms and
