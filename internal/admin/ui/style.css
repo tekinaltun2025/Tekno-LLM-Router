@@ -113,6 +113,20 @@ tr:last-child td { border-bottom: 0; }
 .tag.info { background: var(--accent-soft); color: var(--accent); }
 .sep { height: 1px; background: var(--line); margin: 12px 0; }
 .empty { padding: 22px; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: 9px; }
+
+/* --- grafikler --- */
+.chart { margin-top: 6px; }
+.chart-svg { width: 100%; display: block; overflow: visible; }
+.chart-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 2px; }
+.rank { display: grid; gap: 7px; margin-top: 4px; }
+.rank-row { display: grid; gap: 3px; }
+.rank-head { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; }
+.rank-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.rank-val { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rank-track { height: 6px; background: #eef2f7; border-radius: 99px; overflow: hidden; }
+.rank-fill { height: 100%; background: var(--accent); border-radius: 99px; }
+.charts-grid { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 900px) { .charts-grid { grid-template-columns: 1fr; } }
 .scroll { max-height: 420px; overflow: auto; }
 
 .bars { display: flex; align-items: flex-end; gap: 3px; height: 120px; padding-top: 8px; }

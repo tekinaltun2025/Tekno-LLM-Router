@@ -574,9 +574,92 @@ func (s *Store) ListInvites() ([]Invite, error) {
 }
 
 type DayPoint struct {
-	Day     string  `json:"day"`
-	CostUSD float64 `json:"cost_usd"`
-	Count   int64   `json:"count"`
+	Day      string  `json:"day"`
+	CostUSD  float64 `json:"cost_usd"`
+	Count    int64   `json:"count"`
+	Tokens   int64   `json:"tokens"`
+	Errors   int64   `json:"errors"`
+	Requests int64   `json:"requests"`
+}
+
+// DailySeries, günlük kullanım grafiği için gün bazında istek, token ve hata
+// döner. Boş günler de sıfırla doldurulur ki grafik kesintisiz görünsün.
+func (s *Store) DailySeries(days int) ([]DayPoint, error) {
+	if days <= 0 {
+		days = 30
+	}
+	start := time.Now().UTC().AddDate(0, 0, -(days - 1)).Truncate(24 * time.Hour)
+	rows, err := s.db.Query(`SELECT strftime('%Y-%m-%d', ts/1000, 'unixepoch') d,
+ COALESCE(SUM(cost_usd),0), COUNT(*),
+ COALESCE(SUM(input_tokens+output_tokens+cache_write_tokens+cache_read_tokens),0),
+ COALESCE(SUM(CASE WHEN status <> 'ok' THEN 1 ELSE 0 END),0)
+ FROM requests WHERE ts >= ? GROUP BY d ORDER BY d`, start.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	byDay := map[string]DayPoint{}
+	for rows.Next() {
+		var p DayPoint
+		if err := rows.Scan(&p.Day, &p.CostUSD, &p.Count, &p.Tokens, &p.Errors); err != nil {
+			return nil, err
+		}
+		p.Requests = p.Count
+		byDay[p.Day] = p
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]DayPoint, 0, days)
+	for i := 0; i < days; i++ {
+		day := start.AddDate(0, 0, i).Format("2006-01-02")
+		p, ok := byDay[day]
+		if !ok {
+			p = DayPoint{Day: day}
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// MonthlySeries, son N ayın kullanım toplamlarını döner.
+func (s *Store) MonthlySeries(months int) ([]DayPoint, error) {
+	if months <= 0 {
+		months = 12
+	}
+	first := time.Now().UTC().AddDate(0, -(months - 1), 0)
+	first = time.Date(first.Year(), first.Month(), 1, 0, 0, 0, 0, time.UTC)
+	rows, err := s.db.Query(`SELECT strftime('%Y-%m', ts/1000, 'unixepoch') m,
+ COALESCE(SUM(cost_usd),0), COUNT(*),
+ COALESCE(SUM(input_tokens+output_tokens+cache_write_tokens+cache_read_tokens),0),
+ COALESCE(SUM(CASE WHEN status <> 'ok' THEN 1 ELSE 0 END),0)
+ FROM requests WHERE ts >= ? GROUP BY m ORDER BY m`, first.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	byMonth := map[string]DayPoint{}
+	for rows.Next() {
+		var p DayPoint
+		if err := rows.Scan(&p.Day, &p.CostUSD, &p.Count, &p.Tokens, &p.Errors); err != nil {
+			return nil, err
+		}
+		p.Requests = p.Count
+		byMonth[p.Day] = p
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]DayPoint, 0, months)
+	for i := 0; i < months; i++ {
+		key := first.AddDate(0, i, 0).Format("2006-01")
+		p, ok := byMonth[key]
+		if !ok {
+			p = DayPoint{Day: key}
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }
 
 func (s *Store) DailySpend(days int) ([]DayPoint, error) {

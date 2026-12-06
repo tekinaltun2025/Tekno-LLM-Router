@@ -270,6 +270,11 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request, sc sessionCtx)
 	byProvider, _ := s.App.Store.Stats("provider", day)
 	byModel, _ := s.App.Store.Stats("model", day)
 	byTask, _ := s.App.Store.Stats("task", day)
+	// Grafikler için: son 30 gün günlük, son 12 ay aylık.
+	daily, _ := s.App.Store.DailySeries(30)
+	monthly, _ := s.App.Store.MonthlySeries(12)
+	providerMonth, _ := s.App.Store.Stats("provider", monthStart())
+	modelMonth, _ := s.App.Store.Stats("model", monthStart())
 	recent, _ := s.App.Store.ListRequests(store.RequestFilter{Limit: 40})
 	health, _ := s.App.Store.ListHealth()
 	people, _ := s.App.Store.CountPeople(false)
@@ -280,9 +285,11 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request, sc sessionCtx)
 		"today": today, "month": monthTot, "cache_ratio": ratio, "cache_samples": total,
 		"by_provider": byProvider, "by_model": byModel, "by_task": byTask,
 		"recent": recent, "health": health, "people": people, "spend_series": spend,
-		"urls":   s.connectionURLs(cfg),
+		"daily_series": daily, "monthly_series": monthly,
+		"providers_month": providerMonth, "models_month": modelMonth,
+		"urls":          s.connectionURLs(cfg),
 		"sharing_error": s.App.ShareErr(),
-		"budget": snap, "sharing": map[string]any{"mode": cfg.Sharing.Mode, "open": s.App.Share.Open(),
+		"budget":        snap, "sharing": map[string]any{"mode": cfg.Sharing.Mode, "open": s.App.Share.Open(),
 			"tls": cfg.Sharing.TLSEnabled, "public_hosts": cfg.Sharing.PublicHosts},
 		"savings": map[string]any{"baseline_usd": today.BaselineUSD, "actual_usd": today.CostUSD,
 			"net_usd":           round6(today.BaselineUSD - today.CostUSD),
