@@ -37,6 +37,15 @@ function h(tag, attrs, ...children) {
 }
 
 function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+// Binlik ayraç: TR'de nokta, EN'de virgül. Sayı olmayan değerler ("—", "%")
+// olduğu gibi kalır.
+function num(v) {
+  if (v === null || v === undefined || v === "") return "—";
+  const n = Number(v);
+  if (!Number.isFinite(n)) return String(v);
+  return n.toLocaleString(state.lang === "tr" ? "tr-TR" : "en-US");
+}
+function num0(v) { return num(Math.round(Number(v) || 0)); }
 function pct(v) { return (Number(v || 0) * 100).toFixed(1) + "%"; }
 function when(v) { if (!v) return "—"; const d = new Date(v); return isNaN(d) ? String(v) : d.toLocaleString(state.lang === "tr" ? "tr-TR" : "en-US"); }
 function dur(v) { return v ? (v >= 1000 ? (v / 1000).toFixed(1) + "s" : v + "ms") : "—"; }
@@ -216,7 +225,7 @@ function updateChrome(ov) {
   if (!ov) return;
   const today = ov.today || {};
   const pill = $("#usage-pill");
-  pill.textContent = t("today") + ": " + (today.requests || 0) + " " + t("requests") + " · " + (today.tokens || 0) + " " + t("tokens");
+  pill.textContent = t("today") + ": " + num0(today.requests) + " " + t("requests") + " · " + num0(today.tokens) + " " + t("tokens");
   pill.className = "pill";
   const strip = $("#share-strip");
   if (ov.sharing && ov.sharing.mode !== "off") {
@@ -241,6 +250,10 @@ async function renderOverview() {
   }});
   const adminURL = urls.admin || state.me.admin_base;
   const clientURL = urls.client_api || (state.me.api_base + "/v1");
+  const localURL = urls.local_api || (state.me.api_base + "/v1");
+  // Yerel ve ağ adresi farklıysa ikisini de göster: kullanıcı hangisini
+  // nereye yazacağını görsün.
+  const netURL = urls.public_api || urls.lan_api || "";
   const peopleData = await api("/admin/api/people").catch(() => ({ people: [] }));
   const appKeys = (peopleData.people || []).filter((p) => p.kind === "app" && !p.disabled);
   const usedNames = new Set(appKeys.map((p) => p.name));
@@ -261,7 +274,12 @@ async function renderOverview() {
     h("h3", { text: t("connection_info") }),
     h("div", { class: "grid two", style: "margin-top:10px" },
       field(t("router_admin_url"), h("div", { class: "keyrow" }, h("div", { class: "mono", style: "flex:1", text: adminURL }), copyBtn(adminURL))),
-      field(t("client_api_url"), h("div", { class: "keyrow" }, h("div", { class: "mono", style: "flex:1", text: clientURL }), copyBtn(clientURL)))),
+      field(t("local_api_url"), h("div", { class: "keyrow" }, h("div", { class: "mono", style: "flex:1", text: localURL }), copyBtn(localURL)))),
+    netURL && netURL !== localURL
+      ? h("div", { style: "margin-top:10px" },
+          field(urls.public_api ? t("public_api_url") : t("lan_api_url"),
+            h("div", { class: "keyrow" }, h("div", { class: "mono", style: "flex:1", text: netURL }), copyBtn(netURL))))
+      : null,
     h("p", { class: "hint", style: "margin-top:8px", text: urls.public_api ? t("public_api_note") : urls.lan_api ? t("lan_api_note") : t("local_only_note") }),
     ov.sharing_error ? h("p", { class: "hint bad", style: "margin-top:6px", text: t("sharing_failed") + ": " + ov.sharing_error }) : null,
     h("div", { class: "model-order-note" },
@@ -280,37 +298,66 @@ async function renderOverview() {
     apiTable);
   const okRate = today.requests ? (today.ok / today.requests * 100).toFixed(1) + "%" : "—";
   const cards = h("div", { class: "grid four" },
-    stat(t("today") + " " + t("requests"), String(today.requests || 0), t("completed") + ": " + (today.ok || 0)),
-    stat(t("today") + " " + t("tokens"), String(today.tokens || 0), "cache read: " + (today.cache_read_tokens || 0)),
-    stat(t("success_rate"), okRate, t("error") + ": " + (today.errors || 0)),
-    stat(t("cache"), pct(ov.cache_ratio), (ov.cache_samples || 0) + " " + t("requests")),
-    stat(t("month") + " " + t("requests"), String((ov.month || {}).requests || 0), t("tokens") + ": " + ((ov.month || {}).tokens || 0)),
-    stat(t("people"), String(ov.people || 0), ov.sharing.mode),
-    stat(t("avg"), dur(today.avg_duration_ms), t("completed") + ": " + (today.ok || 0)),
+    stat(t("today") + " " + t("requests"), num0(today.requests), t("completed") + ": " + num0(today.ok)),
+    stat(t("today") + " " + t("tokens"), num0(today.tokens), "cache read: " + num0(today.cache_read_tokens)),
+    stat(t("success_rate"), okRate, t("error") + ": " + num0(today.errors)),
+    stat(t("cache"), pct(ov.cache_ratio), num0(ov.cache_samples) + " " + t("requests")),
+    stat(t("month") + " " + t("requests"), num0((ov.month || {}).requests), t("tokens") + ": " + num0((ov.month || {}).tokens)),
+    stat(t("people"), num0(ov.people), ov.sharing.mode),
+    stat(t("avg"), dur(today.avg_duration_ms), t("completed") + ": " + num0(today.ok)),
     stat(t("limit_status"), t("open_limits"), t("limit_note_short"))
   );
   const providerTable = simpleTable([t("provider"), t("requests"), t("tokens"), t("error")],
-    (ov.by_provider || []).map((r) => [r.key, r.requests, r.tokens, r.errors]));
+    (ov.by_provider || []).map((r) => [r.key, num0(r.requests), num0(r.tokens), num0(r.errors)]));
   const modelTable = simpleTable([t("model"), t("requests"), t("tokens"), t("cache")],
-    (ov.by_model || []).slice(0, 8).map((r) => [r.key, r.requests, r.tokens, r.cache_read_tokens]));
+    (ov.by_model || []).slice(0, 8).map((r) => [r.key, num0(r.requests), num0(r.tokens), num0(r.cache_read_tokens)]));
   const taskTable = simpleTable([t("task"), t("requests"), t("tokens"), t("error")],
-    (ov.by_task || []).map((r) => [r.key, r.requests, r.tokens, r.errors]));
+    (ov.by_task || []).map((r) => [r.key, num0(r.requests), num0(r.tokens), num0(r.errors)]));
   const recent = simpleTable([t("time"), t("status"), t("person"), t("model"), t("tokens"), t("duration"), t("reason")],
     (ov.recent || []).slice(0, 12).map((r) => [
       when(r.ts), statusTag(r.status), r.person_name || "owner", r.model,
-      (r.usage.input_tokens + r.usage.output_tokens + r.usage.cache_write_tokens + r.usage.cache_read_tokens),
+      num0(r.usage.input_tokens + r.usage.output_tokens + r.usage.cache_write_tokens + r.usage.cache_read_tokens),
       dur(r.duration_ms), h("span", { class: "truncate", text: r.reason, title: r.reason })
     ]), (i) => openRequest((ov.recent || [])[i].id));
-  const healthRows = (ov.health || []).map((x) => [x.model_id, x.consecutive_failures, x.disabled_until ? when(x.disabled_until) : "—", x.last_error]);
+  // --- grafikler ---
+  const series = ov.daily_series || [];
+  const monthly = ov.monthly_series || [];
+  const dayLabel = (d) => {
+    const dt = new Date(d + "T00:00:00Z");
+    return isNaN(dt) ? d : dt.toLocaleDateString(state.lang === "tr" ? "tr-TR" : "en-US", { day: "2-digit", month: "2-digit" });
+  };
+  const monthLabel = (m) => {
+    const dt = new Date(m + "-01T00:00:00Z");
+    return isNaN(dt) ? m : dt.toLocaleDateString(state.lang === "tr" ? "tr-TR" : "en-US", { month: "short", year: "2-digit" });
+  };
+  const charts = h("div", { class: "charts-grid", style: "margin-top:14px" },
+    h("div", { class: "card" },
+      h("h3", { text: t("chart_daily") }),
+      h("p", { class: "hint", text: t("chart_daily_hint") }),
+      barChart({ data: series.map((d) => ({ label: dayLabel(d.day), value: d.requests || 0 })) })),
+    h("div", { class: "card" },
+      h("h3", { text: t("chart_monthly") }),
+      h("p", { class: "hint", text: t("chart_monthly_hint") }),
+      barChart({ data: monthly.map((m) => ({ label: monthLabel(m.day), value: m.requests || 0 })) })),
+    h("div", { class: "card" },
+      h("h3", { text: t("chart_providers") }),
+      h("p", { class: "hint", text: t("chart_providers_hint") }),
+      rankList((ov.providers_month || []).map((r) => ({ label: r.key, value: r.requests })), { limit: 10 })),
+    h("div", { class: "card" },
+      h("h3", { text: t("chart_models") }),
+      h("p", { class: "hint", text: t("chart_models_hint") }),
+      rankList((ov.models_month || []).map((r) => ({ label: r.key, value: r.requests })), { limit: 10 })));
+  const healthRows = (ov.health || []).map((x) => [x.model_id, num0(x.consecutive_failures), x.disabled_until ? when(x.disabled_until) : "—", x.last_error]);
   const limitRows = (limData.providers || []).filter((r) => r.provider.enabled).slice(0, 8).map((r) => {
     const p = r.provider, u = r.usage || {}, api = (r.api_reported && r.api_reported.payload) || {};
     const remReq = api.requests_remaining !== undefined ? api.requests_remaining : (p.rate_limit_rpd ? Math.max(0, p.rate_limit_rpd - (u.requests_day || 0)) : "—");
     const remTok = api.tokens_remaining !== undefined ? api.tokens_remaining : (p.rate_limit_tpd ? Math.max(0, p.rate_limit_tpd - (u.tokens_day || 0)) : "—");
-    return [p.name, remReq, remTok, u.requests_day || 0, u.tokens_day || 0, api.requests_reset || api.tokens_reset || "—"];
+    return [p.name, num(remReq), num(remTok), num0(u.requests_day), num0(u.tokens_day), api.requests_reset || api.tokens_reset || "—"];
   });
   setContent(
     connCard,
     cards,
+    charts,
     h("div", { class: "grid three", style: "margin-top:14px" },
       h("div", { class: "card" }, h("h3", { text: t("provider") }), providerTable),
       h("div", { class: "card" }, h("h3", { text: t("model") }), modelTable),
@@ -361,6 +408,71 @@ async function quickShare(name) {
 function statusTag(s) {
   const map = { ok: "ok", error: "bad", refused: "warn", budget: "warn", cancelled: "", rate_limited: "warn" };
   return tag(s || "?", map[s] || "");
+}
+
+// --- grafikler (bağımlılık yok, saf SVG) --------------------------------
+
+const SVGNS = "http://www.w3.org/2000/svg";
+function svgEl(name, attrs) {
+  const el = document.createElementNS(SVGNS, name);
+  for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, String(v));
+  return el;
+}
+
+// Basit sütun grafiği. data: [{label, value, sub}]
+function barChart({ data, height = 150, fmt = num0, color = "var(--accent)" }) {
+  const max = Math.max(1, ...data.map((d) => Number(d.value) || 0));
+  const gap = 3;
+  const n = Math.max(1, data.length);
+  const w = 100 / n;
+  const svg = svgEl("svg", {
+    viewBox: `0 0 100 ${height}`,
+    preserveAspectRatio: "none",
+    class: "chart-svg",
+    height,
+  });
+  data.forEach((d, i) => {
+    const v = Number(d.value) || 0;
+    const h = v <= 0 ? 0.6 : Math.max(1.5, (v / max) * (height - 12));
+    const bar = svgEl("rect", {
+      x: (i * w + gap / 2).toFixed(2),
+      y: (height - 10 - h).toFixed(2),
+      width: Math.max(0.6, w - gap).toFixed(2),
+      height: h.toFixed(2),
+      rx: 0.8,
+      fill: color,
+    });
+    const title = svgEl("title", {});
+    title.textContent = `${d.label}: ${fmt(v)}${d.sub ? " · " + d.sub : ""}`;
+    bar.appendChild(title);
+    svg.appendChild(bar);
+  });
+  const wrap = h("div", { class: "chart" }, svg,
+    h("div", { class: "chart-axis" },
+      h("span", { text: data[0] ? data[0].label : "" }),
+      h("span", { text: data.length ? data[data.length - 1].label : "" })));
+  const peak = data.reduce((a, d) => (Number(d.value) || 0) > (Number(a.value) || 0) ? d : a, { value: 0, label: "" });
+  return h("div", {},
+    wrap,
+    h("p", { class: "hint", style: "margin-top:6px", text: t("chart_peak") + ": " + fmt(peak.value || 0) + (peak.label ? " (" + peak.label + ")" : "") }));
+}
+
+// Yatay çubuk listesi: en çok kullanılan N öğe.
+function rankList(rows, { total, fmt = num0, limit = 10 }) {
+  const items = (rows || []).slice(0, limit);
+  if (!items.length) return h("div", { class: "empty", text: t("no_data") });
+  const top = Math.max(1, ...items.map((r) => Number(r.value) || 0));
+  const max = total || items.reduce((a, r) => a + (Number(r.value) || 0), 0) || 1;
+  return h("div", { class: "rank" }, ...items.map((r, i) => {
+    const v = Number(r.value) || 0;
+    const share = (v / max) * 100;
+    return h("div", { class: "rank-row" },
+      h("div", { class: "rank-head" },
+        h("span", { class: "rank-name", text: (i + 1) + ". " + r.label }),
+        h("span", { class: "rank-val", text: fmt(v) })),
+      h("div", { class: "rank-track" },
+        h("div", { class: "rank-fill", style: "width:" + Math.max(1, (v / top) * 100).toFixed(1) + "%" })));
+  }));
 }
 
 function simpleTable(headers, rows, onClick) {
@@ -981,7 +1093,7 @@ async function renderRequests() {
   const data = await api("/admin/api/requests?limit=150&days=" + days);
   const rows = (data.requests || []).map((r) => [
     when(r.ts), statusTag(r.status), r.person_name || "owner", r.task, r.provider, r.model,
-    (r.usage.input_tokens + r.usage.output_tokens + r.usage.cache_write_tokens + r.usage.cache_read_tokens),
+    num0(r.usage.input_tokens + r.usage.output_tokens + r.usage.cache_write_tokens + r.usage.cache_read_tokens),
     r.cache_hit ? tag(t("cache_hit"), "ok") : "—", dur(r.duration_ms),
     h("span", { class: "truncate", title: r.reason, text: r.reason })
   ]);
@@ -1009,7 +1121,7 @@ async function openRequest(id) {
   add(t("provider") + " / " + t("model"), r.provider + " / " + r.model);
   add(t("rule"), r.rule + (r.manual ? " · " + t("manual") : ""));
   add(t("reason"), r.reason);
-  add(t("tokens"), "in " + r.usage.input_tokens + " · out " + r.usage.output_tokens + " · cache write " + r.usage.cache_write_tokens + " · cache read " + r.usage.cache_read_tokens);
+  add(t("tokens"), "in " + num0(r.usage.input_tokens) + " · out " + num0(r.usage.output_tokens) + " · cache write " + num0(r.usage.cache_write_tokens) + " · cache read " + num0(r.usage.cache_read_tokens));
   add(t("duration"), dur(r.duration_ms) + " · " + r.attempts + " " + t("attempts"));
   add(t("error"), r.error || "—");
   const attempts = (data.attempts || []).length
@@ -1017,7 +1129,7 @@ async function openRequest(id) {
         h("thead", {}, h("tr", {}, [t("attempt"), t("provider"), t("model"), t("status"), t("tokens"), t("duration"), t("error_class"), t("error")].map((x) => h("th", { text: x })))),
         h("tbody", {}, (data.attempts || []).map((a) => h("tr", {},
           h("td", { text: when(a.TS || a.ts) }), h("td", { text: a.Provider || a.provider }), h("td", { text: a.Model || a.model }),
-          h("td", { text: a.OK || a.ok ? t("ok") : t("error") }), h("td", { text: ((a.Usage||a.usage||{}).input_tokens||0) + ((a.Usage||a.usage||{}).output_tokens||0) + ((a.Usage||a.usage||{}).cache_write_tokens||0) + ((a.Usage||a.usage||{}).cache_read_tokens||0) }),
+          h("td", { text: a.OK || a.ok ? t("ok") : t("error") }), h("td", { text: num0(((a.Usage||a.usage||{}).input_tokens||0) + ((a.Usage||a.usage||{}).output_tokens||0) + ((a.Usage||a.usage||{}).cache_write_tokens||0) + ((a.Usage||a.usage||{}).cache_read_tokens||0)) }),
           h("td", { text: dur(a.DurationMS || a.duration_ms) }), h("td", { text: a.ErrorClass || a.error_class }), h("td", { text: a.Error || a.error }))))))
     : h("div", { class: "empty", text: t("no_attempts") });
   const contentBtn = data.content_available ? h("button", { class: "ghost small", text: t("view_content"), onclick: async () => {
@@ -1059,13 +1171,13 @@ async function renderLimits() {
         h("div", { class: "row" }, h("h3", { text: p.name }), tag(p.kind, ""), p.enabled ? tag(t("enabled"), "ok") : tag(t("disabled"), "")),
         h("span", { class: "hint", text: api.source ? t("api_reported") + ": " + api.source : t("local_usage") })),
       h("div", { class: "grid four", style: "margin-top:8px" },
-        stat(t("requests_min"), String(u.requests_minute || 0)),
-        stat(t("requests_day"), String(u.requests_day || 0)),
-        stat(t("tokens_day"), String(u.tokens_day || 0)),
-        stat(t("tokens_month_short"), String(u.tokens_month || 0))),
+        stat(t("requests_min"), num0(u.requests_minute)),
+        stat(t("requests_day"), num0(u.requests_day)),
+        stat(t("tokens_day"), num0(u.tokens_day)),
+        stat(t("tokens_month_short"), num0(u.tokens_month))),
       (api.requests_remaining || api.tokens_remaining || api.requests_limit || api.tokens_limit) ? h("div", { class: "grid four", style: "margin-top:8px" },
-        stat(t("remaining_requests"), api.requests_remaining || "—", "limit: " + (api.requests_limit || "—")),
-        stat(t("remaining_tokens"), api.tokens_remaining || "—", "limit: " + (api.tokens_limit || "—")),
+        stat(t("remaining_requests"), num(api.requests_remaining), "limit: " + num(api.requests_limit)),
+        stat(t("remaining_tokens"), num(api.tokens_remaining), "limit: " + num(api.tokens_limit)),
         stat("Reset (req)", api.requests_reset || "—", ""),
         stat("Reset (token)", api.tokens_reset || "—", "")) : null,
       h("div", { class: "grid four", style: "margin-top:12px" },
@@ -1083,10 +1195,10 @@ async function renderLimits() {
     return h("div", { class: "card", "data-lim-person": p.id },
       h("div", { class: "row between" }, h("h3", { text: p.name }), tag(p.kind, "")),
       h("div", { class: "grid four", style: "margin-top:8px" },
-        stat(t("requests_day"), String(u.requests_day || 0)),
-        stat(t("requests_month"), String(u.requests_month || 0)),
-        stat(t("tokens_day"), String(u.tokens_day || 0)),
-        stat(t("monthly_tokens_short"), String(u.tokens_month || 0))),
+        stat(t("requests_day"), num0(u.requests_day)),
+        stat(t("requests_month"), num0(u.requests_month)),
+        stat(t("tokens_day"), num0(u.tokens_day)),
+        stat(t("monthly_tokens_short"), num0(u.tokens_month))),
       h("div", { class: "grid four", style: "margin-top:12px" },
         field(t("daily_requests"), inp("dreq", p.daily_requests)),
         field(t("monthly_requests"), inp("mreq", p.monthly_requests)),
@@ -1142,10 +1254,10 @@ async function renderSharing() {
   const prow = state.people.map((p) => h("tr", {},
     h("td", { text: p.name }), h("td", { text: p.kind }), h("td", { class: "mono", text: p.key_prefix + "…" }),
     h("td", { text: (p.allowed_models || []).join(", ") || "all" }),
-    h("td", { text: (p.usage?.requests_day || 0) + " / " + (p.daily_requests || "∞") }),
-    h("td", { text: (p.usage?.tokens_day || 0) + " / " + (p.daily_tokens || "∞") }),
+    h("td", { text: num0(p.usage?.requests_day) + " / " + (p.daily_requests ? num(p.daily_requests) : "∞") }),
+    h("td", { text: num0(p.usage?.tokens_day) + " / " + (p.daily_tokens ? num(p.daily_tokens) : "∞") }),
     h("td", { text: p.disabled ? tag(t("disabled"), "bad") : p.expires_at && new Date(p.expires_at) < new Date() ? tag("expired", "bad") : tag(t("enabled"), "ok") }),
-    h("td", { text: p.rate_limit_per_min || "—" }), h("td", { text: p.last_used ? when(p.last_used) : "—" }),
+    h("td", { text: p.rate_limit_per_min ? num(p.rate_limit_per_min) : "—" }), h("td", { text: p.last_used ? when(p.last_used) : "—" }),
     h("td", {}, h("div", { class: "row" },
       h("button", { class: "ghost small", text: t("invite"), onclick: () => createInvite(p.id) }),
       h("button", { class: "ghost small", text: t("reset_key"), onclick: () => resetKey(p.id) }),
