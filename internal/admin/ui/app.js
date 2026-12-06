@@ -1812,6 +1812,8 @@ async function renderPlayground() {
     const pg = await api("/admin/api/models");
     pgModels = (pg.models || []).filter((m) => m.enabled);
   } catch (_) { pgModels = []; }
+  let routes = [];
+  try { routes = (((await api("/admin/api/routing")).routing || {}).routes) || []; } catch (_) { routes = []; }
   const model = selectEl("", [["", "— (varsayılan)"]]
     .concat(routes.map((r) => [r.name, "★ " + r.name]))
     .concat(["auto", "auto/ekonomik", "auto/dengeli", "auto/en-iyi"].map((a) => [a, a]))

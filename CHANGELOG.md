@@ -20,11 +20,9 @@ Sürüm 1 (0.2.26) `v1` dalında ve `v1.0` etiketinde olduğu gibi saklanır.
 - Gemini `countTokens` gerçek üretim çalıştırıyordu.
 - macOS'ta tüm sağlayıcı anahtarları tek anahtarlık kaydına yazılıyordu (anahtarları yeniden girin).
 - Araç çağrısı geçmişi Anthropic biçimine bozuk çevriliyordu; görseller ve çoklu sistem mesajları sessizce kayboluyordu; akış çevirisi geçersiz JSON üretebiliyordu.
+- Deneme kutusu açılışta "routes is not defined" hatası veriyordu.
 - Arayüz: ortalama süre yuvarlanmıyordu, durum etiketi `[object HTMLSpanElement]` yazıyordu, hiç kullanılmamış anahtarın tarihi `01.01.1` görünüyordu.
 
-### Bilinen
-
-- Deneme kutusu bölümü açılışta "routes is not defined" hatası veriyor.
 
 ## 0.1.0 — 2026-12-03
 
