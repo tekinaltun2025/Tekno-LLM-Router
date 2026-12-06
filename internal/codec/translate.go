@@ -240,6 +240,7 @@ func anthropicToOpenAI(r *core.ChatRequest, model string) ([]byte, []string, err
 	if r.System != "" {
 		msgs = append(msgs, map[string]any{"role": "system", "content": r.System})
 	}
+	toolImageWarned := false
 	for _, m := range r.Messages {
 		role := m.Role
 		if role == "assistant" {
@@ -278,12 +279,11 @@ func anthropicToOpenAI(r *core.ChatRequest, model string) ([]byte, []string, err
 		}
 		// Tool results and user content.
 		var parts []any
-		var texts []string
+		var toolImages []any
 		for _, c := range m.Content {
 			switch c.Type {
 			case "text":
 				parts = append(parts, map[string]any{"type": "text", "text": c.Text})
-				texts = append(texts, c.Text)
 			case "image":
 				url := c.ImageURL
 				if url == "" && c.ImageB64 != "" {
@@ -295,22 +295,32 @@ func anthropicToOpenAI(r *core.ChatRequest, model string) ([]byte, []string, err
 				}
 				parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": url}})
 			case "tool_result":
-				content := toolResultText(c.ToolResult)
+				content, imgs := toolResultContent(c.ToolResult)
+				if len(imgs) > 0 {
+					if content == "" {
+						content = "[image moved to the following user message]"
+					}
+					toolImages = append(toolImages, imgs...)
+					if !toolImageWarned {
+						toolImageWarned = true
+						warnings = append(warnings, "tool_result images were moved to the following user message: the OpenAI chat format only carries text in tool messages")
+					}
+				}
 				msgs = append(msgs, map[string]any{
 					"role": "tool", "tool_call_id": c.ToolCallID, "content": content,
 				})
 			}
 		}
-		if len(texts) > 0 || len(parts) > 0 {
-			// If this message only carried tool results, do not add an empty
-			// user turn.
-			if len(texts) > 0 {
-				if len(parts) == 1 {
-					msgs = append(msgs, map[string]any{"role": roleOrUser(role), "content": texts[0]})
-				} else {
-					msgs = append(msgs, map[string]any{"role": roleOrUser(role), "content": parts})
+		// Araç mesajları bitişik kalmalı; görseller sondaki kullanıcı mesajına eklenir.
+		parts = append(parts, toolImages...)
+		if len(parts) > 0 {
+			if len(parts) == 1 {
+				if p, ok := parts[0].(map[string]any); ok && p["type"] == "text" {
+					msgs = append(msgs, map[string]any{"role": roleOrUser(role), "content": p["text"]})
+					continue
 				}
 			}
+			msgs = append(msgs, map[string]any{"role": roleOrUser(role), "content": parts})
 		}
 	}
 	if r.HasCacheMarkers {
@@ -402,6 +412,37 @@ func jsonString(raw json.RawMessage) string {
 	return string(raw)
 }
 
+// toolResultContent, tool_result içeriğinden metni ve image_url parçalarını ayırır.
+func toolResultContent(raw json.RawMessage) (string, []any) {
+	var parts []map[string]any
+	if json.Unmarshal(raw, &parts) != nil {
+		return toolResultText(raw), nil
+	}
+	var sb strings.Builder
+	var imgs []any
+	for _, p := range parts {
+		if t, ok := p["text"].(string); ok {
+			sb.WriteString(t)
+		}
+		if p["type"] != "image" {
+			continue
+		}
+		src, _ := p["source"].(map[string]any)
+		url, _ := src["url"].(string)
+		if data, _ := src["data"].(string); data != "" {
+			mt, _ := src["media_type"].(string)
+			if mt == "" {
+				mt = "image/png"
+			}
+			url = "data:" + mt + ";base64," + data
+		}
+		if url != "" {
+			imgs = append(imgs, map[string]any{"type": "image_url", "image_url": map[string]any{"url": url}})
+		}
+	}
+	return sb.String(), imgs
+}
+
 func toolResultText(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
@@ -428,7 +469,7 @@ func openAIToAnthropic(r *core.ChatRequest, model string) ([]byte, []string, err
 	warnings = append(warnings, unsupportedWarnings(r.Raw, map[string]bool{
 		"model": true, "messages": true, "tools": true, "max_tokens": true, "max_completion_tokens": true,
 		"temperature": true, "top_p": true, "stop": true, "stream": true, "stream_options": true,
-		"tool_choice": true, "user": true, "parallel_tool_calls": true, "response_format": true,
+		"tool_choice": true, "user": true,
 	}, map[string]string{"stop": "stop_sequences", "max_completion_tokens": "max_tokens"})...)
 	out := map[string]any{
 		"model":  model,
@@ -503,12 +544,12 @@ func openAIToAnthropic(r *core.ChatRequest, model string) ([]byte, []string, err
 					warnings = append(warnings, "a thinking block without a signature was omitted: Anthropic rejects unsigned thinking blocks")
 				}
 			case "tool_use":
-				blocks = append(blocks, map[string]any{"type": "tool_use", "id": c.ToolCallID, "name": c.ToolName, "input": rawJSON(c.ToolInput)})
+				blocks = append(blocks, map[string]any{"type": "tool_use", "id": c.ToolCallID, "name": c.ToolName, "input": toolInputObject(c.ToolInput)})
 			}
 		}
 		if m.Role == "assistant" {
 			for _, tc := range m.ToolCalls {
-				blocks = append(blocks, map[string]any{"type": "tool_use", "id": tc.ID, "name": tc.Name, "input": rawJSON(tc.Arguments)})
+				blocks = append(blocks, map[string]any{"type": "tool_use", "id": tc.ID, "name": tc.Name, "input": toolInputObject(tc.Arguments)})
 			}
 		}
 		if len(blocks) == 0 {
@@ -551,6 +592,38 @@ func rawJSON(raw json.RawMessage) any {
 		return map[string]any{}
 	}
 	return v
+}
+
+// toolInputObject, araç çağrısı argümanını Anthropic'in beklediği nesneye çevirir.
+// OpenAI "arguments" değerini JSON içeren bir string olarak gönderir; string
+// ise önce çözülür, sonra içeriği JSON olarak okunur. Geçersiz metin
+// sessizce atılmaz: {"_raw": metin} olarak taşınır.
+func toolInputObject(raw json.RawMessage) any {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return map[string]any{}
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		if strings.TrimSpace(s) == "" {
+			return map[string]any{}
+		}
+		var v any
+		if err := json.Unmarshal([]byte(s), &v); err != nil {
+			return map[string]any{"_raw": s}
+		}
+		if obj, ok := v.(map[string]any); ok {
+			return obj
+		}
+		return map[string]any{"_raw": s}
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return map[string]any{"_raw": string(raw)}
+	}
+	if obj, ok := v.(map[string]any); ok {
+		return obj
+	}
+	return map[string]any{"_raw": string(raw)}
 }
 
 func splitDataURL(s string) (string, string) {

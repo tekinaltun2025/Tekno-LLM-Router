@@ -46,21 +46,40 @@ func extractKey(r *http.Request) string {
 	return ""
 }
 
+// IdentityHeader, tünel sağlayıcısının güvenilir kimlik başlığının adıdır.
+// Bilinmeyen sağlayıcı için boş döner (başlığa güvenilmez).
+func IdentityHeader(provider string) string {
+	switch provider {
+	case "tailscale":
+		return "Tailscale-User-Login"
+	case "cloudflare":
+		return "Cf-Access-Authenticated-User-Email"
+	case "custom":
+		return "X-Tunnel-Identity"
+	}
+	return ""
+}
+
+// banKey, yasak anahtarını üretir: dinleyici kaynağı her zaman dâhildir;
+// kimlik başlığı yalnız internet kaynağında ve yapılandırılmış sağlayıcının
+// başlığıysa kullanılır, aksi hâlde IP.
+func (p *Proxy) banKey(r *http.Request, ip string) string {
+	source := sourceOf(r)
+	if source == "internet" {
+		if h := IdentityHeader(p.App.Config().Sharing.Tunnel.Provider); h != "" {
+			if v := strings.TrimSpace(r.Header.Get(h)); v != "" {
+				return source + "|id:" + v
+			}
+		}
+	}
+	return source + "|ip:" + ip
+}
+
 // authenticate returns a principal or writes the error itself. requireAuth is
 // true on every shared listener; loopback may act as the owner without a key.
 func (p *Proxy) authenticate(w http.ResponseWriter, r *http.Request, format string, requireAuth bool, body []byte) (*Principal, bool) {
 	ip := clientIP(r)
-	banKey := ip
-	for _, h := range []string{"Tailscale-User-Login", "Cf-Access-Authenticated-User-Email", "X-Tunnel-Identity"} {
-		if v := strings.TrimSpace(r.Header.Get(h)); v != "" {
-			banKey = "id:" + v
-			break
-		}
-	}
-	if banned, wait := p.App.Limiter.Banned(banKey); banned {
-		WriteError(w, format, http.StatusTooManyRequests, "temporarily_banned", "too many failed attempts; try again later", int(wait.Seconds())+1)
-		return nil, false
-	}
+	banKey := p.banKey(r, ip)
 	key := extractKey(r)
 	if key == "" {
 		if requireAuth {
@@ -79,6 +98,12 @@ func (p *Proxy) authenticate(w http.ResponseWriter, r *http.Request, format stri
 		return nil, false
 	}
 	if !ok || person.Disabled || (!person.ExpiresAt.IsZero() && person.ExpiresAt.Before(time.Now())) {
+		// Yasak yalnız geçersiz anahtar yolunda işler; geçerli anahtar ve
+		// anahtarsız sahip isteği hiçbir zaman yasaktan etkilenmez.
+		if banned, wait := p.App.Limiter.Banned(banKey); banned {
+			WriteError(w, format, http.StatusTooManyRequests, "temporarily_banned", "too many failed attempts; try again later", int(wait.Seconds())+1)
+			return nil, false
+		}
 		banned, wait := p.App.Limiter.FailAuth(banKey)
 		p.App.Store.Audit("api", "auth_failure", "src="+banKey+" reason=invalid_key")
 		if banned {
@@ -106,6 +131,11 @@ func (p *Proxy) authenticate(w http.ResponseWriter, r *http.Request, format stri
 			return nil, false
 		}
 		if err := devicesig.Verify(pub, r.Method, r.URL.RequestURI(), body, ts, nonce, sig); err != nil {
+			// Yasak yalnız imza hatası yolunda işler; doğru imzalı istek etkilenmez.
+			if banned, wait := p.App.Limiter.Banned(banKey); banned {
+				WriteError(w, format, http.StatusTooManyRequests, "temporarily_banned", "too many failed attempts; try again later", int(wait.Seconds())+1)
+				return nil, false
+			}
 			p.App.Limiter.FailAuth(banKey)
 			p.App.Store.Audit("api", "signature_failure", "person="+person.ID+" src="+banKey)
 			WriteError(w, format, http.StatusUnauthorized, "bad_signature", err.Error(), 0)

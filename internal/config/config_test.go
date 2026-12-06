@@ -198,3 +198,49 @@ func TestCustomRouteValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestThemeDefaultAndNormalize(t *testing.T) {
+	if got := Default().Theme; got != "prizma" {
+		t.Fatalf("default theme = %q", got)
+	}
+	for _, ok := range []string{"sinyal", "sinyal-gece", "prizma", "klasik"} {
+		c := Default()
+		c.Theme = ok
+		c.Normalize()
+		if c.Theme != ok {
+			t.Fatalf("valid theme %q normalised to %q", ok, c.Theme)
+		}
+	}
+	for _, bad := range []string{"", "neon", "Klasik", "Prizma", "sinyal-gunduz"} {
+		c := Default()
+		c.Theme = bad
+		c.Normalize()
+		if c.Theme != "prizma" {
+			t.Fatalf("theme %q normalised to %q, want prizma", bad, c.Theme)
+		}
+	}
+	// Eski yapılandırma dosyasında alan yoksa varsayılan gelir.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	c := Default()
+	if err := c.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	delete(m, "theme")
+	raw, _ = json.Marshal(m)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, _, err := Load(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Theme != "prizma" {
+		t.Fatalf("legacy config theme = %q", loaded.Theme)
+	}
+}

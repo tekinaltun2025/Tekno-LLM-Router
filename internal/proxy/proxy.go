@@ -328,9 +328,15 @@ func (p *Proxy) countTokens(w http.ResponseWriter, r *http.Request, requireAuth 
 func (p *Proxy) handleGemini(w http.ResponseWriter, r *http.Request, requireAuth bool, source string) {
 	// Path: /v1beta/models/{model}:generateContent
 	rest := strings.TrimPrefix(r.URL.Path, "/v1beta/models/")
-	model := rest
+	model, action := rest, ""
 	if i := strings.Index(rest, ":"); i >= 0 {
-		model = rest[:i]
+		model, action = rest[:i], rest[i+1:]
+	}
+	switch action {
+	case "generateContent", "streamGenerateContent", "countTokens":
+	default:
+		WriteError(w, core.FormatGemini, 404, "not_found", "unsupported Gemini action: "+action, 0)
+		return
 	}
 	raw, ok := p.readBody(w, r, core.FormatGemini)
 	if !ok {
@@ -338,6 +344,17 @@ func (p *Proxy) handleGemini(w http.ResponseWriter, r *http.Request, requireAuth
 	}
 	principal, ok := p.authenticate(w, r, core.FormatGemini, requireAuth, raw)
 	if !ok {
+		return
+	}
+	if action == "countTokens" {
+		// Üretim yok: yalnızca yerel tahmin, sağlayıcıya istek ve sayaç yok.
+		parsed, err := codec.Parse(core.FormatGemini, raw, nil)
+		if err != nil {
+			WriteError(w, core.FormatGemini, 400, "invalid_request", err.Error(), 0)
+			return
+		}
+		w.Header().Set("X-LLM-Estimated", "1")
+		WriteJSON(w, 200, map[string]any{"totalTokens": parsed.EstTokens})
 		return
 	}
 	release, ok := p.App.Limiter.Acquire("conc:"+principalKey(principal), principal.Person.MaxConcurrency)
@@ -353,7 +370,7 @@ func (p *Proxy) handleGemini(w http.ResponseWriter, r *http.Request, requireAuth
 		return
 	}
 	parsed.Model = model
-	if strings.Contains(r.URL.Path, "streamGenerateContent") {
+	if action == "streamGenerateContent" {
 		parsed.Stream = true
 	}
 	if parsed.Model == "" {

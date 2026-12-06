@@ -47,8 +47,10 @@ function num(v) {
 }
 function num0(v) { return num(Math.round(Number(v) || 0)); }
 function pct(v) { return (Number(v || 0) * 100).toFixed(1) + "%"; }
-function when(v) { if (!v) return "—"; const d = new Date(v); return isNaN(d) ? String(v) : d.toLocaleString(state.lang === "tr" ? "tr-TR" : "en-US"); }
-function dur(v) { return v ? (v >= 1000 ? (v / 1000).toFixed(1) + "s" : v + "ms") : "—"; }
+// Go'nun sıfır zamanı ("0001-01-01…") dolu görünür; gerçek bir zaman sayılmaz.
+function hasTime(v) { if (!v) return false; const d = new Date(v); return !isNaN(d) && d.getFullYear() > 1970; }
+function when(v) { if (!v) return "—"; const d = new Date(v); if (isNaN(d)) return String(v); if (!hasTime(v)) return "—"; return d.toLocaleString(state.lang === "tr" ? "tr-TR" : "en-US"); }
+function dur(v) { return v ? (v >= 1000 ? (v / 1000).toFixed(1) + "s" : Math.round(v) + "ms") : "—"; }
 function safeURL(u) { try { const x = new URL(u); return (x.protocol === "https:" || x.protocol === "http:") ? u : "#"; } catch (_) { return "#"; } }
 function tag(text, cls) { return h("span", { class: "tag " + (cls || ""), text }); }
 
@@ -106,6 +108,8 @@ async function boot() {
   } catch (_) { showLogin(); return; }
   state.csrf = state.me.csrf;
   state.lang = state.me.language || "tr";
+  // Sunucudaki tema kazanır (başka tarayıcıda seçilmiş olabilir).
+  if (state.me.theme && window.LLMRTheme && state.me.theme !== window.LLMRTheme.get()) window.LLMRTheme.set(state.me.theme);
   $("#version").textContent = "v" + state.me.version;
   applyStaticI18n();
   $("#lang-toggle").textContent = state.lang === "tr" ? "EN" : "TR";
@@ -159,10 +163,13 @@ function setupNav() {
 async function go(section) {
   state.section = section;
   document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.section === section));
+  const activeBtn = document.querySelector('#nav button.active');
+  if (activeBtn && activeBtn.scrollIntoView) activeBtn.scrollIntoView({ inline: "center", block: "nearest" });
   const map = {
     overview: "nav_overview", providers: "nav_providers", routing: "nav_routing",
     requests: "nav_requests", limits: "nav_limits", sharing: "nav_sharing",
-    freebies: "nav_freebies", playground: "nav_playground", settings: "nav_settings"
+    freebies: "nav_freebies", playground: "nav_playground", settings: "nav_settings",
+    themes: "nav_themes"
   };
   $("#section-title").textContent = t(map[section] || "nav_overview");
   const content = $("#content");
@@ -178,6 +185,7 @@ async function go(section) {
     else if (section === "freebies") await renderFreebies();
     else if (section === "playground") await renderPlayground();
     else if (section === "settings") await renderSettings();
+    else if (section === "themes") renderThemes();
   } catch (e) {
     if (e.message !== "login required") {
       clear(content);
@@ -214,11 +222,12 @@ function setContent(...nodes) {
   restoreScroll(scroll);
 }
 
-function stat(label, value, sub) {
+function stat(label, value, sub, spark) {
   return h("div", { class: "card stat" },
     h("div", { class: "label", text: label }),
     h("div", { class: "value", text: value }),
-    sub ? h("div", { class: "sub", text: sub }) : null);
+    sub ? h("div", { class: "sub", text: sub }) : null,
+    spark || null);
 }
 
 function updateChrome(ov) {
@@ -270,9 +279,8 @@ async function renderOverview() {
         h("thead", {}, h("tr", {}, [t("name"), t("key_prefix"), t("last_used"), ""].map((x) => h("th", { text: x })))),
         h("tbody", {}, apiRows)))
     : h("div", { class: "empty", style: "margin-top:8px", text: t("no_api_keys") });
-  const connCard = h("div", { class: "card" },
-    h("h3", { text: t("connection_info") }),
-    h("div", { class: "grid two", style: "margin-top:10px" },
+  const connBody = h("div", {},
+    h("div", { class: "grid two" },
       field(t("router_admin_url"), h("div", { class: "keyrow" }, h("div", { class: "mono", style: "flex:1", text: adminURL }), copyBtn(adminURL))),
       field(t("local_api_url"), h("div", { class: "keyrow" }, h("div", { class: "mono", style: "flex:1", text: localURL }), copyBtn(localURL)))),
     netURL && netURL !== localURL
@@ -288,19 +296,29 @@ async function renderOverview() {
         h("span", { class: "tag", text: t("model_list_first") }),
         h("span", { class: "mono", text: "code, chat, auto, fast, best" }),
         h("span", { class: "tag", text: t("model_list_then") }),
-        h("span", { class: "mono", text: "anthropic/claude-sonnet-5-5" }))),
-    h("div", { class: "sep" }),
-    h("h3", { text: t("api_keys") }),
-    h("div", { class: "row", style: "margin-top:8px" },
+        h("span", { class: "mono", text: "anthropic/claude-sonnet-5-5" }))));
+  const keysBody = h("div", {},
+    h("div", { class: "row" },
       nameInput,
       h("button", { text: t("generate_api"), onclick: () => quickShare(nameInput.value) })),
     h("p", { class: "hint", text: (ov.sharing && ov.sharing.mode !== "off") ? t("api_keys_hint") : t("quick_share_hint") }),
     apiTable);
+  // Tek satırlık, açılır özetler: bağlantı bilgisi ve API anahtarları.
+  const connCard = h("div", { class: "fold-stack" },
+    fold(t("connection_info"), [
+      h("span", { class: "mono fold-url", text: clientURL }),
+      copyBtn(clientURL),
+      ov.sharing_error ? h("span", { class: "tag bad", text: t("sharing_failed") }) : null
+    ], connBody),
+    fold(t("api_keys"), [
+      h("span", { class: "tag " + (appKeys.length ? "info" : ""), text: String(appKeys.length) })
+    ], keysBody));
   const okRate = today.requests ? (today.ok / today.requests * 100).toFixed(1) + "%" : "—";
+  const last14 = (ov.daily_series || []).slice(-14);
   const cards = h("div", { class: "grid four" },
-    stat(t("today") + " " + t("requests"), num0(today.requests), t("completed") + ": " + num0(today.ok)),
-    stat(t("today") + " " + t("tokens"), num0(today.tokens), "cache read: " + num0(today.cache_read_tokens)),
-    stat(t("success_rate"), okRate, t("error") + ": " + num0(today.errors)),
+    stat(t("today") + " " + t("requests"), num0(today.requests), t("completed") + ": " + num0(today.ok), sparkline(last14.map((d) => d.requests))),
+    stat(t("today") + " " + t("tokens"), num0(today.tokens), "cache read: " + num0(today.cache_read_tokens), sparkline(last14.map((d) => d.tokens))),
+    stat(t("success_rate"), okRate, t("error") + ": " + num0(today.errors), sparkline(last14.map((d) => d.errors))),
     stat(t("cache"), pct(ov.cache_ratio), num0(ov.cache_samples) + " " + t("requests")),
     stat(t("month") + " " + t("requests"), num0((ov.month || {}).requests), t("tokens") + ": " + num0((ov.month || {}).tokens)),
     stat(t("people"), num0(ov.people), ov.sharing.mode),
@@ -330,11 +348,8 @@ async function renderOverview() {
     const dt = new Date(m + "-01T00:00:00Z");
     return isNaN(dt) ? m : dt.toLocaleDateString(state.lang === "tr" ? "tr-TR" : "en-US", { month: "short", year: "2-digit" });
   };
-  const charts = h("div", { class: "charts-grid", style: "margin-top:14px" },
-    h("div", { class: "card" },
-      h("h3", { text: t("chart_daily") }),
-      h("p", { class: "hint", text: t("chart_daily_hint") }),
-      barChart({ data: series.map((d) => ({ label: dayLabel(d.day), value: d.requests || 0 })) })),
+  const charts = h("div", { class: "charts-grid chart-deck", style: "margin-top:14px" },
+    seriesCard(t("chart_daily"), t("chart_daily_hint"), series, dayLabel),
     h("div", { class: "card" },
       h("h3", { text: t("chart_monthly") }),
       h("p", { class: "hint", text: t("chart_monthly_hint") }),
@@ -354,10 +369,12 @@ async function renderOverview() {
     const remTok = api.tokens_remaining !== undefined ? api.tokens_remaining : (p.rate_limit_tpd ? Math.max(0, p.rate_limit_tpd - (u.tokens_day || 0)) : "—");
     return [p.name, num(remReq), num(remTok), num0(u.requests_day), num0(u.tokens_day), api.requests_reset || api.tokens_reset || "—"];
   });
+  const quotaHost = h("div", { class: "quota-card", style: "margin-top:14px" }, h("p", { class: "muted", text: t("loading") }));
   setContent(
     connCard,
     cards,
     charts,
+    quotaHost,
     h("div", { class: "grid three", style: "margin-top:14px" },
       h("div", { class: "card" }, h("h3", { text: t("provider") }), providerTable),
       h("div", { class: "card" }, h("h3", { text: t("model") }), modelTable),
@@ -372,6 +389,156 @@ async function renderOverview() {
       h("div", { class: "row between" }, h("h3", { text: t("nav_requests") }), h("button", { class: "ghost small", text: t("refresh"), onclick: () => go("overview") })),
       recent)
   );
+  renderQuotaCard(quotaHost).catch((e) => quotaHost.replaceChildren(h("div", { class: "empty", text: e.message })));
+}
+
+// --- kotalar: Claude (abonelik, otomatik), Command Code, Alibaba Cloud, üçüncü taraf (elle) ---
+
+function resetIn(iso) {
+  const ts = Date.parse(iso || "");
+  if (!ts) return "";
+  const m = Math.round((ts - Date.now()) / 60000);
+  if (m <= 0) return t("quota_reset_now");
+  const d = Math.floor(m / 1440), hh = Math.floor((m % 1440) / 60), mm = m % 60;
+  const txt = d ? d + " " + t("quota_d") + " " + hh + " " + t("quota_h") : hh ? hh + " " + t("quota_h") + " " + mm + " " + t("quota_m") : mm + " " + t("quota_m");
+  return t("quota_resets_in") + " " + txt;
+}
+
+// Kota ölçeri: ad, doluluk çubuğu, değer ve sıfırlanma. frac 0..1 veya null.
+function meter(label, frac, valueText, sub, actions) {
+  const f = frac == null ? null : Math.max(0, Math.min(1, frac));
+  const level = f == null ? "" : f >= 0.9 ? "bad" : f >= 0.7 ? "warn" : "ok";
+  return h("div", { class: "qmeter" },
+    h("div", { class: "qm-head" },
+      h("span", { class: "qm-name", text: label }),
+      h("span", { class: "qm-val" + (level ? " " + level : ""), text: valueText }),
+      actions || null),
+    f == null ? null : h("div", { class: "qm-track", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(f * 100)), "aria-label": label },
+      h("div", { class: "qm-fill " + level, style: "width:" + (f * 100).toFixed(1) + "%" })),
+    sub ? h("div", { class: "qm-sub", text: sub }) : null);
+}
+
+const QUOTA_PRESETS = {
+  commandcode: {
+    Go: [["5 saat", 2], ["Haftalık", 5], ["Aylık", 10]],
+    Pro: [["5 saat", 22], ["Haftalık", 55], ["Aylık", 110]],
+    "Max 20×": [["5 saat", 90], ["Haftalık", 180], ["Aylık", 300]]
+  }
+};
+
+async function saveQuotas(list) {
+  await api("/admin/api/quotas", "PUT", { quotas: list });
+}
+
+function quotaForm(group, existing, list, reload) {
+  const q = existing || { name: "", group, unit: group === "other" ? "" : "USD", limit: 0, used: 0, reset_at: "", note: "" };
+  const name = h("input", { value: q.name, placeholder: t("quota_name_ph") });
+  const unit = h("input", { value: q.unit, placeholder: "USD / token / istek" });
+  const limit = h("input", { type: "number", min: "0", step: "any", value: String(q.limit) });
+  const used = h("input", { type: "number", min: "0", step: "any", value: String(q.used) });
+  const reset = h("input", { type: "datetime-local", value: q.reset_at ? q.reset_at.slice(0, 16) : "" });
+  const note = h("input", { value: q.note || "", placeholder: t("quota_note_ph") });
+  const err = h("p", { class: "error", role: "alert" });
+  const body = h("div", { class: "stack" },
+    field(t("quota_name"), name),
+    h("div", { class: "grid two" }, field(t("quota_limit"), limit), field(t("quota_used"), used)),
+    h("div", { class: "grid two" }, field(t("quota_unit"), unit), field(t("quota_reset"), reset)),
+    field(t("quota_note"), note), err,
+    h("div", { class: "row end" },
+      h("button", { class: "ghost", type: "button", text: t("close"), onclick: closeModal }),
+      h("button", { type: "button", text: t("save"), onclick: async () => {
+        const next = { id: q.id || "", name: name.value.trim(), group: q.group, unit: unit.value.trim(),
+          limit: Number(limit.value) || 0, used: Number(used.value) || 0,
+          reset_at: reset.value ? new Date(reset.value).toISOString() : "", note: note.value.trim() };
+        if (!next.name) { err.textContent = t("quota_name_required"); return; }
+        const out = existing ? list.map((x) => (x.id === q.id ? next : x)) : list.concat([next]);
+        try { await saveQuotas(out); closeModal(); toast(t("ok"), "ok"); await reload(); }
+        catch (e) { err.textContent = e.message; }
+      } })));
+  openModal(existing ? t("quota_edit") : t("quota_add"), body);
+}
+
+function manualMeters(group, data, reload) {
+  const list = data.manual || [];
+  const mine = list.filter((x) => x.group === group);
+  const nodes = mine.map((q) => {
+    const frac = q.limit > 0 ? q.used / q.limit : null;
+    const unit = q.unit ? " " + q.unit : "";
+    const val = q.limit > 0 ? num(+q.used.toFixed(2)) + " / " + num(+q.limit.toFixed(2)) + unit : num(+q.used.toFixed(2)) + unit;
+    const acts = h("span", { class: "qm-acts" },
+      h("button", { class: "ghost small", type: "button", text: t("edit"), onclick: () => quotaForm(group, q, list, reload) }),
+      h("button", { class: "ghost small", type: "button", style: "color:var(--bad)", text: t("delete"), onclick: async () => {
+        if (!confirm(t("confirm_delete_quota"))) return;
+        try { await saveQuotas(list.filter((x) => x.id !== q.id)); await reload(); } catch (e) { toast(e.message, "bad"); }
+      } }));
+    return meter(q.name, frac, val, [q.reset_at ? resetIn(q.reset_at) : "", q.note || ""].filter(Boolean).join(" · "), acts);
+  });
+  return nodes;
+}
+
+function measuredLine(data, test) {
+  const rows = (data.usage || []).filter(test);
+  if (!rows.length) return null;
+  const sum = (k) => rows.reduce((a, r) => a + (r[k] || 0), 0);
+  return h("p", { class: "hint qm-measured", text: t("quota_measured") + ": " + num0(sum("requests_day")) + " " + t("requests") + " · " + num0(sum("tokens_day")) + " " + t("tokens") + " (" + t("today") + ") · " + num0(sum("tokens_month")) + " " + t("tokens") + " (" + t("month") + ")" });
+}
+
+function quotaPanel(title, tag, children) {
+  return h("div", { class: "card qpanel" },
+    h("div", { class: "row between" }, h("h3", { text: title }), tag || null),
+    h("div", { class: "stack" }, children));
+}
+
+async function renderQuotaCard(host) {
+  let data;
+  const load = async (refresh) => {
+    data = await api("/admin/api/quotas" + (refresh ? "?refresh=1" : ""));
+    draw();
+  };
+  const reload = () => load(false);
+  const addBtn = (group, list) => h("button", { class: "ghost small", type: "button", text: "+ " + t("quota_add"), onclick: () => quotaForm(group, null, list, reload) });
+  const presetBtns = (group, list) => {
+    const pre = QUOTA_PRESETS[group];
+    if (!pre || list.some((x) => x.group === group)) return null;
+    return h("div", { class: "row" }, h("span", { class: "hint", text: t("quota_preset") }),
+      ...Object.keys(pre).map((plan) => h("button", { class: "ghost small", type: "button", text: plan, onclick: async () => {
+        const add = pre[plan].map(([name, limit]) => ({ id: "", name: name, group, unit: "USD", limit, used: 0, reset_at: "", note: "" }));
+        try { await saveQuotas(list.concat(add)); await reload(); } catch (e) { toast(e.message, "bad"); }
+      } })));
+  };
+  function draw() {
+    const list = data.manual || [];
+    const c = data.claude || {};
+    const claudeLabels = { five_hour: t("quota_5h"), seven_day: t("quota_7d"), seven_day_opus: t("quota_7d") + " · Opus", seven_day_sonnet: t("quota_7d") + " · Sonnet" };
+    const claudeBody = c.ok
+      ? (c.windows || []).map((w) => meter(claudeLabels[w.key] || w.key, w.utilization / 100, "%" + Math.round(w.utilization), resetIn(w.resets_at)))
+      : [h("div", { class: "empty", text: c.error || t("no_data") })];
+    const claudeTag = c.plan ? h("span", { class: "tag info", text: c.plan }) : null;
+    const cc = manualMeters("commandcode", data, reload);
+    const ali = manualMeters("alibaba", data, reload);
+    const oth = manualMeters("other", data, reload);
+    const isCC = (r) => /command\s*code|commandcode/i.test(r.name + " " + r.id) && r.kind !== "claudecode";
+    const isAli = (r) => r.id === "dashscope" || r.kind === "dashscope";
+    const grid = h("div", { class: "grid two qgrid" },
+      quotaPanel(t("quota_claude"), claudeTag, [...claudeBody, h("p", { class: "hint", text: t("quota_claude_note") })]),
+      quotaPanel("Command Code", null, [
+        ...(cc.length ? cc : [h("div", { class: "empty", text: t("quota_manual_empty") })]),
+        presetBtns("commandcode", list), measuredLine(data, isCC), h("div", { class: "row" }, addBtn("commandcode", list)),
+        h("p", { class: "hint", text: t("quota_cc_note") })]),
+      quotaPanel("Alibaba Cloud", null, [
+        ...(ali.length ? ali : [h("div", { class: "empty", text: t("quota_manual_empty") })]),
+        measuredLine(data, isAli), h("div", { class: "row" }, addBtn("alibaba", list)),
+        h("p", { class: "hint", text: t("quota_ali_note") })]),
+      quotaPanel(t("quota_other"), null, [
+        ...(oth.length ? oth : [h("div", { class: "empty", text: t("quota_other_empty") })]),
+        h("div", { class: "row" }, addBtn("other", list))]));
+    host.replaceChildren(
+      h("div", { class: "row between" },
+        h("h3", { text: t("quota_title") }),
+        h("button", { class: "ghost small", type: "button", text: t("refresh"), onclick: () => load(true).catch((e) => toast(e.message, "bad")) })),
+      grid);
+  }
+  await load(false);
 }
 
 async function deleteApiKey(id) {
@@ -397,8 +564,7 @@ async function quickShare(name) {
       h("div", { class: "field" }, h("label", { text: "API URL" }), copyRow(r.base_url)),
       h("div", { class: "field" }, h("label", { text: t("api_key") }), copyRow(r.api_key)),
       h("pre", {
-        class: "mono",
-        style: "white-space:pre-wrap;background:#f4f6f8;padding:10px;border-radius:8px",
+        class: "mono codeblock",
         text: `curl ${r.base_url}/chat/completions \\\n  -H "Authorization: Bearer ${r.api_key}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"auto","messages":[{"role":"user","content":"Merhaba"}]}'`
       })));
     await go("overview");
@@ -457,6 +623,124 @@ function barChart({ data, height = 150, fmt = num0, color = "var(--accent)" }) {
     h("p", { class: "hint", style: "margin-top:6px", text: t("chart_peak") + ": " + fmt(peak.value || 0) + (peak.label ? " (" + peak.label + ")" : "") }));
 }
 
+// --- kompakt satır (açılır) ve gelişmiş grafikler --------------------------
+
+// Tek satırlık özet + açılır gövde. Özetteki düğmeler satırı açıp kapatmaz.
+function fold(title, summaryNodes, body) {
+  const sum = h("summary", { class: "fold-sum" },
+    h("span", { class: "fold-title", text: title }),
+    h("span", { class: "fold-meta" }, summaryNodes));
+  sum.addEventListener("click", (e) => { if (e.target.closest("button")) e.preventDefault(); });
+  return h("details", { class: "fold" }, sum, h("div", { class: "fold-body" }, body));
+}
+
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  const f = v / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
+}
+
+// Küçük çizgi grafik (gösterge kutuları için). values: sayı dizisi.
+function sparkline(values) {
+  const v = (values || []).map((x) => Number(x) || 0);
+  if (v.length < 2 || Math.max(...v) <= 0) return null;
+  const max = Math.max(...v);
+  const pts = v.map((x, i) => (i / (v.length - 1) * 100).toFixed(1) + "," + (26 - (x / max) * 22).toFixed(1));
+  const svg = svgEl("svg", { viewBox: "0 0 100 28", preserveAspectRatio: "none", class: "spark", "aria-hidden": "true" });
+  svg.appendChild(svgEl("polyline", { points: pts.join(" "), class: "spark-line", "vector-effect": "non-scaling-stroke" }));
+  return svg;
+}
+
+// Alan grafiği: ızgara, y ekseni, imleçle değer okuma (klavye: ok tuşları).
+// data: [{label, value, mark}]; mark=true olan noktalar işaretlenir (ör. hatalı gün).
+function areaChart({ data, height = 190, fmt = num0, unit = "" }) {
+  const n = data.length;
+  if (!n) return h("div", { class: "empty", text: t("no_data") });
+  const vals = data.map((d) => Number(d.value) || 0);
+  const max = niceMax(Math.max(...vals));
+  const W = 600, H = 100;
+  const x = (i) => (n === 1 ? 50 : (i / (n - 1)) * W);
+  const y = (v) => H - (v / max) * H;
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", class: "area-svg", height });
+  const defs = svgEl("defs", {});
+  const grad = svgEl("linearGradient", { id: "ag" + Math.random().toString(36).slice(2, 7), x1: 0, y1: 0, x2: 0, y2: 1 });
+  grad.appendChild(svgEl("stop", { offset: "0%", class: "ag-top" }));
+  grad.appendChild(svgEl("stop", { offset: "100%", class: "ag-bot" }));
+  defs.appendChild(grad); svg.appendChild(defs);
+  [0, 0.25, 0.5, 0.75, 1].forEach((f) => svg.appendChild(svgEl("line", { x1: 0, x2: W, y1: H - f * H, y2: H - f * H, class: "area-grid", "vector-effect": "non-scaling-stroke" })));
+  const line = vals.map((v, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1)).join(" ");
+  svg.appendChild(svgEl("path", { d: line + ` L${x(n - 1)} ${H} L${x(0)} ${H} Z`, fill: `url(#${grad.id})`, class: "area-fill" }));
+  svg.appendChild(svgEl("path", { d: line, class: "area-line", "vector-effect": "non-scaling-stroke" }));
+
+  const wrap = h("div", { class: "area-wrap", tabindex: "0", role: "img", "aria-label": t("chart_daily") });
+  const plot = h("div", { class: "area-plot", style: "height:" + height + "px" }, svg);
+  [0, 0.5, 1].forEach((f) => plot.appendChild(h("span", { class: "area-tick", style: "bottom:" + (f * 100) + "%", text: num0(max * f) })));
+  const dot = h("span", { class: "area-dot", hidden: true });
+  const cross = h("span", { class: "area-cross", hidden: true });
+  const tip = h("div", { class: "area-tip", hidden: true });
+  plot.append(cross, dot, tip);
+  data.forEach((d, i) => { if (d.mark) plot.appendChild(h("span", { class: "area-mark", title: d.label,
+    style: `left:${(n === 1 ? 50 : i / (n - 1) * 100)}%;bottom:calc(${(vals[i] / max) * 100}% - 3px)` })); });
+  // son nokta her zaman görünür
+  plot.appendChild(h("span", { class: "area-end", style: `left:${n === 1 ? 50 : 100}%;bottom:calc(${(vals[n - 1] / max) * 100}% - 4px)` }));
+  const show = (i) => {
+    i = Math.max(0, Math.min(n - 1, i));
+    const left = n === 1 ? 50 : (i / (n - 1)) * 100;
+    cross.hidden = dot.hidden = tip.hidden = false;
+    cross.style.left = dot.style.left = left + "%";
+    dot.style.bottom = `calc(${(vals[i] / max) * 100}% - 5px)`;
+    tip.replaceChildren(h("strong", { text: fmt(vals[i]) + (unit ? " " + unit : "") }), h("span", { text: data[i].label }));
+    tip.style.left = left + "%";
+    tip.classList.toggle("flip", left > 70);
+    wrap.dataset.idx = String(i);
+  };
+  const hide = () => { cross.hidden = dot.hidden = tip.hidden = true; };
+  plot.addEventListener("pointermove", (e) => {
+    const r = plot.getBoundingClientRect();
+    show(Math.round(((e.clientX - r.left) / r.width) * (n - 1)));
+  });
+  plot.addEventListener("pointerleave", hide);
+  wrap.addEventListener("keydown", (e) => {
+    const cur = Number(wrap.dataset.idx || n - 1);
+    if (e.key === "ArrowLeft") { show(cur - 1); e.preventDefault(); }
+    else if (e.key === "ArrowRight") { show(cur + 1); e.preventDefault(); }
+    else if (e.key === "Escape") hide();
+  });
+  wrap.addEventListener("blur", hide);
+  const axis = h("div", { class: "area-axis" },
+    h("span", { text: data[0].label }), h("span", { text: data[Math.floor((n - 1) / 2)].label }), h("span", { text: data[n - 1].label }));
+  const total = vals.reduce((a, b) => a + b, 0);
+  const peakI = vals.indexOf(Math.max(...vals));
+  const meta = h("div", { class: "area-meta" },
+    h("span", {}, t("chart_total"), " ", h("b", { text: fmt(total) })),
+    h("span", {}, t("chart_peak"), " ", h("b", { text: fmt(vals[peakI]) }), " ", h("i", { text: data[peakI].label })),
+    h("span", {}, t("chart_avg"), " ", h("b", { text: fmt(total / n) })));
+  wrap.append(plot, axis, meta);
+  return wrap;
+}
+
+// Sekmeli grafik kartı: istek / token / hata arasında geçiş (aynı eksen, tek seri).
+function seriesCard(title, hint, series, label) {
+  const kinds = [["requests", t("requests"), num0], ["tokens", t("tokens"), num0], ["errors", t("error"), num0]];
+  let cur = "requests";
+  const holder = h("div", {});
+  const tabs = h("div", { class: "seg", role: "tablist" });
+  const draw = () => {
+    holder.replaceChildren(areaChart({
+      data: series.map((d) => ({ label: label(d.day), value: d[cur] || 0, mark: cur !== "errors" && (d.errors || 0) > 0 })),
+      unit: ""
+    }));
+    [...tabs.children].forEach((b) => b.setAttribute("aria-selected", b.dataset.k === cur ? "true" : "false"));
+  };
+  kinds.forEach(([k, name]) => tabs.appendChild(h("button", { type: "button", class: "seg-btn ghost small", role: "tab", "data-k": k, text: name,
+    onclick: () => { cur = k; draw(); } })));
+  draw();
+  return h("div", { class: "card chart-card" },
+    h("div", { class: "row between" }, h("h3", { text: title }), tabs),
+    h("p", { class: "hint", text: hint }), holder);
+}
+
 // Yatay çubuk listesi: en çok kullanılan N öğe.
 function rankList(rows, { total, fmt = num0, limit = 10 }) {
   const items = (rows || []).slice(0, limit);
@@ -469,7 +753,7 @@ function rankList(rows, { total, fmt = num0, limit = 10 }) {
     return h("div", { class: "rank-row" },
       h("div", { class: "rank-head" },
         h("span", { class: "rank-name", text: (i + 1) + ". " + r.label }),
-        h("span", { class: "rank-val", text: fmt(v) })),
+        h("span", { class: "rank-val", text: fmt(v) + " · " + share.toFixed(share < 10 ? 1 : 0) + "%" })),
       h("div", { class: "rank-track" },
         h("div", { class: "rank-fill", style: "width:" + Math.max(1, (v / top) * 100).toFixed(1) + "%" })));
   }));
@@ -1114,7 +1398,7 @@ async function openRequest(id) {
   const add = (k, v) => { kv.appendChild(h("dt", { text: k })); kv.appendChild(h("dd", {}, v instanceof Node ? v : String(v))); };
   add("ID", h("span", { class: "mono", text: r.id }));
   add(t("time"), when(r.ts));
-  add(t("status"), statusTag(r.status) + " · HTTP " + r.http_status);
+  add(t("status"), h("span", {}, statusTag(r.status), " · HTTP " + r.http_status));
   add(t("person"), (r.person_name || "owner") + (r.person_id ? " (" + r.person_id + ")" : ""));
   add(t("session"), r.session_id || "—");
   add(t("task") + " / " + t("tier") + " / " + t("effort"), r.task + " / " + r.tier + " / " + r.effort);
@@ -1256,7 +1540,7 @@ async function renderSharing() {
     h("td", { text: (p.allowed_models || []).join(", ") || "all" }),
     h("td", { text: num0(p.usage?.requests_day) + " / " + (p.daily_requests ? num(p.daily_requests) : "∞") }),
     h("td", { text: num0(p.usage?.tokens_day) + " / " + (p.daily_tokens ? num(p.daily_tokens) : "∞") }),
-    h("td", { text: p.disabled ? tag(t("disabled"), "bad") : p.expires_at && new Date(p.expires_at) < new Date() ? tag("expired", "bad") : tag(t("enabled"), "ok") }),
+    h("td", {}, p.disabled ? tag(t("disabled"), "bad") : hasTime(p.expires_at) && new Date(p.expires_at) < new Date() ? tag("expired", "bad") : tag(t("enabled"), "ok")),
     h("td", { text: p.rate_limit_per_min ? num(p.rate_limit_per_min) : "—" }), h("td", { text: p.last_used ? when(p.last_used) : "—" }),
     h("td", {}, h("div", { class: "row" },
       h("button", { class: "ghost small", text: t("invite"), onclick: () => createInvite(p.id) }),
@@ -1304,7 +1588,7 @@ async function renderSharing() {
       h("div", { class: "card" }, h("h3", { text: t("invite") }),
         h("p", { class: "hint", text: "Kişi satırındaki 'Davet oluştur' düğmesini kullanın." }),
         h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, [t("person"), t("status"), t("time")].map((x) => h("th", { text: x })))),
-          h("tbody", {}, (inv.invites || []).map((x) => h("tr", {}, h("td", { text: x.name || x.person_id }), h("td", { text: x.used ? tag("used", "") : tag("open", "ok") }), h("td", { text: when(x.expires_at) }))))))))
+          h("tbody", {}, (inv.invites || []).map((x) => h("tr", {}, h("td", { text: x.name || x.person_id }), h("td", {}, x.used ? tag("used", "") : tag("open", "ok")), h("td", { text: when(x.expires_at) }))))))))
   );
 }
 
@@ -1333,7 +1617,7 @@ async function denyPairing(id) {
 function keyReveal(key) {
   const box = h("div", { class: "stack" },
     h("p", { class: "hint", text: t("key_once") }),
-    h("pre", { class: "mono", text: key, style: "white-space:pre-wrap;background:#f4f6f8;padding:10px;border-radius:8px" }),
+    h("pre", { class: "mono codeblock", text: key }),
     h("button", { text: t("copy"), onclick: async () => { try { await navigator.clipboard.writeText(key); toast(t("copied"), "ok"); } catch (_) {} } }));
   return box;
 }
@@ -1375,7 +1659,7 @@ async function createInvite(personID) {
     const r = await api("/admin/api/invites", "POST", { person_id: personID, ttl_minutes: 15 });
     openModal(t("invite"), h("div", { class: "stack" },
       h("p", { class: "hint", text: t("invite_hint") }),
-      h("pre", { class: "mono", text: r.link + "\n\n" + r.command, style: "white-space:pre-wrap;background:#f4f6f8;padding:10px;border-radius:8px" }),
+      h("pre", { class: "mono codeblock", text: r.link + "\n\n" + r.command }),
       h("p", { class: "hint", text: t("expires_at") || "15 dk" })));
   } catch (e) { toast(e.message, "bad"); }
 }
@@ -1585,6 +1869,51 @@ async function renderPlayground() {
 }
 
 // --- settings ------------------------------------------------------------
+
+// Tema seçimi: üç kart; seçim anında uygulanır, sunucuya kaydedilir.
+function renderThemes() {
+  const T = window.LLMRTheme;
+  const ids = (T && T.ids) || ["sinyal", "sinyal-gece", "klasik"];
+  const cards = [];
+  const mark = (cur) => cards.forEach((c) => {
+    const on = c.dataset.themeId === cur;
+    c.setAttribute("aria-pressed", on ? "true" : "false");
+    c.classList.toggle("selected", on);
+    c.querySelector(".theme-sel").textContent = on ? t("theme_selected") : "";
+  });
+  const pick = async (id) => {
+    if (!T) return;
+    const prev = T.get();
+    if (id === prev) return;
+    T.set(id);
+    mark(id);
+    try {
+      await api("/admin/api/settings", "PUT", { theme: id });
+      if (state.me) state.me.theme = id;
+      toast(t("theme_applied"), "ok");
+    } catch (e) {
+      T.set(prev);
+      mark(prev);
+      if (e.message !== "login required") toast(t("theme_save_failed") + " " + e.message, "bad");
+    }
+  };
+  const thumb = (id) => h("span", { class: "theme-thumb theme-thumb--" + id, "aria-hidden": "true" },
+    h("span", { class: "tt-side" }, [0, 1, 2, 3].map((i) => h("span", { class: "tt-st" + (i === 1 ? " on" : "") }))),
+    h("span", { class: "tt-main" },
+      h("span", { class: "tt-strip" }, [0, 1, 2, 3].map(() => h("span", {}))),
+      h("span", { class: "tt-plate" }),
+      h("span", { class: "tt-plate" })));
+  const key = (id) => "theme_" + id.replace("-", "_");
+  ids.forEach((id) => {
+    cards.push(h("button", { type: "button", class: "theme-card", "data-theme-id": id, "aria-pressed": "false", onclick: () => pick(id) },
+      thumb(id),
+      h("span", { class: "theme-name", text: t(key(id)) }),
+      h("span", { class: "theme-desc", text: t(key(id) + "_desc") }),
+      h("span", { class: "theme-state" }, h("span", { class: "theme-radio" }), h("span", { class: "theme-sel" }))));
+  });
+  mark(T ? T.get() : "prizma");
+  setContent(h("p", { class: "hint themes-intro", text: t("themes_intro") }), h("div", { class: "theme-grid" }, cards));
+}
 
 async function renderSettings() {
   const cfg = await api("/admin/api/config");

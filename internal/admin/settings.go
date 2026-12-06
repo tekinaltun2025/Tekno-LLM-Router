@@ -17,6 +17,7 @@ import (
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	var body struct {
 		Language string           `json:"language"`
+		Theme    string           `json:"theme"`
 		Logging  *config.Logging  `json:"logging"`
 		Features *config.Features `json:"features"`
 		Connect  *config.Connect  `json:"connect"`
@@ -33,6 +34,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, sc sessionC
 				return fmt.Errorf("language must be tr or en")
 			}
 			c.Language = body.Language
+		}
+		if body.Theme != "" {
+			if !config.ValidTheme(body.Theme) {
+				return fmt.Errorf("theme must be sinyal, sinyal-gece, prizma or klasik")
+			}
+			c.Theme = body.Theme
 		}
 		if body.Logging != nil {
 			if body.Logging.RetentionDays <= 0 || body.Logging.RetentionDays > 3650 {

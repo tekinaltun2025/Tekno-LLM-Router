@@ -332,11 +332,11 @@ func (e *Engine) filterCandidates(cfg *config.Config, in Input, p *core.ChatRequ
 			rejected = append(rejected, m.ID+": sensitive data must stay local")
 			continue
 		}
-		if isFreeModel(m, prov) && core.TierRank(tier) > 0 {
+		if prov.FreeTier && core.TierRank(tier) > 0 {
 			rejected = append(rejected, m.ID+": free resources are restricted to the economy tier")
 			continue
 		}
-		if in.Guest && (prov.FreeTier || isFreeModel(m, prov)) {
+		if in.Guest && prov.FreeTier {
 			rejected = append(rejected, m.ID+": free-tier accounts are closed to guest traffic")
 			continue
 		}
@@ -372,7 +372,7 @@ func (e *Engine) filterCandidates(cfg *config.Config, in Input, p *core.ChatRequ
 			if e.isSensitive(in) && !isLocal(prov) {
 				continue
 			}
-			if in.Guest && (prov.FreeTier || isFreeModel(m, prov)) {
+			if in.Guest && prov.FreeTier {
 				continue
 			}
 			if m.ContextWindow > 0 && p.EstTokens+int64(cfg.Routing.OutputReserveTokens) > m.ContextWindow {
@@ -436,7 +436,7 @@ func (e *Engine) routeCandidates(cfg *config.Config, in Input, p *core.ChatReque
 			rejected = append(rejected, m.ID+": hassas veri yerelde kalmalı")
 			continue
 		}
-		if in.Guest && (prov.FreeTier || isFreeModel(m, prov)) {
+		if in.Guest && prov.FreeTier {
 			rejected = append(rejected, m.ID+": ücretsiz hesaplar misafire kapalı")
 			continue
 		}
@@ -483,7 +483,7 @@ func (e *Engine) decideManual(cfg *config.Config, in Input, p *core.ChatRequest,
 	if e.isSensitive(in) && !isLocal(prov) {
 		return nil, fmt.Errorf("sensitive request: %s is not local", m.ID)
 	}
-	if in.Guest && (prov.FreeTier || isFreeModel(m, prov)) {
+	if in.Guest && prov.FreeTier {
 		return nil, fmt.Errorf("free-tier providers are closed to guest traffic: %s", m.ID)
 	}
 	if m.ContextWindow > 0 && p.EstTokens+int64(cfg.Routing.OutputReserveTokens) > m.ContextWindow {
@@ -602,13 +602,6 @@ func isLocal(p config.Provider) bool {
 	}
 	u := strings.ToLower(p.BaseURL)
 	return strings.Contains(u, "127.0.0.1") || strings.Contains(u, "localhost") || strings.Contains(u, "[::1]")
-}
-
-func isFreeModel(m core.Model, p config.Provider) bool {
-	if p.Kind == "lmstudio" || p.Kind == "claudecode" {
-		return false
-	}
-	return m.Price.InputPerMTok == 0 && m.Price.OutputPerMTok == 0
 }
 
 func capsOK(m core.Model, p *core.ChatRequest) bool {

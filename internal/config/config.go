@@ -153,6 +153,19 @@ type FreebieSource struct {
 	VerifiedAt string `json:"verified_at"`
 }
 
+// Quota, elle girilen üçüncü taraf kota kaydıdır (anahtar içermez).
+// Group: commandcode | alibaba | other. Unit: örn. "USD", "token", "istek".
+type Quota struct {
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	Group   string  `json:"group"`
+	Unit    string  `json:"unit"`
+	Limit   float64 `json:"limit"`
+	Used    float64 `json:"used"`
+	ResetAt string  `json:"reset_at,omitempty"`
+	Note    string  `json:"note,omitempty"`
+}
+
 type Freebies struct {
 	Sources        []FreebieSource `json:"sources"`
 	AllowWebSearch bool            `json:"allow_web_search"`
@@ -172,6 +185,7 @@ type Connect struct {
 type Config struct {
 	Version   int          `json:"version"`
 	Language  string       `json:"language"` // tr|en
+	Theme     string       `json:"theme"`    // sinyal|sinyal-gece|prizma|klasik
 	APIHost   string       `json:"api_host"`
 	APIPort   int          `json:"api_port"`
 	AdminHost string       `json:"admin_host"`
@@ -184,6 +198,7 @@ type Config struct {
 	Logging   Logging      `json:"logging"`
 	Features  Features     `json:"features"`
 	Freebies  Freebies     `json:"freebies"`
+	Quotas    []Quota      `json:"quotas"`
 	Connect   Connect      `json:"connect"`
 	Consent   Consent      `json:"consent"`
 	UpdatedAt string       `json:"updated_at"`
@@ -192,10 +207,16 @@ type Config struct {
 	classified bool
 }
 
+// ValidTheme, yönetim ekranının bilinen tema kimliklerinden biri mi.
+func ValidTheme(id string) bool {
+	return id == "sinyal" || id == "sinyal-gece" || id == "prizma" || id == "klasik"
+}
+
 func Default() *Config {
 	c := &Config{
 		Version:   Version,
 		Language:  "tr",
+		Theme:     "prizma",
 		APIHost:   "127.0.0.1",
 		APIPort:   8787,
 		AdminHost: "127.0.0.1",
@@ -527,6 +548,9 @@ func (c *Config) Normalize() {
 	}
 	if c.Language != "en" {
 		c.Language = "tr"
+	}
+	if !ValidTheme(c.Theme) {
+		c.Theme = "prizma"
 	}
 	if c.APIHost == "" || c.APIHost == "0.0.0.0" || c.APIHost == "::" {
 		c.APIHost = "127.0.0.1"
@@ -967,6 +991,22 @@ func (c *Config) Validate() error {
 	}
 	if c.Budget.DailyUSD < 0 || c.Budget.MonthlyUSD < 0 || c.Budget.PerRequestUSD < 0 {
 		return errors.New("budget values must not be negative")
+	}
+	quotaIDs := map[string]bool{}
+	for _, q := range c.Quotas {
+		if strings.TrimSpace(q.Name) == "" || len([]rune(q.Name)) > 80 {
+			return errors.New("quota name is required (max 80 characters)")
+		}
+		if q.Group != "commandcode" && q.Group != "alibaba" && q.Group != "other" {
+			return fmt.Errorf("quota %q has an unknown group", q.Name)
+		}
+		if q.Limit < 0 || q.Used < 0 {
+			return fmt.Errorf("quota %q must not be negative", q.Name)
+		}
+		if q.ID != "" && quotaIDs[q.ID] {
+			return fmt.Errorf("duplicate quota id %q", q.ID)
+		}
+		quotaIDs[q.ID] = true
 	}
 	routeNames := map[string]bool{}
 	for _, r := range c.Routing.Routes {
