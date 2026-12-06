@@ -68,3 +68,7 @@ details.fold > summary:focus-visible { outline: 2px solid var(--focus, var(--acc
 .qm-fill.warn { background: var(--lamp-warn, #e3a008); } .qm-fill.bad { background: var(--lamp-bad, #d63a2f); }
 .qm-sub, .qm-measured { font-size: 12px; color: var(--ink-2, var(--muted)); margin: 0; }
 @media (prefers-reduced-motion: reduce) { .qm-fill { transition: none; } }
+.qx { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; max-height: 220px; overflow: auto; }
+.qx-row { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; }
+.qx-key { color: var(--ink-2, var(--muted)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qx-val { font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }

@@ -139,9 +139,21 @@ func (s *Server) getQuotas(w http.ResponseWriter, r *http.Request, sc sessionCtx
 		use = append(use, usage{ID: p.ID, Name: p.Name, Kind: p.Kind, RequestsDay: u.RequestsDay,
 			TokensDay: u.TokensDay, TokensMonth: u.TokensMonth, RequestsMin: u.RequestsMinute})
 	}
+	// Üç dış kaynak paralel sorgulanır; biri yavaşsa diğerlerini beklemez.
+	force := r.URL.Query().Get("refresh") == "1"
+	var cl claudeQuota
+	var cc, bl extQuota
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() { defer wg.Done(); cl = fetchClaudeQuota(force) }()
+	go func() { defer wg.Done(); cc = s.fetchCommandCodeQuota(force) }()
+	go func() { defer wg.Done(); bl = fetchBailianQuota(force) }()
+	wg.Wait()
 	WriteJSON(w, 200, map[string]any{
-		"claude": fetchClaudeQuota(r.URL.Query().Get("refresh") == "1"),
-		"manual": cfg.Quotas, "usage": use,
+		"claude":      cl,
+		"commandcode": cc,
+		"bailian":     bl,
+		"manual":      cfg.Quotas, "usage": use,
 	})
 }
 
