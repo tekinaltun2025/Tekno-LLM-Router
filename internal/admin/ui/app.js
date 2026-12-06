@@ -489,6 +489,27 @@ function quotaPanel(title, tag, children) {
     h("div", { class: "stack" }, children));
 }
 
+// Dış kaynaktan gelen düzleştirilmiş satırlar (şema belgesiz olduğundan olduğu gibi gösterilir).
+function extRows(fields) {
+  const rows = (fields || []).map((f) => h("div", { class: "qx-row" },
+    h("span", { class: "qx-key mono", text: f.key }), h("span", { class: "qx-val", text: f.value })));
+  return h("div", { class: "qx" }, rows);
+}
+
+function cmdBlock(cmd) {
+  return h("div", { class: "keyrow" }, h("pre", { class: "mono codeblock", style: "flex:1;margin:0", text: cmd }),
+    h("button", { class: "ghost small", type: "button", text: t("copy"), onclick: async () => {
+      try { await navigator.clipboard.writeText(cmd); toast(t("copied"), "ok"); } catch (_) {}
+    } }));
+}
+
+function bailianBlock(b) {
+  if (b.ok) return [extRows(b.fields), h("p", { class: "hint", text: t("quota_ali_cli_note") })];
+  if (b.state === "login") return [h("p", { class: "hint", text: t("quota_ali_login") }), cmdBlock(b.hint || "bl auth login --console --config token-plan")];
+  if (b.state === "missing") return [h("div", { class: "empty", text: t("quota_ali_missing") }), h("p", { class: "hint", text: t("quota_ali_howto") }), cmdBlock("bl auth login --console --config token-plan")];
+  return [h("p", { class: "hint bad", text: b.error || t("no_data") })];
+}
+
 async function renderQuotaCard(host) {
   let data;
   const load = async (refresh) => {
@@ -522,11 +543,14 @@ async function renderQuotaCard(host) {
     const grid = h("div", { class: "grid two qgrid" },
       quotaPanel(t("quota_claude"), claudeTag, [...claudeBody, h("p", { class: "hint", text: t("quota_claude_note") })]),
       quotaPanel("Command Code", null, [
+        ...(data.commandcode && data.commandcode.ok ? [h("div", { class: "hint", text: t("quota_cc_live") }), extRows(data.commandcode.fields)]
+          : data.commandcode && data.commandcode.state === "error" ? [h("p", { class: "hint bad", text: data.commandcode.error })] : []),
         ...(cc.length ? cc : [h("div", { class: "empty", text: t("quota_manual_empty") })]),
         presetBtns("commandcode", list), measuredLine(data, isCC), h("div", { class: "row" }, addBtn("commandcode", list)),
         h("p", { class: "hint", text: t("quota_cc_note") })]),
       quotaPanel("Alibaba Cloud", null, [
-        ...(ali.length ? ali : [h("div", { class: "empty", text: t("quota_manual_empty") })]),
+        ...bailianBlock(data.bailian || {}),
+        ...ali,
         measuredLine(data, isAli), h("div", { class: "row" }, addBtn("alibaba", list)),
         h("p", { class: "hint", text: t("quota_ali_note") })]),
       quotaPanel(t("quota_other"), null, [
