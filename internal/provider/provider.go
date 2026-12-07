@@ -334,9 +334,18 @@ func (r *Registry) DiscoverModels(ctx context.Context, providerID string) ([]Dis
 		return nil, err
 	}
 	t := Target{Provider: p, BaseURL: strings.TrimRight(base, "/")}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.Endpoint("models"), nil)
+	endpoint := t.Endpoint("models")
+	// Anthropic uyumlu uçlar sürüm başlığı ister ve listeyi 20'şer sayfalar.
+	anthropicStyle := p.Kind == "anthropic" || p.AuthStyle == "x-api-key"
+	if anthropicStyle {
+		endpoint += "?limit=1000"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
+	}
+	if anthropicStyle {
+		req.Header.Set("anthropic-version", "2023-06-01")
 	}
 	key, _, err := r.Secret(p)
 	if err != nil {
@@ -368,6 +377,7 @@ func (r *Registry) DiscoverModels(ctx context.Context, providerID string) ([]Dis
 		Data []struct {
 			ID                 string   `json:"id"`
 			Name               string   `json:"name"`
+			DisplayName        string   `json:"display_name"`
 			ContextLength      int64    `json:"context_length"`
 			SupportedEndpoints []string `json:"supported_endpoints"`
 		} `json:"data"`
@@ -379,12 +389,19 @@ func (r *Registry) DiscoverModels(ctx context.Context, providerID string) ([]Dis
 	var models []DiscoveredModel
 	for _, d := range out.Data {
 		id := strings.TrimSpace(d.ID)
+		if p.Kind == "google" {
+			id = strings.TrimPrefix(id, "models/") // katalogdaki kimliklerle eşleşsin
+		}
 		if id == "" || seen[id] {
 			continue
 		}
 		seen[id] = true
+		name := strings.TrimSpace(d.Name)
+		if name == "" {
+			name = strings.TrimSpace(d.DisplayName)
+		}
 		models = append(models, DiscoveredModel{
-			ID: id, Name: strings.TrimSpace(d.Name), Context: d.ContextLength,
+			ID: id, Name: name, Context: d.ContextLength,
 			Endpoints: d.SupportedEndpoints,
 		})
 	}

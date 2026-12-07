@@ -180,16 +180,17 @@ func TestModelCheckTransientErrorKeepsModelAndRoute(t *testing.T) {
 }
 
 // Kesin ret (404) modeli yalnız kapatır; yönlendirmedeki sırası bozulmaz.
-func TestModelCheckDefinitiveErrorDisablesButKeepsRoute(t *testing.T) {
+func TestModelCheckDefinitiveErrorDisablesAndRemovesFromRoute(t *testing.T) {
 	f := newModelCheckFixture(t)
 	f.runCheck(t)
 	cfg := f.h.app.Config()
 	if m := modelByID(cfg, "nf-model"); m.Enabled || !m.AutoDisabled {
 		t.Fatalf("404 model should be auto-disabled: enabled=%v auto=%v", m.Enabled, m.AutoDisabled)
 	}
-	want := "fake-cheap,fake-alt,nf-model,fake-carbon,br-model"
+	// Kesin ret alan model yönlendirmeden de çıkar; diğerlerinin sırası bozulmaz.
+	want := "fake-cheap,fake-alt,fake-carbon,br-model"
 	if got := strings.Join(routeModels(cfg, "mix"), ","); got != want {
-		t.Fatalf("route changed: got %s want %s", got, want)
+		t.Fatalf("route: got %s want %s", got, want)
 	}
 	if m := modelByID(cfg, "fake-cheap"); !m.Enabled {
 		t.Fatal("healthy model got disabled")

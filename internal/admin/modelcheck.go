@@ -176,53 +176,13 @@ func (s *Server) runModelCheck(st *modelCheckStatus) {
 				}
 				m.Enabled = false
 				m.AutoDisabled = true
-				// Yönlendirmelerden çıkarılmaz: kapalı model zaten atlanır,
-				// geri açılınca kullanıcının sırası bozulmadan durur.
+				// Sağlayıcı artık listelemiyor: yönlendirme tablosundan da kaldır.
+				pruneModel(c, m.ID)
 			}
 			return nil
 		})
 		s.bumpCheck(func(x *modelCheckStatus) { x.Removed += removed })
 	}
-
-	// 2b) Yeni eklenen modelleri mevcut yönlendirmelere iliştir:
-	//     - aynı sağlayıcıdan zaten bir model varsa onun hemen ardına,
-	//     - ilgili kategori grubu (code/chat/fast/best) varsa sonuna.
-	_ = s.App.Update(func(c *config.Config) error {
-		for i := range c.Routing.Routes {
-			r := &c.Routing.Routes[i]
-			if len(r.Models) == 0 {
-				continue
-			}
-			existing := map[string]bool{}
-			for _, id := range r.Models {
-				existing[id] = true
-			}
-			var additions []string
-			for _, m := range c.Models {
-				if !m.Enabled || existing[m.ID] {
-					continue
-				}
-				// modelin bu gruba ait olup olmadığını kategori adından çıkar
-				cat := routeCategory(r.Name)
-				if cat != "" && !modelFitsCategory(cat, m) {
-					continue
-				}
-				// aynı sağlayıcıdan en az bir model bu grupta mı?
-				sameProv := false
-				for _, id := range r.Models {
-					if mm, ok := c.Model(id); ok && mm.ProviderID == m.ProviderID {
-						sameProv = true
-						break
-					}
-				}
-				if sameProv || cat != "" {
-					additions = append(additions, m.ID)
-				}
-			}
-			r.Models = append(r.Models, additions...)
-		}
-		return nil
-	})
 
 	// 3) Her modeli küçük bir istekle test et.
 	cfg = s.App.Config()
@@ -287,10 +247,11 @@ func (s *Server) runModelCheck(st *modelCheckStatus) {
 				continue
 			}
 			if failed[m.ID] {
-				// Yalnızca kapatılır; yönlendirmelerdeki yeri korunur.
+				// Sağlayıcı kesin ret verdi: kapat ve yönlendirme tablosundan kaldır.
 				m.Enabled = false
 				m.AutoDisabled = true
 				failedCount++
+				pruneModel(c, m.ID)
 				continue
 			}
 			// test edilen ve başarılı olan modeller yeniden açılır
@@ -301,6 +262,47 @@ func (s *Server) runModelCheck(st *modelCheckStatus) {
 		}
 		return nil
 	})
+	// 4) Test edilip hayatta kalan yeni modelleri mevcut yönlendirmelere iliştir
+	//    (kapalı veya reddedilen model yönlendirmeye hiç girmez):
+	//     - aynı sağlayıcıdan zaten bir model varsa onun hemen ardına,
+	//     - ilgili kategori grubu (code/chat/fast/best) varsa sonuna.
+	_ = s.App.Update(func(c *config.Config) error {
+		for i := range c.Routing.Routes {
+			r := &c.Routing.Routes[i]
+			if len(r.Models) == 0 {
+				continue
+			}
+			existing := map[string]bool{}
+			for _, id := range r.Models {
+				existing[id] = true
+			}
+			var additions []string
+			for _, m := range c.Models {
+				if !m.Enabled || existing[m.ID] {
+					continue
+				}
+				// modelin bu gruba ait olup olmadığını kategori adından çıkar
+				cat := routeCategory(r.Name)
+				if cat != "" && !modelFitsCategory(cat, m) {
+					continue
+				}
+				// aynı sağlayıcıdan en az bir model bu grupta mı?
+				sameProv := false
+				for _, id := range r.Models {
+					if mm, ok := c.Model(id); ok && mm.ProviderID == m.ProviderID {
+						sameProv = true
+						break
+					}
+				}
+				if sameProv || cat != "" {
+					additions = append(additions, m.ID)
+				}
+			}
+			r.Models = append(r.Models, additions...)
+		}
+		return nil
+	})
+
 	s.bumpCheck(func(x *modelCheckStatus) { x.Failed = failedCount })
 }
 
@@ -352,4 +354,35 @@ func modelFitsCategory(cat string, m core.Model) bool {
 		return !strings.Contains(hay, "code") && (m.Quality == config.TierBalancedName || m.Quality == config.TierEconomyName)
 	}
 	return false
+}
+
+// pruneModel, kaldırılan modeli tüm özel yönlendirmelerden ve eski kural
+// zincirlerinden temizler.
+func pruneModel(c *config.Config, id string) {
+	for i := range c.Routing.Routes {
+		r := &c.Routing.Routes[i]
+		kept := r.Models[:0]
+		for _, m := range r.Models {
+			if m != id {
+				kept = append(kept, m)
+			}
+		}
+		r.Models = kept
+	}
+	for i := range c.Routing.Rules {
+		rule := &c.Routing.Rules[i]
+		if rule.Primary == id {
+			if len(rule.Fallbacks) > 0 {
+				rule.Primary = rule.Fallbacks[0]
+				rule.Fallbacks = rule.Fallbacks[1:]
+			}
+		}
+		kept := rule.Fallbacks[:0]
+		for _, f := range rule.Fallbacks {
+			if f != id && f != rule.Primary {
+				kept = append(kept, f)
+			}
+		}
+		rule.Fallbacks = kept
+	}
 }
