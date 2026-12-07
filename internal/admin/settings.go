@@ -233,7 +233,8 @@ func (s *Server) testProvider(w http.ResponseWriter, r *http.Request, sc session
 	}
 	added := 0
 	if p.Kind == "lmstudio" || p.Kind == "custom" {
-		added, _ = s.discoverModels(r.Context(), p)
+		dr, _ := s.discoverModels(r.Context(), p)
+		added = dr.Added
 	}
 	s.App.Store.Audit("admin", "provider_test_ok", "provider="+id)
 	WriteJSON(w, 200, map[string]any{"ok": true, "latency_ms": ids, "approved": p.Kind == "custom", "models_added": added})
@@ -241,11 +242,37 @@ func (s *Server) testProvider(w http.ResponseWriter, r *http.Request, sc session
 
 // discoverModels pulls the OpenAI-compatible /v1/models list into the config so
 // a local or custom provider can be used without hand-writing model rows.
-func (s *Server) discoverModels(ctx context.Context, p config.Provider) (int, error) {
+// discoverResult: bir keşfin sonucu. Skipped, sağlayıcının sohbet ucunu
+// desteklemediği için katalogdan dışarıda bırakılan model sayısıdır.
+type discoverResult struct {
+	Added   int `json:"added"`
+	Skipped int `json:"skipped"`
+	Total   int `json:"total"`
+}
+
+// discoverHint, keşif hatasına yapılacak işi söyleyen kısa bir açıklama ekler.
+func discoverHint(err error) string {
+	m := err.Error()
+	switch {
+	case strings.Contains(m, "plain http is only allowed") || strings.Contains(m, "no allowed address") || strings.Contains(m, "blocked address"):
+		return m + " — yerel/özel ağ adresi için sağlayıcıda \"Özel ağa izin ver\" açık olmalı"
+	case strings.Contains(m, "HTTP 401") || strings.Contains(m, "HTTP 403"):
+		return m + " — API anahtarı eksik veya geçersiz"
+	case strings.Contains(m, "HTTP 404"):
+		return m + " — bu adres /models listesi sunmuyor olabilir; modelleri elle ekleyin"
+	case strings.Contains(m, "has no API key"):
+		return m
+	}
+	return m
+}
+
+func (s *Server) discoverModels(ctx context.Context, p config.Provider) (discoverResult, error) {
+	var res discoverResult
 	discovered, err := s.App.Registry.DiscoverModels(ctx, p.ID)
 	if err != nil {
-		return 0, err
+		return res, err
 	}
+	res.Total = len(discovered)
 	wantEndpoint := "/chat/completions"
 	if p.OpenAIBaseURL == "" && p.AnthropicBaseURL != "" {
 		wantEndpoint = "/messages"
@@ -278,6 +305,7 @@ func (s *Server) discoverModels(ctx context.Context, p config.Provider) (int, er
 				continue
 			}
 			if len(dm.Endpoints) > 0 && !containsStr(dm.Endpoints, wantEndpoint) {
+				res.Skipped++
 				continue // bu model istenen API biçimini desteklemiyor
 			}
 			ctxWindow := dm.Context
@@ -305,7 +333,8 @@ func (s *Server) discoverModels(ctx context.Context, p config.Provider) (int, er
 		}
 		return nil
 	})
-	return added, err
+	res.Added = added
+	return res, err
 }
 
 // discoverProviderModels, sağlayıcının /v1/models listesini katalogua aktarır.
@@ -319,13 +348,13 @@ func (s *Server) discoverProviderModels(w http.ResponseWriter, r *http.Request, 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
-	added, err := s.discoverModels(ctx, p)
+	res, err := s.discoverModels(ctx, p)
 	if err != nil {
-		WriteJSON(w, 502, map[string]any{"error": err.Error()})
+		WriteJSON(w, 502, map[string]any{"error": discoverHint(err)})
 		return
 	}
 	s.App.Store.Audit("admin", "provider_discover", "provider="+id)
-	WriteJSON(w, 200, map[string]any{"ok": true, "added": added})
+	WriteJSON(w, 200, map[string]any{"ok": true, "added": res.Added, "skipped": res.Skipped, "total": res.Total})
 }
 
 // deleteProvider removes a user-added provider, or resets a built-in provider
