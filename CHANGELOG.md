@@ -7,7 +7,7 @@ Sürüm 1 (0.2.26) `v1` dalında ve `v1.0` etiketinde olduğu gibi saklanır.
 ### Yeni
 
 - Yönetim ekranına **Temalar** bölümü: Prizma (varsayılan, derinlikli ve canlı renkli), Sinyal (açık/koyu) ve Klasik (önceki arayüz). Seçim sunucuda saklanır.
-- **Kotalar**: Claude abonelik kotası (Claude Code girişinden, 5 saat ve haftalık pencere), Command Code, Alibaba Cloud ve üçüncü taraf kotaları için elle girilen ölçerler.
+- **Kotalar**: Claude abonelik kotası (Claude Code girişinden, 5 saat ve haftalık pencere), Command Code canlı kredi bilgisi (sağlayıcı anahtarıyla, resmî olmayan uç), Alibaba Cloud kotası (kurulu Bailian CLI varsa okunur, yoksa kurulum açıklaması), ayrıca elle girilen üçüncü taraf kotaları.
 - Genel bakış kompakt: bağlantı bilgileri ve API anahtarları tek satırlık açılır satırlar; günlük kullanım alan grafiği (imleç/klavye ile okunur), gösterge kutularında küçük çizgi grafikler, sıralama listelerinde pay yüzdesi.
 
 ### Düzeltilen
@@ -20,6 +20,8 @@ Sürüm 1 (0.2.26) `v1` dalında ve `v1.0` etiketinde olduğu gibi saklanır.
 - Gemini `countTokens` gerçek üretim çalıştırıyordu.
 - macOS'ta tüm sağlayıcı anahtarları tek anahtarlık kaydına yazılıyordu (anahtarları yeniden girin).
 - Araç çağrısı geçmişi Anthropic biçimine bozuk çevriliyordu; görseller ve çoklu sistem mesajları sessizce kayboluyordu; akış çevirisi geçersiz JSON üretebiliyordu.
+- Model listesi eksik geliyordu: Anthropic uyumlu uçlarda sürüm başlığı eksikti ve liste 20'de kesiliyordu, Gemini kimlikleri katalogla eşleşmiyordu; yönlendirme sayfası artık etkin her sağlayıcının listesini oturumda bir kez çekiyor.
+- Model kontrolünde kapalı veya kesin ret (401/403/404) alan model yönlendirme tablosundan da kaldırılıyor; yeni modeller testten sonra yönlendirmeye ekleniyor.
 - Deneme kutusu açılışta "routes is not defined" hatası veriyordu.
 - Arayüz: ortalama süre yuvarlanmıyordu, durum etiketi `[object HTMLSpanElement]` yazıyordu, hiç kullanılmamış anahtarın tarihi `01.01.1` görünüyordu.
 
