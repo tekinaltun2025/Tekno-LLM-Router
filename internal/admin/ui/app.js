@@ -1038,9 +1038,9 @@ async function renderRouting() {
   const models = modelsData.models || [];
   state.models = models;
   const providers = (provData.providers || []).map((x) => x.provider);
-  // Modeli olmayan etkin sağlayıcıların listesini bir kez otomatik çek.
-  const emptyEnabled = providers.filter((p) => p.enabled &&
-    !models.some((m) => m.provider_id === p.id) && !state.autoDiscoverTried.has(p.id));
+  // Etkin her sağlayıcının model listesini oturumda bir kez otomatik çek
+  // (katalogda bir kısmı olsa bile eksik kalanlar gelsin).
+  const emptyEnabled = providers.filter((p) => p.enabled && !state.autoDiscoverTried.has(p.id));
   if (emptyEnabled.length) {
     emptyEnabled.forEach((p) => state.autoDiscoverTried.add(p.id));
     let added = 0;
