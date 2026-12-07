@@ -5,7 +5,7 @@ const state = {
   overview: null, providers: [], models: [], routing: null, people: [],
   invites: null, freebies: null, share: null, providerMoreOpen: false,
   providerOpen: {}, addProviderOpen: false, selectedRoute: "", routingAdvancedOpen: false,
-  autoDiscoverTried: new Set(), providerTreeOpen: {}, checkTimer: null
+  autoDiscoverTried: new Set(), discoverInfo: {}, providerTreeOpen: {}, checkTimer: null
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -1048,7 +1048,8 @@ async function renderRouting() {
       try {
         const r = await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/discover", "POST", {});
         added += r.added || 0;
-      } catch (_) { /* sağlayıcı /models sunmuyor olabilir */ }
+        state.discoverInfo[p.id] = { total: r.total || 0, skipped: r.skipped || 0 };
+      } catch (e) { state.discoverInfo[p.id] = { error: e.message }; }
     }));
     if (added > 0) { await renderRouting(); return; }
   }
@@ -1235,9 +1236,17 @@ async function renderRouting() {
   const fetchProviderModels = async (id) => {
     try {
       const r = await api("/admin/api/providers/" + encodeURIComponent(id) + "/discover", "POST", {});
-      toast((r.added || 0) + " " + t("models_added"), "ok");
+      state.discoverInfo[id] = { total: r.total || 0, skipped: r.skipped || 0 };
+      toast((r.added || 0) + " " + t("models_added") + (r.skipped ? " · " + r.skipped + " " + t("models_skipped") : ""), r.added || !r.skipped ? "ok" : "bad");
       await renderRouting();
-    } catch (e) { toast(e.message, "bad"); }
+    } catch (e) { state.discoverInfo[id] = { error: e.message }; toast(e.message, "bad"); await renderRouting(); }
+  };
+  // Boş sağlayıcının nedenini söyler: hata, atlanan model veya liste yok.
+  const discoverNote = (p) => {
+    const i = state.discoverInfo[p.id];
+    if (i && i.error) return t("discover_failed") + ": " + i.error;
+    if (i && i.total > 0 && i.skipped >= i.total) return i.total + " " + t("discover_all_skipped");
+    return t("no_provider_models");
   };
   const tree = providers.filter((p) => p.enabled).map((p) => {
     const ms = models.filter((m) => m.provider_id === p.id && m.enabled);
@@ -1270,7 +1279,7 @@ async function renderRouting() {
               await persistRoutes(routes.map((r) => r.name === selected.name ? { name: r.name, models: ids } : r), selected.name);
             },
           }));
-      })) : h("div", { class: "hint", style: "margin-top:6px", text: t("no_provider_models") }));
+      })) : h("div", { class: "hint" + (state.discoverInfo[p.id] && state.discoverInfo[p.id].error ? " bad" : ""), style: "margin-top:6px", text: discoverNote(p) }));
   });
   const treeBox = tree.length
     ? h("div", { class: "grid", "data-scroll-key": "model-tree", style: "gap:8px;max-height:560px;overflow:auto;padding-right:4px" }, tree)

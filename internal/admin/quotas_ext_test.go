@@ -2,6 +2,7 @@ package admin
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -26,3 +27,20 @@ func TestFlattenSkipsSecretsAndNests(t *testing.T) {
 		t.Fatal("secret-like nested key was not skipped")
 	}
 }
+
+func TestDiscoverHintExplainsCommonFailures(t *testing.T) {
+	cases := map[string]string{
+		"provider x address rejected: plain http is only allowed for explicitly local providers": "Özel ağa izin ver",
+		"HTTP 401: nope": "API anahtarı",
+		"HTTP 404: nf":   "elle ekleyin",
+	}
+	for in, want := range cases {
+		if got := discoverHint(errString(in)); !strings.Contains(got, want) {
+			t.Fatalf("%q -> %q, want to contain %q", in, got, want)
+		}
+	}
+}
+
+type errString string
+
+func (e errString) Error() string { return string(e) }
