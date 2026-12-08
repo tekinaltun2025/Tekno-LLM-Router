@@ -101,6 +101,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/api/pricing/research", s.withAuth(s.researchPricing, true))
 	mux.HandleFunc("GET /admin/api/routing", s.withAuth(s.getRouting, false))
 	mux.HandleFunc("PUT /admin/api/routing", s.withAuth(s.putRouting, true))
+	mux.HandleFunc("POST /admin/api/routing/suggest", s.withAuth(s.suggestRouteModels, true))
 	mux.HandleFunc("GET /admin/api/limits", s.withAuth(s.getLimits, false))
 	mux.HandleFunc("GET /admin/api/quotas", s.withAuth(s.getQuotas, false))
 	mux.HandleFunc("PUT /admin/api/quotas", s.withAuth(s.putQuotas, true))

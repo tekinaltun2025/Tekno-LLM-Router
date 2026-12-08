@@ -73,6 +73,8 @@ type CustomRoute struct {
 	Models []string `json:"models"`
 	// fallback = sırayla dene (hata olursa sonraki), round_robin = her istekte sıradaki, random = rastgele
 	Mode string `json:"mode,omitempty"`
+	// Prompt: bu yönlendirmeye hangi modellerin girmesi gerektiğinin serbest metin tarifi.
+	Prompt string `json:"prompt,omitempty"`
 }
 
 type Routing struct {
@@ -874,6 +876,11 @@ func (c *Config) ensureClaudeCode() {
 		{ID: "claudecode/sonnet", ProviderID: "claudecode", UpstreamID: "sonnet", DisplayName: "Claude Code · Sonnet", ContextWindow: 200_000, MaxOutput: 64_000, Capabilities: []string{core.CapText}, Quality: core.TierBalanced, Speed: "normal", Enabled: true, SourceURL: SourceClaudeCode, VerifiedAt: VerifiedAt, Notes: "Abonelik kotasından; yerel claude CLI köprüsü."},
 		{ID: "claudecode/opus", ProviderID: "claudecode", UpstreamID: "opus", DisplayName: "Claude Code · Opus", ContextWindow: 200_000, MaxOutput: 64_000, Capabilities: []string{core.CapText}, Quality: core.TierBest, Speed: "normal", Enabled: true, SourceURL: SourceClaudeCode, VerifiedAt: VerifiedAt, Notes: "Abonelik kotasından; yerel claude CLI köprüsü."},
 		{ID: "claudecode/haiku", ProviderID: "claudecode", UpstreamID: "haiku", DisplayName: "Claude Code · Haiku", ContextWindow: 200_000, MaxOutput: 32_000, Capabilities: []string{core.CapText}, Quality: core.TierEconomy, Speed: "fast", Enabled: true, SourceURL: SourceClaudeCode, VerifiedAt: VerifiedAt, Notes: "Abonelik kotasından; yerel claude CLI köprüsü."},
+		{ID: "claudecode/fable", ProviderID: "claudecode", UpstreamID: "fable", DisplayName: "Claude Code · Fable", ContextWindow: 200_000, MaxOutput: 64_000, Capabilities: []string{core.CapText}, Quality: core.TierBest, Speed: "normal", Enabled: true, SourceURL: SourceClaudeCode, VerifiedAt: VerifiedAt, Notes: "Abonelik kotasından; yerel claude CLI köprüsü."},
+		{ID: "claudecode/claude-fable-5-2", ProviderID: "claudecode", UpstreamID: "claude-fable-5-2", DisplayName: "Claude Code · Fable 5.2", ContextWindow: 200_000, MaxOutput: 64_000, Capabilities: []string{core.CapText}, Quality: core.TierBest, Speed: "normal", Enabled: true, SourceURL: SourceClaudeCode, VerifiedAt: VerifiedAt, Notes: "Abonelik kotasından; yerel claude CLI köprüsü."},
+		{ID: "claudecode/claude-opus-5-5", ProviderID: "claudecode", UpstreamID: "claude-opus-5-5", DisplayName: "Claude Code · Opus 5.5", ContextWindow: 200_000, MaxOutput: 64_000, Capabilities: []string{core.CapText}, Quality: core.TierBest, Speed: "normal", Enabled: true, SourceURL: SourceClaudeCode, VerifiedAt: VerifiedAt, Notes: "Abonelik kotasından; yerel claude CLI köprüsü."},
+		{ID: "claudecode/claude-sonnet-5-5", ProviderID: "claudecode", UpstreamID: "claude-sonnet-5-5", DisplayName: "Claude Code · Sonnet 5.5", ContextWindow: 200_000, MaxOutput: 64_000, Capabilities: []string{core.CapText}, Quality: core.TierBalanced, Speed: "normal", Enabled: true, SourceURL: SourceClaudeCode, VerifiedAt: VerifiedAt, Notes: "Abonelik kotasından; yerel claude CLI köprüsü."},
+		{ID: "claudecode/claude-haiku-5-5", ProviderID: "claudecode", UpstreamID: "claude-haiku-5-5", DisplayName: "Claude Code · Haiku 5.5", ContextWindow: 200_000, MaxOutput: 64_000, Capabilities: []string{core.CapText}, Quality: core.TierEconomy, Speed: "fast", Enabled: true, SourceURL: SourceClaudeCode, VerifiedAt: VerifiedAt, Notes: "Abonelik kotasından; yerel claude CLI köprüsü."},
 	} {
 		if !existing[m.ID] {
 			c.Models = append(c.Models, m)

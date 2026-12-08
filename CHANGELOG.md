@@ -10,7 +10,14 @@ Sürüm 1 (0.2.26) `v1` dalında ve `v1.0` etiketinde olduğu gibi saklanır.
 - **Kotalar**: Claude abonelik kotası (Claude Code girişinden, 5 saat ve haftalık pencere), Command Code canlı kredi bilgisi (sağlayıcı anahtarıyla, resmî olmayan uç), Alibaba Cloud kotası (kurulu Bailian CLI varsa okunur, yoksa kurulum açıklaması), ayrıca elle girilen üçüncü taraf kotaları.
 - Genel bakış kompakt: bağlantı bilgileri ve API anahtarları tek satırlık açılır satırlar; günlük kullanım alan grafiği (imleç/klavye ile okunur), gösterge kutularında küçük çizgi grafikler, sıralama listelerinde pay yüzdesi.
 
+- Yönlendirme düzenleyici: **sürükle-bırak sıralama** (≡ tutamacı), **Sırala** menüsü (en ucuz, en pahalı, en hızlı, en kaliteli), **toplu seçip silme** ve pencere boyunca uzayan listeler.
+- **İstemle yönlendirme doldurma**: serbest metin tarif seçici model tarafından ölçüte çevrilir; süzme, sıralama ve adet kodla uygulanır.
+- Claude Code köprüsünde `fable` ve tam Claude model kimlikleri.
+
 ### Düzeltilen
+
+- Düşünen modellerin istediği `reasoning_content` eksik olduğunda 400 ile düşmek yerine boş alanla yeniden deneme ve sonraki modele geçiş.
+- Yeniden sıralama sırasında yönlendirme modunun sıfırlanması.
 
 - Her ayar kaydında yeni bir model kontrol zamanlayıcısı başlıyor ve kendini çoğaltıyordu.
 - Model kontrolü geçici hatada modeli yönlendirmelerden siliyor ve kalite etiketlerini eziyordu.

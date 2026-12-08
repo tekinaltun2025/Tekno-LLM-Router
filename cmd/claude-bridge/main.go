@@ -43,9 +43,12 @@ var modelAliases = map[string]string{
 	"sonnet": "sonnet",
 	"opus":   "opus",
 	"haiku":  "haiku",
+	"fable":  "fable",
 }
 
-var modelOrder = []string{"sonnet", "opus", "haiku"}
+// Tam model kimlikleri de claude --model'e aynen geçer.
+var modelOrder = []string{"sonnet", "opus", "haiku", "fable",
+	"claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}
 
 type chatMessage struct {
 	Role    string          `json:"role"`
@@ -358,8 +361,19 @@ func resolveModel(id string) (string, bool) {
 	if i := strings.LastIndex(id, "/"); i >= 0 {
 		id = id[i+1:]
 	}
-	m, ok := modelAliases[id]
-	return m, ok
+	if m, ok := modelAliases[id]; ok {
+		return m, true
+	}
+	for _, known := range modelOrder {
+		if id == known {
+			return known, true
+		}
+	}
+	// Başka bir claude-* kimliği (örn. yeni sürüm): claude CLI kendisi doğrular.
+	if strings.HasPrefix(id, "claude-") && len(id) < 64 && !strings.ContainsAny(id, " \t\n;&|$`\"'") {
+		return id, true
+	}
+	return "", false
 }
 
 func buildPrompt(messages []chatMessage) (system, prompt string, err error) {

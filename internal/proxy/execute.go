@@ -59,7 +59,9 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 	var lastTarget provider.Target
 	result := execResult{httpStatus: 502, status: "error"}
 
-	for i, cand := range d.Candidates {
+	reasoningTried := map[string]bool{}
+	for i := 0; i < len(d.Candidates); i++ {
+		cand := d.Candidates[i]
 		if releaseProv != nil {
 			releaseProv()
 			releaseProv = nil
@@ -126,6 +128,11 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 			continue
 		}
 		d.Warnings = append(d.Warnings, warns...)
+		if _, need := needsReasoning.Load(m.ID); need && target.Format == core.FormatOpenAI {
+			if fixed, ok := codec.AddEmptyReasoningContent(bodyUp); ok {
+				bodyUp = fixed
+			}
+		}
 		if target.Provider.Kind == "openrouter" {
 			d.Warnings = append(d.Warnings, "OpenRouter alt sağlayıcı sırası onaylı listeye sabitlendi")
 		}
@@ -182,6 +189,20 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
 			class, retry := classifyStatus(resp.StatusCode)
 			msg := providerErrorMessage(body)
+			if resp.StatusCode == 400 && strings.Contains(msg, "reasoning_content") {
+				// Düşünen model, önceki her asistan mesajında reasoning_content ister; başka modelle
+				// verilmiş ya da istemcinin düşürdüğü mesajlar için boş değer ekleyip aynı modeli bir kez yeniden dene.
+				needsReasoning.Store(m.ID, true)
+				if !reasoningTried[m.ID] && target.Format == core.FormatOpenAI {
+					reasoningTried[m.ID] = true
+					attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
+						Provider: m.ProviderID, Model: m.ID, OK: false, HTTPStatus: 400,
+						ErrorClass: "reasoning_required", Error: msg, DurationMS: dur})
+					i--
+					continue
+				}
+				class, retry = "reasoning_required", true
+			}
 			if retry {
 				p.markFailure(m.ID, class, msg)
 			}
@@ -299,6 +320,9 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 	result.attempts = len(attempts)
 	p.finish(w, parsed, pr, d, lastModel, reqID, started, source, result, attempts)
 }
+
+// needsReasoning, reasoning_content isteyen model kimliklerini hatırlar (süreç ömrü boyunca).
+var needsReasoning sync.Map
 
 func classifyStatus(code int) (string, bool) {
 	switch {
