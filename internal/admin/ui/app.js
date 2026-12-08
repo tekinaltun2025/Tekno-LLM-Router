@@ -1053,7 +1053,7 @@ async function renderRouting() {
     }));
     if (added > 0) { await renderRouting(); return; }
   }
-  const routes = (rt.routes || []).map((r) => ({ name: r.name, models: (r.models || []).slice(), mode: r.mode || "fallback" }));
+  const routes = (rt.routes || []).map((r) => ({ name: r.name, models: (r.models || []).slice(), mode: r.mode || "fallback", prompt: r.prompt || "" }));
   if (!routes.some((r) => r.name === state.selectedRoute)) {
     state.selectedRoute = routes.length ? routes[0].name : "";
   }
@@ -1097,7 +1097,7 @@ async function renderRouting() {
       ["fast", uniq(fast)],
       ["best", uniq(best)],
     ].filter(([, ids]) => ids.length > 0);
-    const next = routes.map((r) => ({ name: r.name, models: r.models.slice(), mode: r.mode || "fallback" }));
+    const next = routes.map((r) => ({ name: r.name, models: r.models.slice(), mode: r.mode || "fallback", prompt: r.prompt || "" }));
     for (const [name, ids] of groups) {
       const at = next.findIndex((r) => r.name === name);
       if (at >= 0) next[at].models = ids;
@@ -1163,7 +1163,7 @@ async function renderRouting() {
     const modeSel = selectEl("", [["fallback", t("mode_fallback")], ["round_robin", t("mode_round_robin")], ["random", t("mode_random")]], r.mode || "fallback");
     modeSel.style.maxWidth = "300px";
     modeSel.onchange = async () => {
-      await persistRoutes(routes.map((x) => x.name === r.name ? { name: x.name, models: x.models, mode: modeSel.value } : x), r.name);
+      await persistRoutes(routes.map((x) => x.name === r.name ? Object.assign({}, x, { mode: modeSel.value }) : x), r.name);
     };
     return h("div", { class: "row between routing-route" + (r.name === state.selectedRoute ? " active" : "") },
       h("button", { class: (r.name === state.selectedRoute ? "" : "ghost") + " small", text: r.name,
@@ -1199,20 +1199,161 @@ async function renderRouting() {
     const tmp = ids[idx];
     ids[idx] = ids[j];
     ids[j] = tmp;
-    await persistRoutes(routes.map((r) => r.name === selected.name ? { name: r.name, models: ids } : r), selected.name);
+    await persistRoutes(routes.map((r) => r.name === selected.name ? Object.assign({}, r, { models: ids }) : r), selected.name);
   };
   const moveToTop = async (idx) => {
     if (!selected || idx === 0) return;
     const ids = selected.models.slice();
     const [item] = ids.splice(idx, 1);
     ids.unshift(item);
-    await persistRoutes(routes.map((r) => r.name === selected.name ? { name: r.name, models: ids } : r), selected.name);
+    await persistRoutes(routes.map((r) => r.name === selected.name ? Object.assign({}, r, { models: ids }) : r), selected.name);
   };
   const removeAt = async (idx) => {
     if (!selected) return;
     const ids = selected.models.filter((_, i) => i !== idx);
-    await persistRoutes(routes.map((r) => r.name === selected.name ? { name: r.name, models: ids } : r), selected.name);
+    await persistRoutes(routes.map((r) => r.name === selected.name ? Object.assign({}, r, { models: ids }) : r), selected.name);
   };
+  // Tutamaçtan (≡) sürükleyerek yeniden sıralama: basılı tut, istediğin yere götür, bırak.
+  const startDrag = (e, idx, listEl) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    e.preventDefault();
+    const rows = Array.from(listEl.querySelectorAll(".route-item"));
+    const row = rows[idx];
+    if (!row) return;
+    const handle = e.currentTarget;
+    try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+    let target = idx;
+    let lastY = e.clientY;
+    row.classList.add("dragging");
+    listEl.classList.add("is-dragging");
+    const mark = () => {
+      rows.forEach((r, i) => r.classList.remove("drop-before", "drop-after"));
+      if (target === idx) return;
+      rows[target].classList.add(target > idx ? "drop-after" : "drop-before");
+    };
+    const calc = (y) => {
+      let best = rows.length - 1;
+      for (let i = 0; i < rows.length; i++) {
+        const b = rows[i].getBoundingClientRect();
+        if (y < b.top + b.height / 2) { best = i; break; }
+      }
+      return best;
+    };
+    let raf = 0;
+    const tick = () => {
+      const b = listEl.getBoundingClientRect();
+      const edge = 40;
+      if (lastY < b.top + edge) listEl.scrollTop -= Math.ceil((b.top + edge - lastY) / 4);
+      else if (lastY > b.bottom - edge) listEl.scrollTop += Math.ceil((lastY - (b.bottom - edge)) / 4);
+      target = calc(lastY); mark();
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    const onMove = (ev) => { lastY = ev.clientY; };
+    const finish = async (ev, cancel) => {
+      cancelAnimationFrame(raf);
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onUp);
+      handle.removeEventListener("pointercancel", onCancel);
+      row.classList.remove("dragging");
+      listEl.classList.remove("is-dragging");
+      rows.forEach((r) => r.classList.remove("drop-before", "drop-after"));
+      if (cancel || target === idx || !selected) return;
+      const ids = selected.models.slice();
+      const [item] = ids.splice(idx, 1);
+      ids.splice(target, 0, item);
+      await persistRoutes(routes.map((r) => r.name === selected.name ? Object.assign({}, r, { models: ids }) : r), selected.name);
+    };
+    const onUp = (ev) => finish(ev, false);
+    const onCancel = (ev) => finish(ev, true);
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp);
+    handle.addEventListener("pointercancel", onCancel);
+  };
+  // Rota sırasını ölçüte göre diz (kararlı sıralama; bilinmeyen değerler sona).
+  const avgPrice = (m) => {
+    const p = (m && m.price) || {};
+    return (Number(p.input_per_mtok || 0) + Number(p.output_per_mtok || 0)) / 2;
+  };
+  const SORTS = {
+    cheapest: (a, b) => avgPrice(a) - avgPrice(b),
+    priciest: (a, b) => avgPrice(b) - avgPrice(a),
+    fastest: (a, b) => ({ fast: 0, normal: 1, slow: 2 }[a.speed] ?? 1) - ({ fast: 0, normal: 1, slow: 2 }[b.speed] ?? 1) || avgPrice(a) - avgPrice(b),
+    best: (a, b) => ({ "en-iyi": 0, dengeli: 1, ekonomik: 2 }[a.quality] ?? 3) - ({ "en-iyi": 0, dengeli: 1, ekonomik: 2 }[b.quality] ?? 3) || avgPrice(a) - avgPrice(b),
+  };
+  const sortRoute = async (kind) => {
+    if (!selected || !SORTS[kind]) return;
+    const rank = new Map(selected.models.map((id, i) => [id, i]));
+    const ids = selected.models.slice().sort((x, y) => {
+      const a = models.find((m) => m.id === x), b = models.find((m) => m.id === y);
+      if (!a || !b) return (a ? -1 : 0) - (b ? -1 : 0) || rank.get(x) - rank.get(y);
+      return SORTS[kind](a, b) || rank.get(x) - rank.get(y);
+    });
+    await persistRoutes(routes.map((r) => r.name === selected.name ? Object.assign({}, r, { models: ids }) : r), selected.name);
+  };
+  // Toplu silme: seçili model kimlikleri (rota başına).
+  state.routeSel = state.routeSel || {};
+  const selSet = () => {
+    const key = selected ? selected.name : "";
+    const cur = new Set((state.routeSel[key] || []).filter((id) => selected && selected.models.includes(id)));
+    state.routeSel[key] = Array.from(cur);
+    return cur;
+  };
+  const bulkBar = h("div", { class: "row bulk-bar", style: "gap:8px;margin:6px 0" });
+  const refreshBulk = () => {
+    const cur = selSet();
+    const n = cur.size, total = selected ? selected.models.length : 0;
+    bulkBar.replaceChildren(
+      h("button", { class: "ghost small", text: n === total && total ? t("select_none") : t("select_all"), onclick: () => {
+        state.routeSel[selected.name] = n === total ? [] : selected.models.slice();
+        document.querySelectorAll(".ri-check").forEach((c) => { c.checked = state.routeSel[selected.name].includes(c.dataset.id); });
+        refreshBulk();
+      } }),
+      h("button", { class: "danger small", text: t("delete_selected") + " (" + n + ")", disabled: n === 0, onclick: async () => {
+        const del = selSet();
+        if (!del.size || !confirm(del.size + " " + t("confirm_delete_models"))) return;
+        const ids = selected.models.filter((id) => !del.has(id));
+        state.routeSel[selected.name] = [];
+        await persistRoutes(routes.map((r) => r.name === selected.name ? Object.assign({}, r, { models: ids }) : r), selected.name);
+      } }));
+  };
+  if (selected && selected.models.length) refreshBulk();
+  const sortBox = selected && selected.models.length > 1
+    ? (() => {
+        const sel = selectEl("", [["", t("sort_by")], ["cheapest", t("sort_cheapest")], ["priciest", t("sort_priciest")], ["fastest", t("sort_fastest")], ["best", t("sort_best")]], "");
+        sel.style.maxWidth = "200px";
+        sel.onchange = async () => { const v = sel.value; sel.value = ""; if (v) await sortRoute(v); };
+        return sel;
+      })()
+    : null;
+  // İstemle doldurma: tarif yaz, seçici model tüm modellerden uygun olanları listeye ekler.
+  const promptBox = (() => {
+    if (!selected) return null;
+    const ta = h("textarea", { rows: "3", maxlength: "4000", style: "width:100%", placeholder: t("route_prompt_ph") });
+    ta.value = selected.prompt || "";
+    const selOpts = [["", t("route_prompt_auto")]].concat(models
+      .filter((m) => { const p = providers.find((x) => x.id === m.provider_id); return m.enabled && p && p.enabled && (m.provider_id === "claudecode" || m.quality !== "ekonomik"); })
+      .map((m) => [m.id, modelLabel(m)]));
+    const selSel = selectEl("", selOpts, "");
+    selSel.style.maxWidth = "260px";
+    const repl = h("input", { type: "checkbox" });
+    const btn = h("button", { class: "small", text: t("route_prompt_go") });
+    btn.onclick = async () => {
+      const text = ta.value.trim();
+      if (!text) { toast(t("route_prompt_empty"), "bad"); return; }
+      btn.disabled = true; btn.textContent = t("route_prompt_busy");
+      try {
+        const r = await api("/admin/api/routing/suggest", "POST", { route: selected.name, prompt: text, selector: selSel.value, replace: repl.checked });
+        toast((r.summary ? r.summary + " — " : "") + (r.added || []).length + " " + t("route_prompt_done") + " (" + (r.matched || 0) + " " + t("route_prompt_matched") + ")", (r.added || []).length ? "ok" : "bad");
+        await renderRouting();
+      } catch (e) { toast(e.message, "bad"); btn.disabled = false; btn.textContent = t("route_prompt_go"); }
+    };
+    return h("div", { class: "route-prompt", style: "margin:8px 0" },
+      h("label", { class: "hint", text: t("route_prompt_label") }), ta,
+      h("div", { class: "row", style: "gap:10px;margin-top:6px;flex-wrap:wrap" },
+        btn, selSel,
+        h("label", { class: "row", style: "gap:4px" }, repl, h("span", { class: "hint", text: t("route_prompt_replace") }))));
+  })();
   const routeList = selected && selected.models.length
     ? h("div", { class: "route-list", "data-scroll-key": "route-list" }, selected.models.map((id, idx) => {
         const m = models.find((x) => x.id === id);
@@ -1220,6 +1361,8 @@ async function renderRouting() {
         const active = !!(m && m.enabled && prov && prov.enabled);
         return h("div", { class: "route-item" },
           h("span", { class: "ri-num", text: String(idx + 1) }),
+          h("span", { class: "ri-grip", title: t("drag_to_move"), text: "≡",
+            onpointerdown: (e) => startDrag(e, idx, e.currentTarget.closest(".route-list")) }),
           h("span", { class: "ri-name", title: m ? m.id : id, text: m ? modelLabel(m) : id }),
           m ? tag(capLabel(m), "info") : null,
           priceBucket(m) ? tag(priceBucket(m).label, priceBucket(m).cls) : null,
@@ -1229,7 +1372,15 @@ async function renderRouting() {
             h("button", { class: "ghost small", title: t("move_top"), text: "⤒", disabled: idx === 0, onclick: () => moveToTop(idx) }),
             h("button", { class: "ghost small", text: "↑", disabled: idx === 0, onclick: () => move(idx, -1) }),
             h("button", { class: "ghost small", text: "↓", disabled: idx === selected.models.length - 1, onclick: () => move(idx, 1) }),
-            h("button", { class: "ghost small", style: "color:var(--bad)", text: t("remove"), onclick: () => removeAt(idx) })));
+            h("button", { class: "ghost small", style: "color:var(--bad)", text: t("remove"), onclick: () => removeAt(idx) })),
+          h("input", { type: "checkbox", class: "ri-check", "data-id": id, title: t("select_row"),
+            checked: selSet().has(id) || undefined,
+            onchange: (e) => {
+              const cur = selSet();
+              if (e.target.checked) cur.add(id); else cur.delete(id);
+              state.routeSel[selected.name] = Array.from(cur);
+              refreshBulk();
+            } }));
       }))
     : h("div", { class: "empty", text: selected ? t("no_route_models") : t("select_route_first") });
 
@@ -1276,13 +1427,13 @@ async function renderRouting() {
             onclick: async () => {
               if (!selected) { toast(t("select_route_first"), "bad"); return; }
               const ids = selected.models.concat([m.id]);
-              await persistRoutes(routes.map((r) => r.name === selected.name ? { name: r.name, models: ids } : r), selected.name);
+              await persistRoutes(routes.map((r) => r.name === selected.name ? Object.assign({}, r, { models: ids }) : r), selected.name);
             },
           }));
       })) : h("div", { class: "hint" + (state.discoverInfo[p.id] && state.discoverInfo[p.id].error ? " bad" : ""), style: "margin-top:6px", text: discoverNote(p) }));
   });
   const treeBox = tree.length
-    ? h("div", { class: "grid", "data-scroll-key": "model-tree", style: "gap:8px;max-height:560px;overflow:auto;padding-right:4px" }, tree)
+    ? h("div", { class: "grid", "data-scroll-key": "model-tree", style: "gap:8px;padding-right:4px" }, tree)
     : h("div", { class: "empty", text: t("no_data") });
 
   // --- Gelişmiş: eski 5x3 tablo -------------------------------------------
@@ -1393,8 +1544,10 @@ async function renderRouting() {
         renameBtn, deleteBtn) : null),
     h("div", { class: "grid two", style: "margin-top:14px" },
       h("div", { class: "card" },
-        h("h3", { text: t("route_models") }),
+        h("div", { class: "row between" }, h("h3", { text: t("route_models") }), sortBox),
         h("p", { class: "hint", text: t("route_models_hint") }),
+        promptBox,
+        selected && selected.models.length ? bulkBar : null,
         routeList),
       h("div", { class: "card" },
         h("h3", { text: t("model_tree") }),

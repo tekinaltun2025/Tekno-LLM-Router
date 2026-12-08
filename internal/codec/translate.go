@@ -1081,3 +1081,38 @@ func ParseInt(v any) int64 {
 }
 
 var _ = bytes.MinRead
+
+// AddEmptyReasoningContent, OpenAI biçimli gövdede reasoning_content'i olmayan her asistan
+// mesajına boş bir değer ekler (düşünen modeller alanın varlığını ister).
+func AddEmptyReasoningContent(body []byte) ([]byte, bool) {
+	var req map[string]json.RawMessage
+	if json.Unmarshal(body, &req) != nil {
+		return body, false
+	}
+	var msgs []map[string]json.RawMessage
+	if json.Unmarshal(req["messages"], &msgs) != nil {
+		return body, false
+	}
+	changed := false
+	for _, m := range msgs {
+		var role string
+		_ = json.Unmarshal(m["role"], &role)
+		if _, has := m["reasoning_content"]; role == "assistant" && !has {
+			m["reasoning_content"] = json.RawMessage(`""`)
+			changed = true
+		}
+	}
+	if !changed {
+		return body, false
+	}
+	nm, err := json.Marshal(msgs)
+	if err != nil {
+		return body, false
+	}
+	req["messages"] = nm
+	out, err := json.Marshal(req)
+	if err != nil {
+		return body, false
+	}
+	return out, true
+}

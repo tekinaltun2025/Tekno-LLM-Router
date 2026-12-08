@@ -501,3 +501,86 @@ func JoinURL(base, path string) string {
 	u.Path = strings.TrimRight(u.Path, "/") + path
 	return u.String()
 }
+
+// Complete, tek bir upstream modele sistem+kullanıcı istemi gönderip düz metin yanıtı döndürür
+// (yönlendirme istemiyle model seçimi gibi yönetim işleri için; akış yok).
+func (r *Registry) Complete(ctx context.Context, providerID, upstreamID, system, user string, maxTokens int) (string, error) {
+	cfg := r.Cfg()
+	p, ok := cfg.Provider(providerID)
+	if !ok {
+		return "", errors.New("provider not found")
+	}
+	native := p.Kind == "anthropic" || (p.AuthStyle == "x-api-key" && p.OpenAIBaseURL == "")
+	format := core.FormatOpenAI
+	if native {
+		format = core.FormatAnthropic
+	}
+	base, resolved := p.ResolveBase(format)
+	if base == "" {
+		return "", errors.New("provider has no address")
+	}
+	if err := guard.ValidateUpstreamURLBasic(base, p.AllowPrivate); err != nil {
+		return "", err
+	}
+	t := Target{Provider: p, BaseURL: strings.TrimRight(base, "/"), Format: resolved}
+	var payload map[string]any
+	if native {
+		payload = map[string]any{"model": upstreamID, "max_tokens": maxTokens, "system": system,
+			"messages": []any{map[string]any{"role": "user", "content": user}}}
+	} else {
+		payload = map[string]any{"model": upstreamID, "max_tokens": maxTokens,
+			"messages": []any{map[string]any{"role": "system", "content": system}, map[string]any{"role": "user", "content": user}}}
+	}
+	body, _ := json.Marshal(payload)
+	req, err := r.Build(ctx, t, format, body, false)
+	if err != nil {
+		return "", err
+	}
+	resp, err := r.Client(p.AllowPrivate).Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode >= 400 {
+		return "", &HTTPStatusError{Status: resp.StatusCode, Body: truncate(string(b), 200)}
+	}
+	var out struct {
+		Choices []struct {
+			Message struct {
+				Content any `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return "", err
+	}
+	if native {
+		var sb strings.Builder
+		for _, c := range out.Content {
+			sb.WriteString(c.Text)
+		}
+		return sb.String(), nil
+	}
+	if len(out.Choices) == 0 {
+		return "", errors.New("empty response")
+	}
+	switch v := out.Choices[0].Message.Content.(type) {
+	case string:
+		return v, nil
+	case []any:
+		var sb strings.Builder
+		for _, part := range v {
+			if m, ok := part.(map[string]any); ok {
+				if tx, ok := m["text"].(string); ok {
+					sb.WriteString(tx)
+				}
+			}
+		}
+		return sb.String(), nil
+	}
+	return "", errors.New("unsupported response shape")
+}
