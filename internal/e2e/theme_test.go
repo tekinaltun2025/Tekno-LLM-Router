@@ -75,6 +75,7 @@ func TestThemeAssetsServed(t *testing.T) {
 		{"/theme-picker.css", "text/css", ".theme-card"},
 		{"/overview.css", "text/css", ".area-plot"},
 		{"/theme.js", "application/javascript", "LLMRTheme"},
+		{"/basic.js", "application/javascript", "setUIMode"},
 	}
 	for _, c := range cases {
 		resp, b := adminDo(t, "GET", ad.URL+c.path, nil, nil, "")

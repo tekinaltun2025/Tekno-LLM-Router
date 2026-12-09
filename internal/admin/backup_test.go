@@ -154,3 +154,47 @@ func TestImportRestoresAppKeys(t *testing.T) {
 		t.Fatalf("restored app key not usable (ok=%v err=%v)", ok, err)
 	}
 }
+
+// Silinmiş (deleted) kişi yedeğe girmez; yedekteki bir kişi silinmiş bir satırla
+// çakışırsa kalıcı silinip yedekteki kayıt (silinmemiş olarak) geri yüklenir.
+func TestBackupSkipsDeletedAndImportRevivesOverDeleted(t *testing.T) {
+	src, srv := testApp(t)
+	for _, id := range []string{"p_keep", "p_gone"} {
+		if err := src.Store.CreatePerson(store.Person{ID: id, Name: id, Kind: "app", RateLimitPerMin: 60}, "hash-"+id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := src.Store.MarkPersonDeleted("p_gone"); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	srv.exportConfig(rec, httptest.NewRequest("GET", "/admin/api/backup/export", nil), sessionCtx{})
+	var exported backupFile
+	if err := json.Unmarshal(rec.Body.Bytes(), &exported); err != nil {
+		t.Fatal(err)
+	}
+	for _, bp := range exported.People {
+		if bp.ID == "p_gone" {
+			t.Fatal("deleted person exported")
+		}
+	}
+
+	// Hedefte p_keep silinmiş durumda; yedekten geri yüklenmeli.
+	dst, dstSrv := testApp(t)
+	if err := dst.Store.CreatePerson(store.Person{ID: "p_keep", Name: "old"}, "hash-p_keep"); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.Store.MarkPersonDeleted("p_keep"); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{"mode": "merge", "payload": exported})
+	rec2 := httptest.NewRecorder()
+	dstSrv.importConfig(rec2, httptest.NewRequest("POST", "/admin/api/backup/import", strings.NewReader(string(body))), sessionCtx{})
+	if rec2.Code != 200 {
+		t.Fatalf("import status = %d: %s", rec2.Code, rec2.Body.String())
+	}
+	p, ok, _ := dst.Store.PersonByID("p_keep")
+	if !ok || p.Deleted || p.Disabled || p.Name != "p_keep" {
+		t.Fatalf("person not restored over the deleted row: %+v ok=%v", p, ok)
+	}
+}

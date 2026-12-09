@@ -1,5 +1,16 @@
 # Değişiklik Günlüğü
 
+## 3.0.0 — 2026-12-09
+
+- **Basit | Gelişmiş kip anahtarı** (üst çubuk, klavyeyle kullanılabilir). Gelişmiş, eski arayüzün aynısıdır. **Basit** kip yan menüyü gizleyip (en çok 1560 px genişliğe ölçeklenen) tek ekranlık bir "Pano" gösterir: üstte iki kompakt kart (Durum: adres + ağ paylaşımı anahtarı; API anahtarları: tek satırlık anahtarlar, "+ Yeni anahtar" penceresi), ardından **Kullanım** (sekiz kutu, 30 günlük İstek/Token/Hata grafiği, 12 aylık grafik, bu ay en çok kullanılan 6 model, sağlayıcılar ve anahtar başına bugünkü kullanım sıralamaları, son 8 istek tablosu; sıralamalar istek sayısına göre), dengeli ızgarada **Kotalar** (salt okunur; Command Code canlı verisinin en önemli 5 değeri etiketli, kalanı "Ayrıntı" açılırında; boş "kota girilmedi" kutuları gizli), yan yana sağlayıcılar (aç/kapat, "Anahtar ekle" penceresi: anahtarı kaydeder, sağlayıcıyı açar, bağlantıyı sınar) ve temel ayarlar (kalite kademesi, tema, yedek al, parola değiştir) ve dikkat satırları. Diğer her şey "Gelişmiş'te aç" bağlantılarıyla açılır. Basit ekran canlı yenilenir; açık anahtar, yazılan metin ve açık pencereler bozulmaz.
+- **`ui_mode` ayarı** (`basic|advanced`, `PUT /admin/api/settings`, `GET /admin/api/me`). Varsayılan `basic`; bu alanı taşımayan eski yedekler/yapılandırmalar Basit kipte açılır. Kip yalnız gösterimi değiştirir.
+- **Anahtarlar: duraklat/sürdür ve kalıcı silme ayrıldı.** `disabled` artık "duraklatılmış"tır (`POST /admin/api/people/{id}/enabled`, geri alınabilir); `DELETE /admin/api/people/{id}` gerçek ve kalıcı silmedir. master duraklatılamaz/silinemez (409), yalnız yenilenir. 2.x'te "iptal" edilmiş (revoked) anahtarlar ilk açılışta silinmiş sayılır. Gelişmiş Genel bakış ve Paylaşım listeleri duraklatılmış anahtarları etiketle gösterir, "Sürdür/Duraklat" ve kalıcı "Sil" sunar.
+- **Parola değiştirme** arayüzden (`POST /admin/api/password`): mevcut + yeni (en az 12 karakter); diğer oturumlar kapanır, bu oturum açık kalır.
+- **Varsayılan kalite kademesi** (`PUT /admin/api/routing/default-tier`): yalnız `auto` isteklerinin kademesini değiştirir; kurallara/rotalara dokunmaz.
+- **Paylaşımı kapatma** (`POST /admin/api/sharing/off`).
+- Arayüz: sıralama listeleri (`rankList`) istek sayısına göre sıralanır, uzun model adları kartın dışına taşmaz (tam ad `title`'da); Gelişmiş kota kartında epoch zaman damgaları yerel tarih olarak gösterilir; yanlış parola yanıtı (401) artık oturum düşmesi sayılmaz (`/password`); `keyEye` göz işareti saklı olmayan anahtarlar için açıklama gösterir.
+- Giriş: terminalden kopyalanan parolanın başındaki/sonundaki boşluk ve satır sonu yok sayılır; `--reset-admin` parolayı satır başında tek başına yazar (kopyalarken boşluk gelmez).
+
 ## 2.0.4 — 2026-12-09
 
 - **Master API anahtarı:** tek, kalıcı ve her zaman görülebilen anahtar; uygulama başlarken yoksa oluşturulur. Hızlı paylaşım artık varsayılan olarak master anahtarı kullanır; ayrı anahtar için "API anahtarı üret".

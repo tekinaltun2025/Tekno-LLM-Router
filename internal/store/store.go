@@ -268,6 +268,12 @@ func Open(path string) (*Store, error) {
 	} {
 		_, _ = db.Exec(q)
 	}
+	// 3.0: kişi artık "duraklatılmış" (disabled, geri alınabilir) ve "silinmiş"
+	// (deleted) olarak ayrılır. Sütun yeni eklendiğinde (err == nil) bir kez:
+	// 3.0 öncesinde disabled hep "iptal edilmiş" demekti; bunlar silinmiş sayılır.
+	if _, err := db.Exec(`ALTER TABLE people ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0`); err == nil {
+		_, _ = db.Exec(`UPDATE people SET deleted=1 WHERE disabled=1`)
+	}
 	_ = os.Chmod(path, 0o600)
 	return &Store{db: db}, nil
 }
@@ -801,9 +807,12 @@ type Person struct {
 	ExpiresAt       time.Time `json:"expires_at,omitempty"`
 	RateLimitPerMin int       `json:"rate_limit_per_min"`
 	MaxConcurrency  int       `json:"max_concurrency"`
-	Disabled        bool      `json:"disabled"`
-	CreatedAt       time.Time `json:"created_at"`
-	LastUsed        time.Time `json:"last_used"`
+	// Disabled: duraklatılmış (geri alınabilir). Deleted: silinmiş; her zaman
+	// Disabled de olur, listelerde görünmez, yalnız geçmiş kayıtlar için tutulur.
+	Disabled  bool      `json:"disabled"`
+	Deleted   bool      `json:"deleted"`
+	CreatedAt time.Time `json:"created_at"`
+	LastUsed  time.Time `json:"last_used"`
 }
 
 func (s *Store) CreatePerson(p Person, keyHash string) error {
@@ -837,23 +846,24 @@ func (s *Store) PersonByID(id string) (Person, bool, error) {
 }
 
 const personSelect = `SELECT id,name,kind,key_hash,key_prefix,public_key,allowed_models,daily_usd,monthly_usd,daily_requests,monthly_requests,daily_tokens,monthly_tokens,reset_interval,
- expires_at,rate_limit_per_min,max_concurrency,disabled,created_at,last_used FROM people`
+ expires_at,rate_limit_per_min,max_concurrency,disabled,deleted,created_at,last_used FROM people`
 
-func (s *Store) scanPerson(row *sql.Row) (Person, bool, error) {
+// rowScanner, *sql.Row ve *sql.Rows için ortak Scan arayüzüdür.
+type rowScanner interface{ Scan(dest ...any) error }
+
+func scanPersonRow(row rowScanner) (Person, error) {
 	var p Person
 	var am string
 	var exp, created, used int64
-	var disabled int
+	var disabled, deleted int
 	err := row.Scan(&p.ID, &p.Name, &p.Kind, &p.KeyHash, &p.KeyPrefix, &p.PublicKey, &am, &p.DailyUSD, &p.MonthlyUSD, &p.DailyRequests, &p.MonthlyRequests, &p.DailyTokens, &p.MonthlyTokens,
-		&p.ResetInterval, &exp, &p.RateLimitPerMin, &p.MaxConcurrency, &disabled, &created, &used)
-	if errors.Is(err, sql.ErrNoRows) {
-		return p, false, nil
-	}
+		&p.ResetInterval, &exp, &p.RateLimitPerMin, &p.MaxConcurrency, &disabled, &deleted, &created, &used)
 	if err != nil {
-		return p, false, err
+		return p, err
 	}
 	_ = json.Unmarshal([]byte(am), &p.AllowedModels)
 	p.Disabled = disabled == 1
+	p.Deleted = deleted == 1
 	if exp > 0 {
 		p.ExpiresAt = time.UnixMilli(exp)
 	}
@@ -861,33 +871,32 @@ func (s *Store) scanPerson(row *sql.Row) (Person, bool, error) {
 	if used > 0 {
 		p.LastUsed = time.UnixMilli(used)
 	}
+	return p, nil
+}
+
+func (s *Store) scanPerson(row *sql.Row) (Person, bool, error) {
+	p, err := scanPersonRow(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, false, nil
+	}
+	if err != nil {
+		return p, false, err
+	}
 	return p, true, nil
 }
 
+// ListPeople silinmiş (deleted) kişileri DÖNDÜRMEZ; PersonByID/PersonByKeyHash döndürür.
 func (s *Store) ListPeople() ([]Person, error) {
-	rows, err := s.db.Query(personSelect + ` ORDER BY created_at`)
+	rows, err := s.db.Query(personSelect + ` WHERE deleted = 0 ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Person
 	for rows.Next() {
-		var p Person
-		var am string
-		var exp, created, used int64
-		var disabled int
-		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.KeyHash, &p.KeyPrefix, &p.PublicKey, &am, &p.DailyUSD, &p.MonthlyUSD, &p.DailyRequests, &p.MonthlyRequests, &p.DailyTokens, &p.MonthlyTokens,
-			&p.ResetInterval, &exp, &p.RateLimitPerMin, &p.MaxConcurrency, &disabled, &created, &used); err != nil {
+		p, err := scanPersonRow(rows)
+		if err != nil {
 			return nil, err
-		}
-		_ = json.Unmarshal([]byte(am), &p.AllowedModels)
-		p.Disabled = disabled == 1
-		if exp > 0 {
-			p.ExpiresAt = time.UnixMilli(exp)
-		}
-		p.CreatedAt = time.UnixMilli(created)
-		if used > 0 {
-			p.LastUsed = time.UnixMilli(used)
 		}
 		out = append(out, p)
 	}
@@ -895,9 +904,10 @@ func (s *Store) ListPeople() ([]Person, error) {
 }
 
 func (s *Store) CountPeople(includeDisabled bool) (int, error) {
-	q := `SELECT COUNT(*) FROM people`
+	// Silinmiş kişiler hiçbir durumda sayılmaz.
+	q := `SELECT COUNT(*) FROM people WHERE deleted = 0`
 	if !includeDisabled {
-		q += ` WHERE disabled = 0 AND (expires_at = 0 OR expires_at > ` + fmt.Sprint(nowMS()) + `)`
+		q += ` AND disabled = 0 AND (expires_at = 0 OR expires_at > ` + fmt.Sprint(nowMS()) + `)`
 	}
 	var n int
 	err := s.db.QueryRow(q).Scan(&n)
@@ -971,6 +981,28 @@ func (s *Store) UpdatePeopleLimits(ls []PersonLimits) error {
 
 func (s *Store) DisablePerson(id string, disabled bool) error {
 	_, err := s.db.Exec(`UPDATE people SET disabled=? WHERE id=?`, boolInt(disabled), id)
+	return err
+}
+
+// MarkPersonDeleted kişiyi "silinmiş" yapar (deleted=1, disabled=1). Satır geçmiş
+// istek kayıtlarındaki ad çözümü için tutulur; anahtar özeti kalır ama kimlik
+// doğrulama disabled yüzünden reddeder.
+func (s *Store) MarkPersonDeleted(id string) error {
+	_, err := s.db.Exec(`UPDATE people SET deleted=1, disabled=1 WHERE id=?`, id)
+	return err
+}
+
+// RestorePerson disabled ve deleted bayraklarını temizler (yalnız master'ın
+// yeniden canlandırılması için; kullanıcı arayüzünden silinmiş kişi geri gelmez).
+func (s *Store) RestorePerson(id string) error {
+	_, err := s.db.Exec(`UPDATE people SET deleted=0, disabled=0 WHERE id=?`, id)
+	return err
+}
+
+// PurgeDeletedPerson, aynı kimlik ya da anahtar özetini taşıyan SİLİNMİŞ satırı
+// kalıcı siler (yedekten geri yüklemede çakışma olmasın diye).
+func (s *Store) PurgeDeletedPerson(id, keyHash string) error {
+	_, err := s.db.Exec(`DELETE FROM people WHERE deleted=1 AND (id=? OR key_hash=?)`, id, keyHash)
 	return err
 }
 
@@ -1194,6 +1226,24 @@ func (s *Store) SetAdminHash(hash string) error {
 	}
 	// Parola değişince/sıfırlanınca sızmış oturumlar düşsün.
 	if _, err := tx.Exec(`DELETE FROM admin_sessions`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SetAdminHashKeepSession parolayı değiştirir ve keepTokenHash dışındaki TÜM
+// yönetim oturumlarını siler (değiştiren oturum açık kalır).
+func (s *Store) SetAdminHashKeepSession(hash, keepTokenHash string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO admin (id,password_hash,created_at) VALUES (1,?,?)
+ ON CONFLICT(id) DO UPDATE SET password_hash=excluded.password_hash`, hash, nowMS()); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM admin_sessions WHERE token_hash <> ?`, keepTokenHash); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -1575,6 +1625,11 @@ func (s *Store) Meta(key string) (string, bool, error) {
 		return "", false, nil
 	}
 	return v, err == nil, err
+}
+
+func (s *Store) DeleteMeta(key string) error {
+	_, err := s.db.Exec(`DELETE FROM settings_meta WHERE key=?`, key)
+	return err
 }
 
 func (s *Store) SetMeta(key, value string) error {

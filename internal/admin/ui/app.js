@@ -5,7 +5,8 @@ const state = {
   overview: null, providers: [], models: [], routing: null, people: [],
   invites: null, freebies: null, share: null, providerMoreOpen: false,
   providerOpen: {}, addProviderOpen: false, selectedRoute: "", routingAdvancedOpen: false,
-  autoDiscoverTried: new Set(), discoverInfo: {}, providerTreeOpen: {}, checkTimer: null
+  autoDiscoverTried: new Set(), discoverInfo: {}, providerTreeOpen: {}, checkTimer: null,
+  uiMode: "basic", advSection: "overview"
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -84,13 +85,16 @@ async function api(path, method, body) {
   let data = null;
   const txt = await res.text();
   if (txt) { try { data = JSON.parse(txt); } catch (_) { data = { raw: txt }; } }
-  if (res.status === 401 && !path.endsWith("/login")) {
+  // /login ve /password'te 401 "yanlış parola" demektir; oturum düşmesi sayılmaz.
+  if (res.status === 401 && !path.endsWith("/login") && !path.endsWith("/password")) {
     showLogin();
     throw new Error("login required");
   }
   if (!res.ok) {
     const msg = (data && (data.error || data.message)) || res.statusText || t("error_generic");
-    throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+    const err = new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+    err.status = res.status; err.data = data;
+    throw err;
   }
   return data;
 }
@@ -100,6 +104,8 @@ function applyStaticI18n() {
   const lt = document.querySelector("#lang-toggle");
   if (lt) lt.textContent = state.lang === "tr" ? "EN" : "TR";
   document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
+  const ms = document.querySelector("#mode-switch");
+  if (ms) ms.setAttribute("aria-label", t("mode_label"));
 }
 
 function showLogin() {
@@ -127,8 +133,10 @@ async function boot() {
   showApp();
   if (state.me.consent_accepted === false) showConsent();
   if (!state.wired) { setupNav(); state.wired = true; }
+  state.uiMode = state.me.ui_mode === "advanced" ? "advanced" : "basic";
+  applyMode();
   connectEvents();
-  await go(state.section);
+  await go(isBasic() ? "basic" : state.section);
 }
 
 function showConsent() {
@@ -148,6 +156,9 @@ function showConsent() {
 function setupNav() {
   document.querySelectorAll("#nav button").forEach((b) => {
     b.addEventListener("click", () => go(b.dataset.section));
+  });
+  document.querySelectorAll("#mode-switch button").forEach((b) => {
+    b.addEventListener("click", () => setUIMode(b.dataset.mode));
   });
   $("#logout").addEventListener("click", async () => {
     try { await api("/admin/api/logout", "POST", {}); } catch (_) {}
@@ -174,8 +185,12 @@ function setupNav() {
 let navSeq = 0;
 async function go(section, opts) {
   const silent = !!(opts && opts.silent);
+  // Basit kipte tek ekran var: başka bölüme yalnız setUIMode(advanced, hedef) ile geçilir.
+  if (isBasic()) section = "basic";
+  else if (section === "basic") section = state.advSection || "overview";
   navSeq++;
   state.section = section;
+  if (section !== "basic") state.advSection = section;
   document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.section === section));
   const activeBtn = document.querySelector('#nav button.active');
   if (activeBtn && activeBtn.scrollIntoView) activeBtn.scrollIntoView({ inline: "center", block: "nearest" });
@@ -183,7 +198,7 @@ async function go(section, opts) {
     overview: "nav_overview", providers: "nav_providers", routing: "nav_routing",
     requests: "nav_requests", limits: "nav_limits", sharing: "nav_sharing",
     freebies: "nav_freebies", playground: "nav_playground", settings: "nav_settings",
-    themes: "nav_themes"
+    themes: "nav_themes", basic: "b_title"
   };
   $("#section-title").textContent = t(map[section] || "nav_overview");
   const content = $("#content");
@@ -192,7 +207,8 @@ async function go(section, opts) {
     content.appendChild(h("p", { class: "muted", text: t("loading") }));
   }
   try {
-    if (section === "overview") await renderOverview();
+    if (section === "basic") await renderBasic(silent);
+    else if (section === "overview") await renderOverview();
     else if (section === "providers") await renderProviders();
     else if (section === "routing") await renderRouting();
     else if (section === "requests") await renderRequests();
@@ -287,7 +303,8 @@ async function renderOverview() {
   // nereye yazacağını görsün.
   const netURL = urls.public_api || urls.lan_api || "";
   const peopleData = await api("/admin/api/people").catch(() => ({ people: [] }));
-  const appKeys = (peopleData.people || []).filter((p) => p.kind === "app" && !p.disabled)
+  // Duraklatılmış anahtarlar da listelenir (etiket + sürdür düğmesi); silinenler sunucudan zaten gelmez.
+  const appKeys = (peopleData.people || []).filter((p) => p.kind === "app")
     .sort((a, b) => (b.id === "master") - (a.id === "master"));
   const hasMaster = appKeys.some((p) => p.id === "master");
   const usedNames = new Set(appKeys.map((p) => p.name));
@@ -295,12 +312,16 @@ async function renderOverview() {
   while (usedNames.has("API " + nextNumber)) nextNumber += 1;
   const nameInput = h("input", { value: "API " + nextNumber, placeholder: t("api_name_placeholder"), style: "max-width:260px" });
   const apiRows = appKeys.map((p) => h("tr", {},
-    h("td", {}, p.id === "master" ? h("span", {}, p.name + " ", tag(t("master_tag"), "info")) : h("span", { text: p.name })),
-    h("td", {}, keyEye(p.key_prefix, personKeyFetcher(p.id))),
+    h("td", {}, p.id === "master"
+      ? h("span", {}, p.name + " ", tag(t("master_tag"), "info"))
+      : h("span", {}, p.name, p.disabled ? [" ", tag(t("paused"), "warn")] : null)),
+    h("td", {}, keyEye(p.key_prefix, personKeyFetcher(p.id), { stored: p.key_stored })),
     h("td", { text: p.last_used ? when(p.last_used) : "—" }),
     h("td", {}, p.id === "master"
       ? h("button", { class: "ghost small", text: t("reset_key"), onclick: () => resetMaster() })
-      : h("button", { class: "ghost small", style: "color:var(--bad)", text: t("delete"), onclick: () => deleteApiKey(p.id) }))));
+      : h("div", { class: "row" },
+          h("button", { class: "ghost small", text: p.disabled ? t("resume") : t("pause"), onclick: () => pauseKey(p.id, !!p.disabled, "overview") }),
+          h("button", { class: "ghost small", style: "color:var(--bad)", text: t("key_delete"), onclick: () => deleteApiKey(p.id) })))));
   const apiTable = appKeys.length
     ? h("div", { class: "table-wrap", style: "margin-top:8px" }, h("table", {},
         h("thead", {}, h("tr", {}, [t("name"), t("key_prefix"), t("last_used"), ""].map((x) => h("th", { text: x })))),
@@ -341,7 +362,7 @@ async function renderOverview() {
       ov.sharing_error ? h("span", { class: "tag bad", text: t("sharing_failed") }) : null
     ], connBody),
     fold(t("api_keys"), [
-      h("span", { class: "tag " + (appKeys.length ? "info" : ""), text: String(appKeys.length) })
+      h("span", { class: "tag " + (appKeys.some((p) => !p.disabled) ? "info" : ""), text: String(appKeys.filter((p) => !p.disabled).length) })
     ], keysBody));
   const okRate = today.requests ? (today.ok / today.requests * 100).toFixed(1) + "%" : "—";
   const last14 = (ov.daily_series || []).slice(-14);
@@ -488,14 +509,14 @@ function quotaForm(group, existing, list, reload) {
   openModal(existing ? t("quota_edit") : t("quota_add"), body);
 }
 
-function manualMeters(group, data, reload) {
+function manualMeters(group, data, reload, readOnly) {
   const list = data.manual || [];
   const mine = list.filter((x) => x.group === group);
   const nodes = mine.map((q) => {
     const frac = q.limit > 0 ? q.used / q.limit : null;
     const unit = q.unit ? " " + q.unit : "";
     const val = q.limit > 0 ? num(+q.used.toFixed(2)) + " / " + num(+q.limit.toFixed(2)) + unit : num(+q.used.toFixed(2)) + unit;
-    const acts = h("span", { class: "qm-acts" },
+    const acts = readOnly ? null : h("span", { class: "qm-acts" },
       h("button", { class: "ghost small", type: "button", text: t("edit"), onclick: () => quotaForm(group, q, list, reload) }),
       h("button", { class: "ghost small", type: "button", style: "color:var(--bad)", text: t("delete"), onclick: async () => {
         if (!confirm(t("confirm_delete_quota"))) return;
@@ -519,12 +540,60 @@ function quotaPanel(title, tag, children) {
     h("div", { class: "stack" }, children));
 }
 
-// Dış kaynaktan gelen düzleştirilmiş satırlar (şema belgesiz olduğundan olduğu gibi gösterilir).
-function extRows(fields) {
-  const rows = (fields || []).map((f) => h("div", { class: "qx-row" },
-    h("span", { class: "qx-key mono", text: f.key }), h("span", { class: "qx-val", text: f.value })));
-  return h("div", { class: "qx" }, rows);
+// Dış kaynaktan gelen değer: epoch (sn/ms) zaman damgaları yerel tarihe çevrilir; Basit kipte
+// true/false "Evet/Hayır" olur. Başka değer olduğu gibi kalır.
+function fmtExtValue(key, value, basic) {
+  const v = String(value === undefined || value === null ? "" : value);
+  const last = String(key || "").split(".").pop();
+  if (/(At|Date|Time|Until)$/.test(last) && /^\d{10,13}$/.test(v)) {
+    const d = new Date(v.length <= 11 ? Number(v) * 1000 : Number(v));
+    if (!isNaN(d) && d.getFullYear() > 2000) return d.toLocaleString(state.lang === "tr" ? "tr-TR" : "en-US");
+  }
+  if (basic && (v === "true" || v === "false")) return t(v === "true" ? "b_yes" : "b_no");
+  return v;
 }
+
+// Dış kaynaktan gelen düzleştirilmiş satırlar (şema belgesiz olduğundan olduğu gibi gösterilir).
+function extRows(fields, basic) {
+  const rows = (fields || []).map((f) => h("div", { class: "qx-row" },
+    h("span", { class: "qx-key mono", text: f.key, title: f.key }), h("span", { class: "qx-val", text: fmtExtValue(f.key, f.value, basic) })));
+  return h("div", { class: "qx" + (basic ? " b-qx" : "") }, rows);
+}
+
+// Basit kip: dış kaynak değerlerinden en çok 5 yararlı satır (etiketli), kalanı kapalı "Ayrıntı" açılırında.
+// picks: [{label, keys:[...], unit?}] — bilinen alanlar; hiçbiri yoksa ilk 4 alan olduğu gibi gösterilir.
+function extBasic(fields, picks) {
+  fields = fields || [];
+  const by = {};
+  fields.forEach((f) => { by[f.key] = f.value; });
+  const used = new Set();
+  const lines = [];
+  (picks || []).forEach((pk) => {
+    const have = pk.keys.filter((k) => by[k] !== undefined);
+    if (!have.length) return;
+    have.forEach((k) => used.add(k));
+    const val = have.map((k) => {
+      const raw = by[k];
+      return /^-?\d+(\.\d+)?$/.test(raw) && !/^\d{10,13}$/.test(raw) ? num(+Number(raw).toFixed(2)) : fmtExtValue(k, raw, true);
+    }).join(" / ");
+    lines.push([t(pk.label), val + (pk.unit ? " " + t(pk.unit) : "")]);
+  });
+  if (!lines.length) {
+    fields.slice(0, 4).forEach((f) => { used.add(f.key); lines.push([f.key, fmtExtValue(f.key, f.value, true)]); });
+  }
+  const rest = fields.filter((f) => !used.has(f.key));
+  const rows = h("div", { class: "qx b-qx" }, lines.map(([k, v]) => h("div", { class: "qx-row" },
+    h("span", { class: "qx-lbl", text: k, title: k }), h("span", { class: "qx-val", text: v }))));
+  return [rows, rest.length ? h("details", { class: "b-detail" },
+    h("summary", { text: t("b_detail") + " (" + rest.length + ")" }), extRows(rest, true)) : null];
+}
+const CC_PICKS = [
+  { label: "b_q_cc_monthly", keys: ["credits.monthlyCredits"] },
+  { label: "b_q_cc_purchased", keys: ["credits.purchasedCredits"] },
+  { label: "b_q_cc_free", keys: ["credits.freeCredits"] },
+  { label: "b_q_cc_sandbox", keys: ["sandboxMinutes.usedMinutes", "sandboxMinutes.limitMinutes"], unit: "quota_m" },
+  { label: "b_q_cc_reset", keys: ["sandboxMinutes.resetAt"] }
+];
 
 function cmdBlock(cmd) {
   return h("div", { class: "keyrow" }, h("pre", { class: "mono codeblock", style: "flex:1;margin:0", text: cmd }),
@@ -533,23 +602,29 @@ function cmdBlock(cmd) {
     } }));
 }
 
-function bailianBlock(b) {
-  if (b.ok) return [extRows(b.fields), h("p", { class: "hint", text: t("quota_ali_cli_note") })];
-  if (b.state === "login") return [h("p", { class: "hint", text: t("quota_ali_login") }), cmdBlock(b.hint || "bl auth login --console --config token-plan")];
-  if (b.state === "missing") return [h("div", { class: "empty", text: t("quota_ali_missing") }), h("p", { class: "hint", text: t("quota_ali_howto") }), cmdBlock("bl auth login --console --config token-plan")];
+function bailianBlock(b, basic) {
+  if (b.ok) return basic ? extBasic(b.fields, null) : [extRows(b.fields), h("p", { class: "hint", text: t("quota_ali_cli_note") })];
+  if (b.state === "login") return [h("p", { class: "hint", text: t(basic ? "b_q_ali_login" : "quota_ali_login") }), cmdBlock(b.hint || "bl auth login --console --config token-plan")];
+  if (b.state === "missing") return basic
+    ? [h("div", { class: "empty", text: t("quota_ali_missing") }), cmdBlock("bl auth login --console --config token-plan")]
+    : [h("div", { class: "empty", text: t("quota_ali_missing") }), h("p", { class: "hint", text: t("quota_ali_howto") }), cmdBlock("bl auth login --console --config token-plan")];
   return [h("p", { class: "hint bad", text: b.error || t("no_data") })];
 }
 
-async function renderQuotaCard(host) {
+// opts.basic: Basit kip. Elle kota düzenleme/ekleme/silme denetimleri gizlenir; boş paneller çizilmez.
+async function renderQuotaCard(host, opts) {
+  const basic = !!(opts && opts.basic);
   let data;
   const load = async (refresh) => {
     data = await api("/admin/api/quotas" + (refresh ? "?refresh=1" : ""));
     draw();
   };
   const reload = () => load(false);
-  const addBtn = (group, list) => h("button", { class: "ghost small", type: "button", text: "+ " + t("quota_add"), onclick: () => quotaForm(group, null, list, reload) });
+  const addBtn = (group, list) => basic ? null : h("button", { class: "ghost small", type: "button", text: "+ " + t("quota_add"), onclick: () => quotaForm(group, null, list, reload) });
+  const addRow = (btn) => btn ? h("div", { class: "row" }, btn) : null;
   const presetBtns = (group, list) => {
     const pre = QUOTA_PRESETS[group];
+    if (basic) return null;
     if (!pre || list.some((x) => x.group === group)) return null;
     return h("div", { class: "row" }, h("span", { class: "hint", text: t("quota_preset") }),
       ...Object.keys(pre).map((plan) => h("button", { class: "ghost small", type: "button", text: plan, onclick: async () => {
@@ -565,27 +640,29 @@ async function renderQuotaCard(host) {
       ? (c.windows || []).map((w) => meter(claudeLabels[w.key] || w.key, w.utilization / 100, "%" + Math.round(w.utilization), resetIn(w.resets_at)))
       : [h("div", { class: "empty", text: c.error || t("no_data") })];
     const claudeTag = c.plan ? h("span", { class: "tag info", text: c.plan }) : null;
-    const cc = manualMeters("commandcode", data, reload);
-    const ali = manualMeters("alibaba", data, reload);
-    const oth = manualMeters("other", data, reload);
+    const cc = manualMeters("commandcode", data, reload, basic);
+    const ali = manualMeters("alibaba", data, reload, basic);
+    const oth = manualMeters("other", data, reload, basic);
     const isCC = (r) => /command\s*code|commandcode/i.test(r.name + " " + r.id) && r.kind !== "claudecode";
     const isAli = (r) => r.id === "dashscope" || r.kind === "dashscope";
-    const grid = h("div", { class: "grid two qgrid" },
-      quotaPanel(t("quota_claude"), claudeTag, [...claudeBody, h("p", { class: "hint", text: t("quota_claude_note") })]),
-      quotaPanel("Command Code", null, [
-        ...(data.commandcode && data.commandcode.ok ? [h("div", { class: "hint", text: t("quota_cc_live") }), extRows(data.commandcode.fields)]
+    const ccLive = !!(data.commandcode && data.commandcode.ok);
+    const grid = h("div", { class: basic ? "b-qgrid" : "grid two qgrid" },
+      quotaPanel(t("quota_claude"), claudeTag, [...claudeBody, h("p", { class: "hint", text: t(basic ? "b_q_claude_note" : "quota_claude_note") })]),
+      // Basit kipte veri olmayan paneller (Command Code, "diğer") çizilmez; boş "kota girilmedi" kutusu da çizilmez.
+      basic && !ccLive && !cc.length ? null : quotaPanel("Command Code", null, [
+        ...(ccLive ? (basic ? extBasic(data.commandcode.fields, CC_PICKS) : [h("div", { class: "hint", text: t("quota_cc_live") }), extRows(data.commandcode.fields)])
           : data.commandcode && data.commandcode.state === "error" ? [h("p", { class: "hint bad", text: data.commandcode.error })] : []),
-        ...(cc.length ? cc : [h("div", { class: "empty", text: t("quota_manual_empty") })]),
-        presetBtns("commandcode", list), measuredLine(data, isCC), h("div", { class: "row" }, addBtn("commandcode", list)),
-        h("p", { class: "hint", text: t("quota_cc_note") })]),
+        ...(cc.length ? cc : basic ? [] : [h("div", { class: "empty", text: t("quota_manual_empty") })]),
+        presetBtns("commandcode", list), measuredLine(data, isCC), addRow(addBtn("commandcode", list)),
+        basic && ccLive ? null : h("p", { class: "hint", text: t(basic ? "b_q_cc_note" : "quota_cc_note") })]),
       quotaPanel("Alibaba Cloud", null, [
-        ...bailianBlock(data.bailian || {}),
+        ...bailianBlock(data.bailian || {}, basic),
         ...ali,
-        measuredLine(data, isAli), h("div", { class: "row" }, addBtn("alibaba", list)),
-        h("p", { class: "hint", text: t("quota_ali_note") })]),
-      quotaPanel(t("quota_other"), null, [
+        measuredLine(data, isAli), addRow(addBtn("alibaba", list)),
+        h("p", { class: "hint", text: t(basic ? "b_q_ali_note" : "quota_ali_note") })]),
+      basic && !oth.length ? null : quotaPanel(t("quota_other"), null, [
         ...(oth.length ? oth : [h("div", { class: "empty", text: t("quota_other_empty") })]),
-        h("div", { class: "row" }, addBtn("other", list))]));
+        addRow(addBtn("other", list))]));
     host.replaceChildren(
       h("div", { class: "row between" },
         h("h3", { text: t("quota_title") }),
@@ -597,24 +674,38 @@ async function renderQuotaCard(host) {
 
 
 // Göz işareti: anahtarın tamamını gösterir/gizler. fetchKey() {api_key} döndürür.
-function keyEye(prefix, fetchKey) {
+// opts (isteğe bağlı): {stored:false} tam anahtar saklı değil (yalnız ön ek + açıklama),
+// {initial:"anahtar"} açık başlatır, {onChange(anahtar|null)} açma/kapama bildirimi (yeniden
+// çizimde durumu korumak için), {noCopy:true} kopyala düğmesini gizler.
+function keyEye(prefix, fetchKey, opts) {
+  opts = opts || {};
   const txt = h("span", { class: "mono keytext", text: prefix + "…" });
   let shown = false;
   const btn = h("button", { class: "ghost small eye", type: "button", title: t("show_key"), "aria-label": t("show_key"), text: "👁" });
+  const paint = (key) => {
+    shown = !!key;
+    txt.textContent = key ? key : prefix + "…";
+    btn.textContent = key ? "🙈" : "👁";
+    btn.title = btn["aria-label"] = key ? t("hide_key") : t("show_key");
+    btn.setAttribute("aria-label", btn.title);
+    btn.setAttribute("aria-pressed", key ? "true" : "false");
+  };
+  const failToast = (e) => toast(/key_not_stored/.test(e.message || "") ? t("key_not_stored") : e.message, "bad");
   btn.onclick = async () => {
-    if (shown) { txt.textContent = prefix + "…"; shown = false; btn.textContent = "👁"; btn.title = t("show_key"); return; }
+    if (opts.stored === false) { toast(t("key_not_stored"), "warn"); return; }
+    if (shown) { paint(null); if (opts.onChange) opts.onChange(null); return; }
     try {
       const r = await fetchKey();
-      txt.textContent = r.api_key; shown = true; btn.textContent = "🙈"; btn.title = t("hide_key");
-    } catch (e) {
-      toast(/key_not_stored/.test(e.message || "") ? t("key_not_stored") : e.message, "bad");
-    }
+      paint(r.api_key);
+      if (opts.onChange) opts.onChange(r.api_key);
+    } catch (e) { failToast(e); }
   };
+  if (opts.initial) paint(opts.initial);
   const copy = h("button", { class: "ghost small", type: "button", text: t("copy"), onclick: async () => {
     try { const r = await fetchKey(); await navigator.clipboard.writeText(r.api_key); toast(t("copied"), "ok"); }
-    catch (e) { toast(/key_not_stored/.test(e.message || "") ? t("key_not_stored") : e.message, "bad"); }
+    catch (e) { failToast(e); }
   }});
-  return h("div", { class: "keyrow", style: "gap:6px;flex-wrap:wrap" }, txt, btn, copy);
+  return h("div", { class: "keyrow", style: "gap:6px;flex-wrap:wrap" }, txt, btn, opts.noCopy || opts.stored === false ? null : copy);
 }
 const personKeyFetcher = (id) => () => api("/admin/api/people/" + encodeURIComponent(id) + "/reveal-key", "POST", {});
 
@@ -623,8 +714,23 @@ async function deleteApiKey(id) {
   try {
     await api("/admin/api/people/" + encodeURIComponent(id), "DELETE");
     toast(t("ok"), "ok");
-    await go("overview");
+    await reloadView("overview");
   } catch (e) { toast(e.message, "bad"); }
+}
+
+// Anahtarı duraklatır/sürdürür (geri alınabilir). Silmeden farklı olarak anahtar kalır.
+async function pauseKey(id, enabled, section) {
+  try {
+    const r = await api("/admin/api/people/" + encodeURIComponent(id) + "/enabled", "POST", { enabled });
+    if (r && r.warning) toast(r.warning, "bad"); else toast(t("ok"), "ok");
+    await reloadView(section || "overview");
+  } catch (e) { toast(e.message, "bad"); await reloadView(section || "overview").catch(() => {}); }
+}
+
+// Bir değişiklikten sonra görünümü tazeler: Basit kipte yerinde (açık anahtarlar bozulmaz), Gelişmişte bölümü yeniden çizer.
+async function reloadView(section) {
+  if (isBasic()) return refreshBasic();
+  return go(section);
 }
 
 async function resetMaster() {
@@ -632,7 +738,7 @@ async function resetMaster() {
   try {
     const r = await api("/admin/api/master-key/reset", "POST", {});
     openModal(t("master_key"), keyReveal(r.api_key));
-    await go("overview");
+    await reloadView("overview");
   } catch (e) { toast(e.message, "bad"); }
 }
 
@@ -653,7 +759,7 @@ async function quickShare(name, makeNew) {
         class: "mono codeblock",
         text: `curl ${r.base_url}/chat/completions \\\n  -H "Authorization: Bearer ${r.api_key}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"auto","messages":[{"role":"user","content":"Merhaba"}]}'`
       })));
-    await go("overview");
+    await reloadView("overview");
   } catch (e) { toast(e.message, "bad"); }
 }
 
@@ -807,9 +913,11 @@ function areaChart({ data, height = 190, fmt = num0, unit = "" }) {
 }
 
 // Sekmeli grafik kartı: istek / token / hata arasında geçiş (aynı eksen, tek seri).
-function seriesCard(title, hint, series, label) {
+// opts (isteğe bağlı): {kind: açılışta seçili sekme, onKind(k): sekme değişince çağrılır} — Basit ekran
+// kartı yeniden kurulduğunda seçili sekmenin korunması için.
+function seriesCard(title, hint, series, label, opts) {
   const kinds = [["requests", t("requests"), num0], ["tokens", t("tokens"), num0], ["errors", t("error"), num0]];
-  let cur = "requests";
+  let cur = opts && kinds.some((k) => k[0] === opts.kind) ? opts.kind : "requests";
   const holder = h("div", {});
   const tabs = h("div", { class: "seg", role: "tablist" });
   const draw = () => {
@@ -820,7 +928,7 @@ function seriesCard(title, hint, series, label) {
     [...tabs.children].forEach((b) => b.setAttribute("aria-selected", b.dataset.k === cur ? "true" : "false"));
   };
   kinds.forEach(([k, name]) => tabs.appendChild(h("button", { type: "button", class: "seg-btn ghost small", role: "tab", "data-k": k, text: name,
-    onclick: () => { cur = k; draw(); } })));
+    onclick: () => { cur = k; draw(); if (opts && opts.onKind) opts.onKind(k); } })));
   draw();
   return h("div", { class: "card chart-card" },
     h("div", { class: "row between" }, h("h3", { text: title }), tabs),
@@ -829,17 +937,20 @@ function seriesCard(title, hint, series, label) {
 
 // Yatay çubuk listesi: en çok kullanılan N öğe.
 function rankList(rows, { total, fmt = num0, limit = 10 }) {
-  const items = (rows || []).slice(0, limit);
+  // İstek sayısına göre çoktan aza (eşitlikte gelen sıra korunur).
+  const items = (rows || []).map((r, i) => [r, i]).sort((a, b) => (Number(b[0].value) || 0) - (Number(a[0].value) || 0) || a[1] - b[1])
+    .map((x) => x[0]).slice(0, limit);
   if (!items.length) return h("div", { class: "empty", text: t("no_data") });
   const top = Math.max(1, ...items.map((r) => Number(r.value) || 0));
   const max = total || items.reduce((a, r) => a + (Number(r.value) || 0), 0) || 1;
   return h("div", { class: "rank" }, ...items.map((r, i) => {
     const v = Number(r.value) || 0;
     const share = (v / max) * 100;
+    const name = (i + 1) + ". " + r.label;
     return h("div", { class: "rank-row" },
       h("div", { class: "rank-head" },
-        h("span", { class: "rank-name", text: (i + 1) + ". " + r.label }),
-        h("span", { class: "rank-val", text: fmt(v) + " · " + share.toFixed(share < 10 ? 1 : 0) + "%" })),
+        h("span", { class: "rank-name", text: name, title: name }),
+        h("span", { class: "rank-val", text: fmt(v) + " · " + share.toFixed(share < 10 ? 1 : 0) + "%" + (r.extra ? " · " + r.extra : "") })),
       h("div", { class: "rank-track" },
         h("div", { class: "rank-fill", style: "width:" + Math.max(1, (v / top) * 100).toFixed(1) + "%" })));
   }));
@@ -1960,16 +2071,18 @@ async function renderSharing() {
   const people = await api("/admin/api/people");
   state.people = people.people || [];
   const prow = state.people.map((p) => h("tr", {},
-    h("td", { text: p.name }), h("td", { text: p.kind }), h("td", {}, keyEye(p.key_prefix, personKeyFetcher(p.id))),
+    h("td", { text: p.name }), h("td", { text: p.kind }), h("td", {}, keyEye(p.key_prefix, personKeyFetcher(p.id), { stored: p.key_stored })),
     h("td", { text: (p.allowed_models || []).join(", ") || "all" }),
     h("td", { text: num0(p.usage?.requests_day) + " / " + (p.daily_requests ? num(p.daily_requests) : "∞") }),
     h("td", { text: num0(p.usage?.tokens_day) + " / " + (p.daily_tokens ? num(p.daily_tokens) : "∞") }),
-    h("td", {}, p.disabled ? tag(t("disabled"), "bad") : hasTime(p.expires_at) && new Date(p.expires_at) < new Date() ? tag("expired", "bad") : tag(t("enabled"), "ok")),
+    h("td", {}, p.disabled ? tag(t("paused"), "warn") : hasTime(p.expires_at) && new Date(p.expires_at) < new Date() ? tag(t("expired"), "bad") : tag(t("enabled"), "ok")),
     h("td", { text: p.rate_limit_per_min ? num(p.rate_limit_per_min) : "—" }), h("td", { text: p.last_used ? when(p.last_used) : "—" }),
     h("td", {}, h("div", { class: "row" },
       h("button", { class: "ghost small", text: t("invite"), onclick: () => createInvite(p.id) }),
-      h("button", { class: "ghost small", text: t("reset_key"), onclick: () => resetKey(p.id) }),
-      h("button", { class: "danger small", text: t("revoke"), onclick: () => revokePerson(p.id) })))));
+      h("button", { class: "ghost small", text: t("reset_key"), onclick: () => p.id === "master" ? resetMaster() : resetKey(p.id) }),
+      // master duraklatılamaz ve silinemez; yalnız yenilenir.
+      p.id === "master" ? null : h("button", { class: "ghost small", text: p.disabled ? t("resume") : t("pause"), onclick: () => pauseKey(p.id, !!p.disabled, "sharing") }),
+      p.id === "master" ? null : h("button", { class: "danger small", text: t("key_delete"), onclick: () => revokePerson(p.id) })))));
   const peopleTable = state.people.length ? h("div", { class: "table-wrap" }, h("table", {},
     h("thead", {}, h("tr", {}, [t("name"), t("kind"), t("key_prefix"), t("allowed_models"), t("request_limit"), t("token_limit"), t("status"), t("rate_limit"), t("last_used"), ""].map((x) => h("th", { text: x })))),
     h("tbody", {}, prow))) : h("div", { class: "empty", text: t("no_people") });
@@ -2016,8 +2129,9 @@ async function renderSharing() {
   );
 }
 
+// Kalıcı silme (geri alınamaz). Geçici durdurmak için pauseKey kullanılır.
 async function revokePerson(id) {
-  if (!confirm(t("revoke") + "?")) return;
+  if (!confirm(t("confirm_delete_api"))) return;
   try { await api("/admin/api/people/" + encodeURIComponent(id), "DELETE"); await go("sharing"); }
   catch (e) { toast(e.message, "bad"); }
 }
@@ -2299,6 +2413,36 @@ async function renderPlayground() {
 
 // --- settings ------------------------------------------------------------
 
+// Temayı uygular ve sunucuya kaydeder; kayıt olmazsa önceki temaya döner. Başarıyı döner.
+// (Temalar sayfası ve Basit kipin tema seçicisi ortak kullanır.)
+async function saveTheme(id) {
+  const T = window.LLMRTheme;
+  if (!T) return false;
+  const prev = T.get();
+  if (id === prev) return true;
+  T.set(id);
+  try {
+    await api("/admin/api/settings", "PUT", { theme: id });
+    if (state.me) state.me.theme = id;
+    toast(t("theme_applied"), "ok");
+    return true;
+  } catch (e) {
+    T.set(prev);
+    if (e.message !== "login required") toast(t("theme_save_failed") + " " + e.message, "bad");
+    return false;
+  }
+}
+
+// Yapılandırma yedeğini indirir (sağlayıcı ve uygulama anahtarlarını içerir).
+function downloadBackup() {
+  const a = document.createElement("a");
+  a.href = "/admin/api/config/export";
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
 // Tema seçimi: üç kart; seçim anında uygulanır, sunucuya kaydedilir.
 function renderThemes() {
   const T = window.LLMRTheme;
@@ -2314,17 +2458,8 @@ function renderThemes() {
     if (!T) return;
     const prev = T.get();
     if (id === prev) return;
-    T.set(id);
-    mark(id);
-    try {
-      await api("/admin/api/settings", "PUT", { theme: id });
-      if (state.me) state.me.theme = id;
-      toast(t("theme_applied"), "ok");
-    } catch (e) {
-      T.set(prev);
-      mark(prev);
-      if (e.message !== "login required") toast(t("theme_save_failed") + " " + e.message, "bad");
-    }
+    const ok = await saveTheme(id);
+    mark(ok ? id : prev);
   };
   const thumb = (id) => h("span", { class: "theme-thumb theme-thumb--" + id, "aria-hidden": "true" },
     h("span", { class: "tt-side" }, [0, 1, 2, 3].map((i) => h("span", { class: "tt-st" + (i === 1 ? " on" : "") }))),
@@ -2380,14 +2515,7 @@ async function renderSettings() {
   const importMode = selectEl("", [["replace", t("import_replace")], ["merge", t("import_merge")]], "replace");
   importMode.style.maxWidth = "320px";
   const cfgFile = h("input", { type: "file", accept: ".json,application/json" });
-  const doExport = () => {
-    const a = document.createElement("a");
-    a.href = "/admin/api/config/export";
-    a.download = "";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  };
+  const doExport = downloadBackup;
   const doImport = async () => {
     const f = cfgFile.files && cfgFile.files[0];
     if (!f) { toast(t("import_pick_file"), "bad"); return; }
@@ -2483,7 +2611,9 @@ function closeModal() { const x = $("#modal-backdrop"); if (x) x.remove(); }
 
 let refreshTimer = null;
 // Canlı yenileme: kullanıcı bir alana yazıyorsa ya da seçim yapıyorsa dokunma; içeriği silmeden çiz.
+// Basit kipte tüm ekran silinip yeniden çizilmez: refreshBasic yalnız değişen kartları yerinde günceller.
 function quietRefresh() {
+  if (state.section === "basic") { refreshBasic(); return; }
   if (state.section !== "overview" && state.section !== "requests") return;
   const a = document.activeElement;
   if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && $("#content").contains(a)) return;
@@ -2500,7 +2630,7 @@ function connectEvents() {
       refreshTimer = setTimeout(() => quietRefresh(), 800);
     });
     es.addEventListener("health", () => {
-      if (state.section === "overview") quietRefresh();
+      if (state.section === "overview" || state.section === "basic") quietRefresh();
     });
     es.onerror = () => { /* EventSource reconnects by itself */ };
   } catch (_) {}

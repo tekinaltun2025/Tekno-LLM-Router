@@ -4,7 +4,7 @@
 > yönetim ekranı, adlandırılmış yönlendirme grupları, gerçek maliyet takibi ve
 > katı limit denetimi.
 
-**English documentation: [README.md](README.md)** · **Sürüm: `2.0.4`**
+**English documentation: [README.md](README.md)** · **Sürüm: `3.0.0`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -22,6 +22,7 @@
 - [Model kontrolü ve maliyet araştırması](#model-kontrolü-ve-maliyet-araştırması)
 - [İstemciler `/v1/models` listesinde ne görür](#istemciler-v1models-listesinde-ne-görür)
 - [İstemci bağlantısı](#istemci-bağlantısı)
+- [Basit ve Gelişmiş kip](#basit-ve-gelişmiş-kip)
 - [Diğer bilgisayarlara paylaşım](#diğer-bilgisayarlara-paylaşım)
 - [Limitler](#limitler)
 - [Yedekleme: dışa ve içe aktarma](#yedekleme-dışa-ve-içe-aktarma)
@@ -150,7 +151,7 @@ llm-router
 ### İlk çalıştırma çıktısı
 
 ```
-Tekno LLM Router 2.0.4
+Tekno LLM Router 3.0.0
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
   Config : /home/kullanici/.config/llm-router/config.json
@@ -390,6 +391,17 @@ curl http://127.0.0.1:8787/v1/chat/completions \
 `X-LLM-Attempts` · `X-LLM-Cache` · `X-LLM-Warning-B64`
 
 ---
+
+## Basit ve Gelişmiş kip
+
+Yönetim ekranının üst çubuğunda **Basit | Gelişmiş** anahtarı vardır. Seçim sunucuda saklanır (`ui_mode`); böylece her tarayıcıda aynı kipte açılırsınız. Yeni kurulum ve bu ayarı taşımayan eski yedekler **Basit** kipte açılır.
+
+- **Basit** kip yan menüyü gizler ve tek bir pano gösterir: durum ve API adresi, ağ paylaşımı aç/kapat, API anahtarları (göster, kopyala, duraklat, sil, yeni oluştur), bugün ve bu ayın kullanımı ile 14 günlük grafik, kotalar, sağlayıcılar (aç/kapat ve "Anahtar ekle") ve birkaç temel ayar (`auto` istekleri için varsayılan kalite, tema, yedek indirme, parola değiştirme). Gerisi "Gelişmiş'te aç" ile tek tık uzaklıktadır.
+- **Gelişmiş** kip, on bölümün tamamını (sağlayıcılar, yönlendirme tablosu, istek akışı, limitler, paylaşım, ...) içeren tam arayüzdür.
+
+Kip yalnız neyin gösterileceğini değiştirir; yapılandırmanızı asla değiştirmez ya da sıfırlamaz.
+
+API anahtarları **duraklatılabilir** (geri alınabilir, anahtar listede kalır) ya da **silinebilir** (kalıcı). Master anahtar yalnız yenilenir.
 
 ## Diğer bilgisayarlara paylaşım
 

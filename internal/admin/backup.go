@@ -153,7 +153,7 @@ func (s *Server) importConfig(w http.ResponseWriter, r *http.Request, sc session
 				if p.KeyHash == "" || p.Disabled || (!p.ExpiresAt.IsZero() && p.ExpiresAt.Before(time.Now())) {
 					continue
 				}
-				if _, exists, _ := s.App.Store.PersonByID(p.ID); !exists {
+				if ex, exists, _ := s.App.Store.PersonByID(p.ID); !exists || ex.Deleted {
 					active++
 				}
 			}
@@ -218,13 +218,16 @@ func (s *Server) importConfig(w http.ResponseWriter, r *http.Request, sc session
 			continue
 		}
 		// Mevcut kişiye dokunulmaz: ne anahtarı ne alanları ne de iptal durumu değişir.
-		if _, exists, err := s.App.Store.PersonByID(p.ID); err != nil {
+		if ex, exists, err := s.App.Store.PersonByID(p.ID); err != nil {
 			warnings = append(warnings, "kişi okunamadı: "+p.ID+": "+err.Error())
 			continue
-		} else if exists {
+		} else if exists && !ex.Deleted {
 			skippedPeople++
 			continue
 		}
+		// Yedekteki kişi hiçbir zaman "silinmiş" değildir: aynı kimlik/özetle silinmiş
+		// satır varsa kalıcı silinip yedekteki kayıt geri yüklenir.
+		_ = s.App.Store.PurgeDeletedPerson(p.ID, p.KeyHash)
 		if err := s.App.Store.CreatePerson(storePersonFromBackup(p), p.KeyHash); err != nil {
 			warnings = append(warnings, "kişi eklenemedi: "+p.ID+": "+err.Error())
 			continue

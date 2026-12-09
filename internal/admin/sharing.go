@@ -91,10 +91,13 @@ func (s *Server) getPeople(w http.ResponseWriter, r *http.Request, sc sessionCtx
 	type pv struct {
 		store.Person
 		Usage interface{} `json:"usage"`
+		// KeyStored: tam anahtar /reveal-key ile gösterilebilir mi.
+		KeyStored bool `json:"key_stored"`
 	}
 	var out []pv
 	for _, p := range people {
-		out = append(out, pv{Person: p, Usage: s.App.Limits.PersonUsage(p.ID)})
+		_, stored := s.storedKey(p.ID)
+		out = append(out, pv{Person: p, Usage: s.App.Limits.PersonUsage(p.ID), KeyStored: stored})
 	}
 	WriteJSON(w, 200, map[string]any{"people": out})
 }
@@ -195,7 +198,7 @@ func (s *Server) putPerson(w http.ResponseWriter, r *http.Request, sc sessionCtx
 		WriteJSON(w, 500, map[string]any{"error": err.Error()})
 		return
 	}
-	if !ok {
+	if !ok || old.Deleted {
 		WriteJSON(w, 404, map[string]any{"error": "person not found"})
 		return
 	}
@@ -260,31 +263,32 @@ func (s *Server) putPerson(w http.ResponseWriter, r *http.Request, sc sessionCtx
 	WriteJSON(w, 200, map[string]any{"ok": true})
 }
 
+// DELETE /admin/api/people/{id} — kişiyi siler: deleted=1 (+disabled=1) işaretlenir
+// ve saklı tam anahtar kaldırılır. Geri alınamaz (duraklatma için /enabled).
+// master silinemez (yalnız sıfırlanabilir).
 func (s *Server) deletePerson(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	id := r.PathValue("id")
-	if _, ok, err := s.App.Store.PersonByID(id); err != nil {
+	person, ok, err := s.App.Store.PersonByID(id)
+	if err != nil {
 		WriteJSON(w, 500, map[string]any{"error": err.Error()})
 		return
-	} else if !ok {
+	} else if !ok || person.Deleted {
 		WriteJSON(w, 404, map[string]any{"error": "person not found"})
 		return
 	}
-	if err := s.App.Store.DisablePerson(id, true); err != nil {
+	if id == masterKeyID {
+		WriteJSON(w, 409, map[string]any{"error": "the master key cannot be deleted; it can only be reset"})
+		return
+	}
+	if err := s.App.Store.MarkPersonDeleted(id); err != nil {
 		WriteJSON(w, 500, map[string]any{"error": err.Error()})
 		return
 	}
-	s.App.Store.Audit("admin", "person_revoke", "id="+id)
+	_ = s.App.Store.DeleteMeta(personKeyMeta(id))
+	s.App.Store.Audit("admin", "person_delete", "id="+id)
 	// H2: son aktif anahtar da silindiyse yerel ağ paylaşımını kapat.
-	warn := ""
-	if active, _ := s.App.Store.CountPeople(false); active == 0 && s.App.Config().Sharing.Mode != "off" {
-		s.App.Share.KillAll()
-		if err := s.App.Update(func(c *config.Config) error { c.Sharing.Mode = "off"; return nil }); err != nil {
-			warn = "sharing could not be switched off in the saved settings: " + err.Error()
-		}
-	}
-	s.App.Share.SetOpen(s.App.Share.Open())
 	out := map[string]any{"ok": true}
-	if warn != "" {
+	if warn := s.shareGuardAfterRemoval(); warn != "" {
 		out["warning"] = warn
 	}
 	WriteJSON(w, 200, out)
@@ -301,8 +305,12 @@ func (s *Server) resetPersonKey(w http.ResponseWriter, r *http.Request, sc sessi
 		WriteJSON(w, 404, map[string]any{"error": "person not found"})
 		return
 	}
+	if person.Deleted {
+		WriteJSON(w, 409, map[string]any{"error": "person is deleted; a deleted person's key cannot be reset"})
+		return
+	}
 	if person.Disabled {
-		WriteJSON(w, 409, map[string]any{"error": "person is revoked; a revoked person's key cannot be reset"})
+		WriteJSON(w, 409, map[string]any{"error": "person is paused; resume it before resetting its key"})
 		return
 	}
 	plain, prefix, err := secure.APIKey()
@@ -349,7 +357,7 @@ func (s *Server) postInvite(w http.ResponseWriter, r *http.Request, sc sessionCt
 		body.TTLMinutes = 1440
 	}
 	if body.PersonID != "" {
-		if _, ok, _ := s.App.Store.PersonByID(body.PersonID); !ok {
+		if pp, ok, _ := s.App.Store.PersonByID(body.PersonID); !ok || pp.Deleted {
 			WriteJSON(w, 400, map[string]any{"error": "person not found"})
 			return
 		}
@@ -415,7 +423,7 @@ func (s *Server) approvePairing(w http.ResponseWriter, r *http.Request, sc sessi
 			return
 		}
 		if person.Disabled {
-			WriteJSON(w, 409, map[string]any{"error": "person is revoked; the device cannot be paired to it"})
+			WriteJSON(w, 409, map[string]any{"error": "person is paused or deleted; the device cannot be paired to it"})
 			return
 		}
 	}

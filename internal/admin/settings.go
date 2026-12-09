@@ -21,6 +21,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, sc sessionC
 	var body struct {
 		Language string          `json:"language"`
 		Theme    string          `json:"theme"`
+		UIMode   string          `json:"ui_mode"`
 		Logging  json.RawMessage `json:"logging"`
 		Features json.RawMessage `json:"features"`
 		Connect  json.RawMessage `json:"connect"`
@@ -52,6 +53,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, sc sessionC
 				return fmt.Errorf("theme must be sinyal, sinyal-gece, prizma or klasik")
 			}
 			c.Theme = body.Theme
+		}
+		if body.UIMode != "" {
+			if !config.ValidUIMode(body.UIMode) {
+				return fmt.Errorf("ui_mode must be basic or advanced")
+			}
+			c.UIMode = body.UIMode
 		}
 		if len(body.Logging) > 0 {
 			if err := overlay(body.Logging, &c.Logging, "logging"); err != nil {

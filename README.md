@@ -4,7 +4,7 @@
 > admin screen, named route groups, real cost tracking and strict limit
 > enforcement.
 
-**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `2.0.4`**
+**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `3.0.0`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -23,6 +23,7 @@
 - [Model check and cost research](#model-check-and-cost-research)
 - [What clients see in `/v1/models`](#what-clients-see-in-v1models)
 - [Connecting clients](#connecting-clients)
+- [Basic and Advanced modes](#basic-and-advanced-modes)
 - [Sharing to other machines](#sharing-to-other-machines)
 - [Limits](#limits)
 - [Backup: export and import](#backup-export-and-import)
@@ -151,7 +152,7 @@ llm-router
 ### First run output
 
 ```
-Tekno LLM Router 2.0.4
+Tekno LLM Router 3.0.0
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
   Config : /home/you/.config/llm-router/config.json
@@ -390,6 +391,17 @@ Send `"stream": true` for Server-Sent Events on all three formats.
 `X-LLM-Attempts` · `X-LLM-Cache` · `X-LLM-Warning-B64`
 
 ---
+
+## Basic and Advanced modes
+
+The admin screen has a **Basic | Advanced** switch in the top bar. The choice is saved on the server (`ui_mode`), so it follows you to every browser; a fresh install and any old backup without the setting open in **Basic**.
+
+- **Basic** hides the sidebar and shows a single dashboard: status and API address, network sharing on/off, API keys (show, copy, pause, delete, create), usage for today and this month with a 14-day chart, quotas, providers (on/off and "Add key"), and a few basic settings (default quality tier for `auto` requests, theme, backup download, change password). Anything else is one click away through "Open in Advanced".
+- **Advanced** is the full interface with all ten sections (providers, routing table, request stream, limits, sharing, ...).
+
+The mode only changes what is shown; it never changes or resets your configuration.
+
+API keys can be **paused** (reversible, the key stays in the list) or **deleted** (permanent). The master key can only be reset.
 
 ## Sharing to other machines
 
