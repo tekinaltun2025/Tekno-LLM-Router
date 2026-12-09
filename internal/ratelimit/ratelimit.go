@@ -21,11 +21,20 @@ type Limiter struct {
 	buckets map[string]*bucket
 	fails   map[string]*failState
 	nonces  map[string]time.Time
-	sems    map[string]chan struct{}
+	sems    map[string]*semState
 }
 
+type semState struct {
+	ch  chan struct{}
+	cap int
+}
+
+// minNonceTTL: imza zaman penceresi (±5 dk = 10 dk) kadar ya da daha uzun
+// tutulmalı; yoksa pencere içinde tekrar oynatma mümkün olur.
+const minNonceTTL = 12 * time.Minute
+
 func New() *Limiter {
-	return &Limiter{buckets: map[string]*bucket{}, fails: map[string]*failState{}, nonces: map[string]time.Time{}, sems: map[string]chan struct{}{}}
+	return &Limiter{buckets: map[string]*bucket{}, fails: map[string]*failState{}, nonces: map[string]time.Time{}, sems: map[string]*semState{}}
 }
 
 // Allow implements a per-key token bucket (requests per minute). A zero or
@@ -62,15 +71,18 @@ func (l *Limiter) Acquire(key string, max int) (func(), bool) {
 		return func() {}, true
 	}
 	l.mu.Lock()
-	sem, ok := l.sems[key]
-	if !ok {
-		sem = make(chan struct{}, max)
-		l.sems[key] = sem
+	st, ok := l.sems[key]
+	if !ok || st.cap != max {
+		// Limit değişti: yeni kanal; eski sahipler kendi kanallarını boşaltır.
+		st = &semState{ch: make(chan struct{}, max), cap: max}
+		l.sems[key] = st
 	}
+	sem := st.ch
 	l.mu.Unlock()
 	select {
 	case sem <- struct{}{}:
-		return func() { <-sem }, true
+		var once sync.Once
+		return func() { once.Do(func() { <-sem }) }, true
 	default:
 		return nil, false
 	}
@@ -112,6 +124,9 @@ func (l *Limiter) Banned(ip string) (bool, time.Duration) {
 
 // AcceptNonce records a signed-request nonce once. Replays return false.
 func (l *Limiter) AcceptNonce(key string, ttl time.Duration) bool {
+	if ttl < minNonceTTL {
+		ttl = minNonceTTL
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
@@ -134,6 +149,11 @@ func (l *Limiter) Cleanup() {
 	for k, f := range l.fails {
 		if f.first.Before(cutoff) && time.Now().After(f.until) {
 			delete(l.fails, k)
+		}
+	}
+	for k, st := range l.sems {
+		if len(st.ch) == 0 {
+			delete(l.sems, k)
 		}
 	}
 	for k, t := range l.nonces {

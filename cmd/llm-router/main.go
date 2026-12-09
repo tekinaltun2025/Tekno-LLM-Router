@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -126,6 +127,9 @@ func ensureAdmin(st *store.Store) (string, bool, error) {
 	}
 	pw := os.Getenv("LLM_ROUTER_ADMIN_PASSWORD")
 	fromEnv := pw != ""
+	if fromEnv && len([]rune(pw)) < 12 {
+		return "", false, errors.New("LLM_ROUTER_ADMIN_PASSWORD en az 12 karakter olmalı")
+	}
 	if pw == "" {
 		pw, err = secure.GeneratePassword()
 		if err != nil {
@@ -174,6 +178,18 @@ func maintenance(app *state.App) {
 	t := time.NewTicker(10 * time.Minute)
 	defer t.Stop()
 	for range t.C {
+		maintenanceOnce(app)
+	}
+}
+
+// maintenanceOnce bir bakım turudur; panik süreci düşürmez, sonraki tur sürer.
+func maintenanceOnce(app *state.App) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Printf("maintenance panic: %v", p)
+		}
+	}()
+	{
 		cfg := app.Config()
 		app.Store.PurgeIdleSessions(time.Duration(cfg.Routing.IdleMinutes) * time.Minute)
 		app.Store.PurgeReservations()

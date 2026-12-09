@@ -58,7 +58,7 @@ func NewBridge(listen string) (*Bridge, error) {
 	if ip == nil || !ip.IsLoopback() {
 		return nil, errors.New("the bridge may only listen on loopback")
 	}
-	client, _ := pinnedClient(st.PinSPKI)
+	client, _ := pinnedStreamClient(st.PinSPKI)
 	return &Bridge{State: st, Private: ed25519.PrivateKey(privRaw), Listen: listen, Client: client}, nil
 }
 

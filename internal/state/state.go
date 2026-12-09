@@ -125,6 +125,7 @@ func (g *ShareGate) KillAll() {
 
 type App struct {
 	mu      sync.RWMutex
+	updMu   sync.Mutex // Update'leri baştan sona serileştirir (geri alma başkasını ezmesin)
 	cfg     *config.Config
 	CfgPath string
 	DataDir string
@@ -170,6 +171,8 @@ func (a *App) Config() *config.Config {
 // Update clones the current config, applies fn, validates and atomically saves
 // it, then swaps the in-memory pointer. The UI never edits a live object.
 func (a *App) Update(fn func(*config.Config) error) error {
+	a.updMu.Lock()
+	defer a.updMu.Unlock()
 	a.mu.Lock()
 	next := a.cfg.Clone()
 	if err := fn(next); err != nil {

@@ -111,14 +111,7 @@ func (p *Proxy) handle(w http.ResponseWriter, r *http.Request, format string, re
 		return
 	}
 	defer release()
-	headers := map[string]string{
-		"X-LLM-Session-Id":         r.Header.Get("X-LLM-Session-Id"),
-		"X-Session-Id":             r.Header.Get("X-Session-Id"),
-		"X-Claude-Code-Session-Id": r.Header.Get("X-Claude-Code-Session-Id"),
-		"X-LLM-Task":               r.Header.Get("X-LLM-Task"),
-		"X-LLM-Tier":               r.Header.Get("X-LLM-Tier"),
-		"X-LLM-Model":              r.Header.Get("X-LLM-Model"),
-	}
+	headers := routingHeaders(r)
 	parsed, err := codec.Parse(format, raw, headers)
 	if err != nil {
 		WriteError(w, format, 400, "invalid_request", err.Error(), 0)
@@ -132,8 +125,7 @@ func (p *Proxy) handle(w http.ResponseWriter, r *http.Request, format string, re
 		WriteError(w, format, 501, "streaming_not_implemented", "streaming translation for this inbound format is not implemented yet; use non-streaming", 0)
 		return
 	}
-	sensitive := strings.EqualFold(r.Header.Get("X-LLM-Sensitive"), "1") ||
-		strings.EqualFold(r.Header.Get("X-LLM-Sensitive"), "true")
+	sensitive := isSensitiveRequest(r)
 	reqID := newRequestID()
 	started := time.Now().UTC()
 
@@ -154,6 +146,24 @@ func (p *Proxy) handle(w http.ResponseWriter, r *http.Request, format string, re
 	p.execute(w, r, parsed, principal, d, model, reqID, started, source)
 }
 
+// routingHeaders, yönlendirmeyi etkileyen istemci başlıklarını toplar
+// (tüm giriş biçimlerinde ortak).
+func routingHeaders(r *http.Request) map[string]string {
+	return map[string]string{
+		"X-LLM-Session-Id":         r.Header.Get("X-LLM-Session-Id"),
+		"X-Session-Id":             r.Header.Get("X-Session-Id"),
+		"X-Claude-Code-Session-Id": r.Header.Get("X-Claude-Code-Session-Id"),
+		"X-LLM-Task":               r.Header.Get("X-LLM-Task"),
+		"X-LLM-Tier":               r.Header.Get("X-LLM-Tier"),
+		"X-LLM-Model":              r.Header.Get("X-LLM-Model"),
+	}
+}
+
+func isSensitiveRequest(r *http.Request) bool {
+	v := r.Header.Get("X-LLM-Sensitive")
+	return strings.EqualFold(v, "1") || strings.EqualFold(v, "true")
+}
+
 func principalKey(p *Principal) string {
 	if p.ID != "" {
 		return p.ID
@@ -168,21 +178,20 @@ func (p *Proxy) plan(parsed *core.ChatRequest, principal *Principal, sensitive b
 		if err := p.App.Limits.CheckPerson(limits.PersonLimits{ID: principal.ID,
 			DailyRequests: principal.Person.DailyRequests, MonthlyRequests: principal.Person.MonthlyRequests,
 			DailyTokens: principal.Person.DailyTokens, MonthlyTokens: principal.Person.MonthlyTokens}, estTokens); err != nil {
-			p.App.Limits.AdjustPerson(principal.ID, estTokens, 0)
+			p.App.Limits.ReleasePerson(principal.ID, estTokens)
 			return nil, core.Model{}, err
 		}
 	}
 	d, err := p.App.Engine.Decide(router.Input{Parsed: parsed, PersonID: principal.ID,
 		AllowModels: principal.Person.AllowedModels, Source: source, Sensitive: sensitive, Guest: principal.ID != ""})
 	if err != nil {
-		if principal.ID != "" {
-			p.App.Limits.AdjustPerson(principal.ID, estTokens, 0)
-		}
+		p.App.Limits.ReleasePerson(principal.ID, estTokens)
 		return nil, core.Model{}, err
 	}
 	d.RequestID = reqID
 	m, ok := cfg.Model(d.ModelID)
 	if !ok {
+		p.App.Limits.ReleasePerson(principal.ID, estTokens)
 		return nil, core.Model{}, fmt.Errorf("selected model %s missing from catalog", d.ModelID)
 	}
 	return d, m, nil
@@ -363,7 +372,7 @@ func (p *Proxy) handleGemini(w http.ResponseWriter, r *http.Request, requireAuth
 		return
 	}
 	defer release()
-	headers := map[string]string{"X-LLM-Session-Id": r.Header.Get("X-LLM-Session-Id"), "X-LLM-Tier": r.Header.Get("X-LLM-Tier")}
+	headers := routingHeaders(r)
 	parsed, err := codec.Parse(core.FormatGemini, raw, headers)
 	if err != nil {
 		WriteError(w, core.FormatGemini, 400, "invalid_request", err.Error(), 0)
@@ -383,7 +392,7 @@ func (p *Proxy) handleGemini(w http.ResponseWriter, r *http.Request, requireAuth
 	}
 	reqID := newRequestID()
 	started := time.Now().UTC()
-	d, m, err := p.plan(parsed, principal, false, reqID, source)
+	d, m, err := p.plan(parsed, principal, isSensitiveRequest(r), reqID, source)
 	if err != nil {
 		p.writePlanError(w, core.FormatGemini, err, reqID)
 		return

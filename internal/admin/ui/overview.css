@@ -97,3 +97,18 @@ details.fold > summary:focus-visible { outline: 2px solid var(--focus, var(--acc
   .route-item .ri-price { font-size: 11px !important; }
   .route-item > :not(.ri-num):not(.ri-grip):not(.ri-name):not(.ri-actions):not(.ri-check) { margin-top: 0 !important; }
 }
+
+/* Model kontrolü kartı */
+.mcheck details { margin-top: 10px; }
+.mcheck summary { cursor: pointer; font-weight: 600; }
+.mc-progress { display: grid; gap: 6px; margin: 10px 0; }
+.mc-bar { height: 8px; border-radius: 99px; background: var(--line, rgb(128 128 128 / .25)); overflow: hidden; }
+.mc-bar i { display: block; height: 100%; background: var(--select, currentColor); transition: width .4s; }
+.mc-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.mc-chip { display: inline-flex; align-items: baseline; gap: 5px; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--line, rgb(128 128 128 / .3)); font-size: 12px; }
+.mc-chip b { font-size: 14px; }
+.mc-chip.bad b { color: var(--bad); } .mc-chip.warn b { color: var(--warn); } .mc-chip.ok b { color: var(--ok); } .mc-chip.info b { color: var(--info, var(--select, inherit)); }
+.mc-changes { display: grid; gap: 4px; max-height: 320px; overflow: auto; margin-top: 6px; }
+.mc-change { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
+.mc-cname { font-weight: 600; }
+.mc-rules { margin: 6px 0 0 18px; padding: 0; display: grid; gap: 4px; }

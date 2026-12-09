@@ -3,6 +3,7 @@ package admin
 import (
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -46,50 +47,10 @@ func (s *Server) putSharing(w http.ResponseWriter, r *http.Request, sc sessionCt
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
-	if sh.Mode != "off" && sh.Mode != "network" && sh.Mode != "internet" {
-		WriteJSON(w, 400, map[string]any{"error": "mode must be off, network or internet"})
+	active, _ := s.App.Store.CountPeople(false)
+	if err := checkSharing(sh, active); err != nil {
+		WriteJSON(w, 400, map[string]any{"error": err.Error()})
 		return
-	}
-	if sh.Mode != "off" {
-		active, _ := s.App.Store.CountPeople(false)
-		if active == 0 {
-			WriteJSON(w, 400, map[string]any{"error": "sharing cannot be enabled without at least one person key (H2)"})
-			return
-		}
-	}
-	if sh.Mode == "network" {
-		if sh.Interface == "" {
-			WriteJSON(w, 400, map[string]any{"error": "network mode needs a network interface"})
-			return
-		}
-		if _, err := net.InterfaceByName(sh.Interface); err != nil {
-			WriteJSON(w, 400, map[string]any{"error": "network interface not found: " + sh.Interface})
-			return
-		}
-	}
-	if sh.Mode == "internet" {
-		if sh.Tunnel.Provider == "none" || sh.Tunnel.Provider == "" {
-			WriteJSON(w, 400, map[string]any{"error": "internet mode needs a tunnel provider (tailscale, cloudflare or custom)"})
-			return
-		}
-		if sh.Tunnel.Provider == "cloudflare" && sh.Tunnel.PublicHost == "" {
-			WriteJSON(w, 400, map[string]any{"error": "cloudflare mode needs a public hostname"})
-			return
-		}
-	}
-	if sh.TLSEnabled {
-		if sh.TLSCertFile == "" || sh.TLSKeyFile == "" {
-			WriteJSON(w, 400, map[string]any{"error": "TLS needs certificate and key files"})
-			return
-		}
-		if _, err := os.Stat(sh.TLSCertFile); err != nil {
-			WriteJSON(w, 400, map[string]any{"error": "certificate file not readable"})
-			return
-		}
-		if _, err := os.Stat(sh.TLSKeyFile); err != nil {
-			WriteJSON(w, 400, map[string]any{"error": "key file not readable"})
-			return
-		}
 	}
 	err := s.App.Update(func(c *config.Config) error {
 		c.Sharing = sh
@@ -109,8 +70,12 @@ func (s *Server) putSharing(w http.ResponseWriter, r *http.Request, sc sessionCt
 }
 
 func (s *Server) killSharing(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
-	s.App.Share.KillAll()
-	_ = s.App.Update(func(c *config.Config) error { c.Sharing.Mode = "off"; return nil })
+	s.App.Share.KillAll() // bağlantılar her durumda kesilir
+	if err := s.App.Update(func(c *config.Config) error { c.Sharing.Mode = "off"; return nil }); err != nil {
+		s.App.Store.Audit("admin", "sharing_kill", "connections cancelled; config not saved: "+err.Error())
+		WriteJSON(w, 500, map[string]any{"error": "connections were cancelled but the setting could not be saved: " + err.Error()})
+		return
+	}
 	s.App.Store.Audit("admin", "sharing_kill", "all connections cancelled")
 	WriteJSON(w, 200, map[string]any{"ok": true, "mode": "off"})
 }
@@ -207,43 +172,86 @@ func (s *Server) createPerson(req personReq) (store.Person, string, error) {
 	return p, plain, nil
 }
 
+// personPatch: putPerson gövdesi. Gövdede olmayan (nil) alanlar mevcut değerde kalır.
+type personPatch struct {
+	Name            *string   `json:"name"`
+	Kind            *string   `json:"kind"`
+	AllowedModels   *[]string `json:"allowed_models"`
+	DailyRequests   *int64    `json:"daily_requests"`
+	MonthlyRequests *int64    `json:"monthly_requests"`
+	DailyTokens     *int64    `json:"daily_tokens"`
+	MonthlyTokens   *int64    `json:"monthly_tokens"`
+	ResetInterval   *string   `json:"reset_interval"`
+	ExpiresInDays   *int      `json:"expires_in_days"`
+	RateLimitPerMin *int      `json:"rate_limit_per_min"`
+	MaxConcurrency  *int      `json:"max_concurrency"`
+}
+
 func (s *Server) putPerson(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	id := r.PathValue("id")
 	old, ok, err := s.App.Store.PersonByID(id)
-	if err != nil || !ok {
+	if err != nil {
+		WriteJSON(w, 500, map[string]any{"error": err.Error()})
+		return
+	}
+	if !ok {
 		WriteJSON(w, 404, map[string]any{"error": "person not found"})
 		return
 	}
-	var req personReq
+	var req personPatch
 	if err := decode(r, &req); err != nil {
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
-	if req.Name == "" {
-		req.Name = old.Name
+	if req.Name != nil && strings.TrimSpace(*req.Name) != "" {
+		old.Name = *req.Name
 	}
-	if err := validatePersonReq(req); err != nil {
+	if req.Kind != nil && *req.Kind != "" {
+		old.Kind = *req.Kind
+	}
+	if req.AllowedModels != nil {
+		old.AllowedModels = *req.AllowedModels
+	}
+	if req.DailyRequests != nil {
+		old.DailyRequests = *req.DailyRequests
+	}
+	if req.MonthlyRequests != nil {
+		old.MonthlyRequests = *req.MonthlyRequests
+	}
+	if req.DailyTokens != nil {
+		old.DailyTokens = *req.DailyTokens
+	}
+	if req.MonthlyTokens != nil {
+		old.MonthlyTokens = *req.MonthlyTokens
+	}
+	if req.ResetInterval != nil {
+		old.ResetInterval = *req.ResetInterval
+	}
+	if req.RateLimitPerMin != nil {
+		old.RateLimitPerMin = *req.RateLimitPerMin
+	}
+	if req.MaxConcurrency != nil {
+		old.MaxConcurrency = *req.MaxConcurrency
+	}
+	days := 0
+	if req.ExpiresInDays != nil {
+		days = *req.ExpiresInDays
+	}
+	if err := validatePersonReq(personReq{Name: old.Name, Kind: old.Kind,
+		DailyRequests: old.DailyRequests, MonthlyRequests: old.MonthlyRequests,
+		DailyTokens: old.DailyTokens, MonthlyTokens: old.MonthlyTokens,
+		RateLimitPerMin: old.RateLimitPerMin, MaxConcurrency: old.MaxConcurrency, ExpiresInDays: days}); err != nil {
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
-	old.Name = req.Name
-	if req.Kind != "" {
-		old.Kind = req.Kind
+	if req.ExpiresInDays != nil { // yalnız açıkça gönderilirse süre değişir (0 = süresiz)
+		if days > 0 {
+			old.ExpiresAt = time.Now().AddDate(0, 0, days)
+		} else {
+			old.ExpiresAt = time.Time{}
+		}
 	}
-	old.AllowedModels = req.AllowedModels
-	old.DailyRequests = req.DailyRequests
-	old.MonthlyRequests = req.MonthlyRequests
-	old.DailyTokens = req.DailyTokens
-	old.MonthlyTokens = req.MonthlyTokens
-	old.ResetInterval = req.ResetInterval
-	old.RateLimitPerMin = req.RateLimitPerMin
-	old.MaxConcurrency = req.MaxConcurrency
-	if req.ExpiresInDays > 0 {
-		old.ExpiresAt = time.Now().AddDate(0, 0, req.ExpiresInDays)
-	} else {
-		old.ExpiresAt = time.Time{}
-	}
-	if err := s.App.Store.UpdatePerson(old); err != nil {
+	if err := s.App.Store.UpdatePersonProfile(old); err != nil {
 		WriteJSON(w, 500, map[string]any{"error": err.Error()})
 		return
 	}
@@ -253,24 +261,47 @@ func (s *Server) putPerson(w http.ResponseWriter, r *http.Request, sc sessionCtx
 
 func (s *Server) deletePerson(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	id := r.PathValue("id")
+	if _, ok, err := s.App.Store.PersonByID(id); err != nil {
+		WriteJSON(w, 500, map[string]any{"error": err.Error()})
+		return
+	} else if !ok {
+		WriteJSON(w, 404, map[string]any{"error": "person not found"})
+		return
+	}
 	if err := s.App.Store.DisablePerson(id, true); err != nil {
 		WriteJSON(w, 500, map[string]any{"error": err.Error()})
 		return
 	}
 	s.App.Store.Audit("admin", "person_revoke", "id="+id)
 	// H2: son aktif anahtar da silindiyse yerel ağ paylaşımını kapat.
+	warn := ""
 	if active, _ := s.App.Store.CountPeople(false); active == 0 && s.App.Config().Sharing.Mode != "off" {
-		_ = s.App.Update(func(c *config.Config) error { c.Sharing.Mode = "off"; return nil })
 		s.App.Share.KillAll()
+		if err := s.App.Update(func(c *config.Config) error { c.Sharing.Mode = "off"; return nil }); err != nil {
+			warn = "sharing could not be switched off in the saved settings: " + err.Error()
+		}
 	}
 	s.App.Share.SetOpen(s.App.Share.Open())
-	WriteJSON(w, 200, map[string]any{"ok": true})
+	out := map[string]any{"ok": true}
+	if warn != "" {
+		out["warning"] = warn
+	}
+	WriteJSON(w, 200, out)
 }
 
 func (s *Server) resetPersonKey(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	id := r.PathValue("id")
-	if _, ok, _ := s.App.Store.PersonByID(id); !ok {
+	person, ok, err := s.App.Store.PersonByID(id)
+	if err != nil {
+		WriteJSON(w, 500, map[string]any{"error": err.Error()})
+		return
+	}
+	if !ok {
 		WriteJSON(w, 404, map[string]any{"error": "person not found"})
+		return
+	}
+	if person.Disabled {
+		WriteJSON(w, 409, map[string]any{"error": "person is revoked; a revoked person's key cannot be reset"})
 		return
 	}
 	plain, prefix, err := secure.APIKey()
@@ -309,8 +340,11 @@ func (s *Server) postInvite(w http.ResponseWriter, r *http.Request, sc sessionCt
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
-	if body.TTLMinutes <= 0 || body.TTLMinutes > 1440 {
+	if body.TTLMinutes <= 0 {
 		body.TTLMinutes = 15
+	}
+	if body.TTLMinutes > 1440 {
+		body.TTLMinutes = 1440
 	}
 	if body.PersonID != "" {
 		if _, ok, _ := s.App.Store.PersonByID(body.PersonID); !ok {
@@ -360,39 +394,53 @@ func (s *Server) approvePairing(w http.ResponseWriter, r *http.Request, sc sessi
 		return
 	}
 	personID := pr.PersonID
+	created := false
 	if personID == "" {
 		p, _, err := s.createPerson(personReq{Name: "device " + firstNonEmpty(pr.DeviceName, pr.ID), RateLimitPerMin: 60, MaxConcurrency: 4})
 		if err != nil {
 			WriteJSON(w, 500, map[string]any{"error": err.Error()})
 			return
 		}
-		personID = p.ID
+		personID, created = p.ID, true
+	} else {
+		person, ok, err := s.App.Store.PersonByID(personID)
+		if err != nil {
+			WriteJSON(w, 500, map[string]any{"error": err.Error()})
+			return
+		}
+		if !ok {
+			WriteJSON(w, 404, map[string]any{"error": "person not found"})
+			return
+		}
+		if person.Disabled {
+			WriteJSON(w, 409, map[string]any{"error": "person is revoked; the device cannot be paired to it"})
+			return
+		}
 	}
-	plain, _, err := secure.APIKey()
+	// Hata olursa bu çağrıda açılan kişi yetim kalmasın.
+	fail := func(code int, err error) {
+		if created {
+			_ = s.App.Store.DeletePerson(personID)
+		}
+		WriteJSON(w, code, map[string]any{"error": err.Error()})
+	}
+	plain, prefix, err := secure.APIKey()
 	if err != nil {
-		WriteJSON(w, 500, map[string]any{"error": "entropy error"})
+		fail(500, fmt.Errorf("entropy error"))
 		return
-	}
-	if err := s.App.Store.ResetPersonKey(personID, hashKey(plain), plain[:12]); err != nil {
-		// Newly created person already has a key hash; update instead.
-		if _, ok, _ := s.App.Store.PersonByID(personID); !ok {
-			WriteJSON(w, 500, map[string]any{"error": err.Error()})
-			return
-		}
-	}
-	if pr.PublicKey != "" {
-		if err := s.App.Store.SetPersonPublicKey(personID, pr.PublicKey); err != nil {
-			WriteJSON(w, 500, map[string]any{"error": err.Error()})
-			return
-		}
 	}
 	ct, err := s.App.Vault.Encrypt(plain)
 	if err != nil {
-		WriteJSON(w, 500, map[string]any{"error": err.Error()})
+		fail(500, err)
 		return
 	}
-	if err := s.App.Store.ApprovePairing(id, personID, ct); err != nil {
-		WriteJSON(w, 500, map[string]any{"error": err.Error()})
+	// Onay + anahtar yazımı tek işlemde: çift onay ikinci kez anahtarı değiştirmez.
+	if err := s.App.Store.ApprovePairingWithKey(id, personID, ct, hashKey(plain), prefix, pr.PublicKey); err != nil {
+		if errors.Is(err, store.ErrPairingNotPending) {
+			fail(409, fmt.Errorf("pairing is already approved or no longer pending"))
+			return
+		}
+		fail(500, err)
 		return
 	}
 	s.App.Store.Audit("admin", "pairing_approve", "id="+id+" person="+personID)

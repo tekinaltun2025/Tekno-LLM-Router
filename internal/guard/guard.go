@@ -149,6 +149,9 @@ var blockedNets = mustCIDRs(
 	"0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4",
 	"100.100.100.200/32", "168.63.129.16/32", // Alibaba / Azure metadata
 	"::1/128", "fe80::/10", "fc00::/7", "ff00::/8", "::/128",
+	// Kıyaslama, IETF protokol ataması, NAT64 ve 6to4: SSRF atlatma yolları.
+	// 100.64.0.0/10 (CGNAT/Tailscale) bilerek serbest.
+	"198.18.0.0/15", "192.0.0.0/24", "64:ff9b::/96", "2002::/16",
 )
 
 func mustCIDRs(cidrs ...string) []*net.IPNet {
@@ -168,7 +171,8 @@ func IsBlockedIP(ip net.IP, allowPrivate bool) bool {
 	}
 	// Metadata addresses are always blocked, even for local providers.
 	if ip.Equal(net.ParseIP("169.254.169.254")) || ip.Equal(net.ParseIP("100.100.100.200")) ||
-		ip.Equal(net.ParseIP("fd00:ec2::254")) || ip.Equal(net.ParseIP("168.63.129.16")) {
+		ip.Equal(net.ParseIP("fd00:ec2::254")) || ip.Equal(net.ParseIP("168.63.129.16")) ||
+		ip.Equal(net.ParseIP("169.254.170.2")) {
 		return true
 	}
 	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
@@ -236,16 +240,18 @@ func ValidateUpstreamURL(raw string, allowPrivate bool) error {
 	if strings.Contains(u.Hostname(), " ") {
 		return errors.New("invalid host")
 	}
-	ips, err := net.LookupIP(u.Hostname())
+	lctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupIPAddr(lctx, u.Hostname())
 	if err != nil {
 		return fmt.Errorf("cannot resolve %s: %w", u.Hostname(), err)
 	}
 	if len(ips) == 0 {
 		return errors.New("host did not resolve")
 	}
-	for _, ip := range ips {
-		if IsBlockedIP(ip, allowPrivate) {
-			return fmt.Errorf("target %s resolves to a blocked address (%s)", u.Hostname(), ip)
+	for _, ipa := range ips {
+		if IsBlockedIP(ipa.IP, allowPrivate) {
+			return fmt.Errorf("target %s resolves to a blocked address (%s)", u.Hostname(), ipa.IP)
 		}
 	}
 	return nil

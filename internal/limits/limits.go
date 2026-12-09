@@ -99,6 +99,51 @@ func (m *Manager) AdjustPerson(personID string, estimated, actual int64) {
 	m.store.IncrQuotaN("person:"+personID, "tokens_month", monthBucket(now), delta)
 }
 
+// ReleasePerson, CheckPerson'ın peşin yaptığı rezervasyonu (1 istek + tahmini
+// token) tümüyle iade eder. Ret/plan hatası gibi isteğin hiç işlenmediği
+// durumlarda kullanılır.
+func (m *Manager) ReleasePerson(personID string, estimatedTokens int64) {
+	if personID == "" {
+		return
+	}
+	if estimatedTokens < 0 {
+		estimatedTokens = 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	m.store.IncrQuotaN("person:"+personID, "requests_day", dayBucket(now), -1)
+	m.store.IncrQuotaN("person:"+personID, "requests_month", monthBucket(now), -1)
+	m.store.IncrQuotaN("person:"+personID, "tokens_day", dayBucket(now), -estimatedTokens)
+	m.store.IncrQuotaN("person:"+personID, "tokens_month", monthBucket(now), -estimatedTokens)
+}
+
+// ReleaseProvider, CheckProvider rezervasyonunu (istek sayaçları dâhil) iade
+// eder; istek sağlayıcıya hiç gönderilmediğinde kullanılır.
+func (m *Manager) ReleaseProvider(p config.Provider, estimatedTokens int64) {
+	rpm, rpd, tpm, tpd, monthly := p.RateLimitRPM, p.RateLimitRPD, p.RateLimitTPM, p.RateLimitTPD, p.MonthlyTokenQuota
+	if rpm == 0 {
+		rpm = p.FreeRPM
+	}
+	if rpd == 0 {
+		rpd = p.FreeRPD
+	}
+	if rpm == 0 && rpd == 0 && tpm == 0 && tpd == 0 && monthly == 0 {
+		return // CheckProvider hiçbir şey saymadı
+	}
+	if estimatedTokens < 0 {
+		estimatedTokens = 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	m.store.IncrQuotaN("provider:"+p.ID, "requests_minute", minuteBucket(now), -1)
+	m.store.IncrQuotaN("provider:"+p.ID, "requests_day", dayBucket(now), -1)
+	m.store.IncrQuotaN("provider:"+p.ID, "tokens_minute", minuteBucket(now), -estimatedTokens)
+	m.store.IncrQuotaN("provider:"+p.ID, "tokens_day", dayBucket(now), -estimatedTokens)
+	m.store.IncrQuotaN("provider:"+p.ID, "tokens_month", monthBucket(now), -estimatedTokens)
+}
+
 // CheckProvider atomically checks configured limits and reserves one request
 // plus estimated tokens. Provider limits are optional; zero means unlimited.
 func (m *Manager) CheckProvider(p config.Provider, estimatedTokens int64) error {

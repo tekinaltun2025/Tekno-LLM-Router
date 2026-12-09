@@ -57,3 +57,17 @@ func TestApplyRollsBackWhenAdminPortBusy(t *testing.T) {
 		t.Fatalf("restored admin listener status = %d", rec.Code)
 	}
 }
+
+func TestFingerprintIncludesCIDRsAndRequireLocal(t *testing.T) {
+	rt := &Runtime{}
+	mk := func(cidr string, local bool) string {
+		g, _ := guard.NewGate([]string{"h"}, nil, []string{cidr}, local)
+		return rt.fingerprint(listenerSpec{name: "x", addr: "a", gate: g})
+	}
+	if mk("10.0.0.0/8", false) == mk("192.168.0.0/16", false) {
+		t.Fatal("CIDR içeriği parmak izine girmiyor")
+	}
+	if mk("10.0.0.0/8", false) == mk("10.0.0.0/8", true) {
+		t.Fatal("RequireLocal parmak izine girmiyor")
+	}
+}

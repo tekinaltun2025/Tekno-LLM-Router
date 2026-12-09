@@ -50,16 +50,23 @@ func (s *Server) quickShare(w http.ResponseWriter, r *http.Request, sc sessionCt
 		return nil
 	})
 	if err != nil {
+		// Paylaşım açılamadı: üretilen anahtar yetim kalmasın (silinir, kimseye gösterilmez).
+		_ = s.App.Store.DeletePerson(p.ID)
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
 	s.App.Share.SetOpen(true)
+	cfgNow := s.App.Config()
+	scheme := "http"
+	if cfgNow.Sharing.TLSEnabled {
+		scheme = "https"
+	}
 	s.App.Store.Audit("admin", "quick_share", "person="+p.ID+" iface="+iface)
 
 	WriteJSON(w, 200, map[string]any{
 		"ok":        true,
 		"api_key":   key,
-		"base_url":  fmt.Sprintf("http://%s:%d/v1", ip, s.App.Config().APIPort),
+		"base_url":  fmt.Sprintf("%s://%s:%d/v1", scheme, ip, cfgNow.APIPort),
 		"interface": iface,
 		"ip":        ip,
 		"person":    p.ID,

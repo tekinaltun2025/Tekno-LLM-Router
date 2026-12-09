@@ -4,9 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/tekinaltun/llm-router/internal/freebie"
 )
+
+// scanMu, ücretli freebie taramasının eşzamanlılığını tek ile sınırlar.
+var scanMu sync.Mutex
 
 func (s *Server) getFreebies(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	cfg := s.App.Config()
@@ -43,6 +47,12 @@ func (s *Server) scanFreebies(w http.ResponseWriter, r *http.Request, sc session
 			"message": "This is the model and estimated cost. Confirm to run the scan."})
 		return
 	}
+	// Aynı anda tek tarama: çift tıklama iki ücretli taramaya dönüşmesin.
+	if !scanMu.TryLock() {
+		WriteJSON(w, 409, map[string]any{"error": "a scan is already running", "estimate": est})
+		return
+	}
+	defer scanMu.Unlock()
 	cands, est, err := scanner.Scan(r.Context(), body.Sources)
 	if err != nil {
 		WriteJSON(w, 502, map[string]any{"error": err.Error(), "estimate": est})
@@ -120,7 +130,10 @@ func (s *Server) blockFreebie(w http.ResponseWriter, r *http.Request, sc session
 		if json.Unmarshal(raw, &c) == nil && c.ID == id {
 			c.Status = "blocked"
 			b, _ := json.Marshal(c)
-			_ = s.App.Store.SaveCandidate(c.ID, string(b), "blocked", c.SourceURL)
+			if err := s.App.Store.SaveCandidate(c.ID, string(b), "blocked", c.SourceURL); err != nil {
+				WriteJSON(w, 500, map[string]any{"error": err.Error()})
+				return
+			}
 			s.App.Store.Audit("admin", "freebie_block", "candidate="+id)
 			WriteJSON(w, 200, map[string]any{"ok": true})
 			return

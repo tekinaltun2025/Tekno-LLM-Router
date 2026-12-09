@@ -87,6 +87,7 @@ func readSSE(r io.Reader, fn func(sseEvent) error) error {
 
 func relaySame(dst io.Writer, src io.Reader, format string, flush func()) (StreamStats, error) {
 	var st StreamStats
+	sawTerminal := false
 	br := bufio.NewReaderSize(src, 64*1024)
 	var pending []string
 	flushPending := func() error {
@@ -109,8 +110,14 @@ func relaySame(dst io.Writer, src io.Reader, format string, flush func()) (Strea
 			trim := strings.TrimRight(line, "\r\n")
 			if strings.HasPrefix(trim, "data:") {
 				payload := strings.TrimSpace(strings.TrimPrefix(trim, "data:"))
+				if payload == "[DONE]" || strings.Contains(payload, `"message_stop"`) {
+					sawTerminal = true
+				}
 				if payload != "" && payload != "[DONE]" {
 					parseSSEUsage(format, []byte(payload), &st)
+					if st.Finish != "" {
+						sawTerminal = true
+					}
 				}
 			}
 			// Flush on event boundaries and periodically for large bodies.
@@ -123,6 +130,10 @@ func relaySame(dst io.Writer, src io.Reader, format string, flush func()) (Strea
 		if err != nil {
 			_ = flushPending()
 			if err == io.EOF {
+				if !sawTerminal && st.Error == "" {
+					// Temiz EOF ama bitiş olayı yok: akış kesilmiş. Gönderilen metin korunur.
+					st.Error = "stream truncated"
+				}
 				return st, nil
 			}
 			return st, err
@@ -262,13 +273,18 @@ func parseSSEUsage(format string, data []byte, st *StreamStats) {
 	}
 }
 
+// writeSSE olayı TEK Write çağrısında yazar (araya başka yazım girmesin).
 func writeSSE(dst io.Writer, name, data string) error {
+	var sb strings.Builder
 	if name != "" {
-		if _, err := fmt.Fprintf(dst, "event: %s\n", name); err != nil {
-			return err
-		}
+		sb.WriteString("event: ")
+		sb.WriteString(name)
+		sb.WriteString("\n")
 	}
-	_, err := fmt.Fprintf(dst, "data: %s\n\n", data)
+	sb.WriteString("data: ")
+	sb.WriteString(data)
+	sb.WriteString("\n\n")
+	_, err := io.WriteString(dst, sb.String())
 	return err
 }
 
@@ -282,8 +298,12 @@ func relayOpenAIToAnthropic(dst io.Writer, src io.Reader, model string, flush fu
 	textIndex := -1
 	thinkingIndex := -1
 	nextIndex := 0
-	toolBlocks := map[int]int{} // OpenAI tool_calls index -> Anthropic block index
+	toolBlocks := map[int]int{} // etkin araç anahtarı -> Anthropic blok indeksi
 	toolOpen := map[int]bool{}
+	toolAlias := map[int]int{}  // sağlayıcının tool_calls indeksi -> etkin anahtar
+	toolIDs := map[int]string{} // etkin anahtar -> çağrı kimliği
+	nextToolKey := 0
+	sawDone := false
 	msgID := "msg_router"
 	currentModel := model
 	stopReason := "end_turn"
@@ -324,6 +344,7 @@ func relayOpenAIToAnthropic(dst io.Writer, src io.Reader, model string, flush fu
 
 	err := readSSE(src, func(e sseEvent) error {
 		if e.Data == "[DONE]" {
+			sawDone = true
 			return nil
 		}
 		var chunk struct {
@@ -407,8 +428,16 @@ func relayOpenAIToAnthropic(dst io.Writer, src io.Reader, model string, flush fu
 			for _, tc := range d.ToolCalls {
 				closeThinking()
 				closeText()
-				idx := tc.Index
-				if _, ok := toolBlocks[idx]; !ok {
+				// İndeks yok/hepsi 0 ise kimlik değişince yeni blok açılır.
+				idx, seen := toolAlias[tc.Index]
+				if seen && tc.ID != "" && toolIDs[idx] != "" && toolIDs[idx] != tc.ID {
+					seen = false
+				}
+				if !seen {
+					idx = nextToolKey
+					nextToolKey++
+					toolAlias[tc.Index] = idx
+					toolIDs[idx] = tc.ID
 					toolBlocks[idx] = nextIndex
 					nextIndex++
 					name := tc.Function.Name
@@ -444,6 +473,12 @@ func relayOpenAIToAnthropic(dst io.Writer, src io.Reader, model string, flush fu
 	if !started {
 		startMsg()
 	}
+	if stopReason == "end_turn" && len(toolBlocks) > 0 {
+		stopReason = "tool_use" // araç çağrısı varken finish_reason "stop" olsa da
+	}
+	if !sawDone && st.Finish == "" && st.Error == "" {
+		st.Error = "stream truncated"
+	}
 	usage := map[string]any{
 		"input_tokens": st.Usage.InputTokens, "output_tokens": st.Usage.OutputTokens,
 		"cache_read_input_tokens": st.Usage.CacheReadTokens, "cache_creation_input_tokens": st.Usage.CacheWriteTokens,
@@ -465,6 +500,7 @@ func relayAnthropicToOpenAI(dst io.Writer, src io.Reader, model string, flush fu
 	openBlock := -1
 	toolIndex := map[int]int{}
 	nextTool := 0
+	sawStop := false
 
 	emit := func(data string) {
 		_ = writeSSE(dst, "", data)
@@ -608,6 +644,7 @@ func relayAnthropicToOpenAI(dst io.Writer, src io.Reader, model string, flush fu
 				}
 			}
 		case "message_stop":
+			sawStop = true
 			roleChunk()
 			emit(fmt.Sprintf(`{"id":%s,"object":"chat.completion.chunk","created":%d,"model":%s,"choices":[{"index":0,"delta":{},"finish_reason":%s}]}`, jsonStr(id), created, jsonStr(currentModel), jsonStr(firstNonEmpty(finish, "stop"))))
 			u := map[string]any{
@@ -628,6 +665,9 @@ func relayAnthropicToOpenAI(dst io.Writer, src io.Reader, model string, flush fu
 	}
 	if !sentRole {
 		roleChunk()
+	}
+	if !sawStop && st.Error == "" {
+		st.Error = "stream truncated"
 	}
 	return st, nil
 }

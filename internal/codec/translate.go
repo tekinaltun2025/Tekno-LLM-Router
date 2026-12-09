@@ -488,7 +488,12 @@ func openAIToAnthropic(r *core.ChatRequest, model string) ([]byte, []string, err
 			out["top_p"] = v
 		}
 		if v, ok := raw["stop"]; ok {
-			out["stop_sequences"] = v
+			var one string
+			if json.Unmarshal(v, &one) == nil {
+				out["stop_sequences"] = []string{one}
+			} else {
+				out["stop_sequences"] = v
+			}
 		}
 		if v, ok := raw["tool_choice"]; ok {
 			out["tool_choice"] = openAIToolChoice(v)
@@ -655,7 +660,7 @@ func responsesToOpenAI(r *core.ChatRequest, model string) ([]byte, []string, err
 			out["stop"] = v
 		}
 		if v, ok := raw["tool_choice"]; ok {
-			out["tool_choice"] = anthropicToolChoice(v)
+			out["tool_choice"] = responsesToolChoice(v)
 		}
 		if v, ok := raw["metadata"]; ok {
 			var md map[string]any
@@ -671,6 +676,32 @@ func responsesToOpenAI(r *core.ChatRequest, model string) ([]byte, []string, err
 		msgs = append(msgs, map[string]any{"role": "system", "content": r.System})
 	}
 	for _, m := range r.Messages {
+		if m.Role == "tool" {
+			var sb strings.Builder
+			for _, c := range m.Content {
+				if c.Type == "tool_result" {
+					sb.WriteString(toolResultText(c.ToolResult))
+				} else if c.Type == "text" {
+					sb.WriteString(c.Text)
+				}
+			}
+			msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": m.ToolCallID, "content": sb.String()})
+			continue
+		}
+		if len(m.ToolCalls) > 0 {
+			msg := map[string]any{"role": "assistant", "content": nil}
+			if t := joinContentText(m.Content); t != "" {
+				msg["content"] = t
+			}
+			calls := make([]any, 0, len(m.ToolCalls))
+			for _, tc := range m.ToolCalls {
+				calls = append(calls, map[string]any{"id": tc.ID, "type": "function",
+					"function": map[string]any{"name": tc.Name, "arguments": jsonString(tc.Arguments)}})
+			}
+			msg["tool_calls"] = calls
+			msgs = append(msgs, msg)
+			continue
+		}
 		msg := map[string]any{"role": m.Role, "content": joinContentText(m.Content)}
 		var imgs []any
 		for _, c := range m.Content {
@@ -751,10 +782,10 @@ func geminiToOpenAI(r *core.ChatRequest, model string) ([]byte, []string, error)
 				}
 				parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": url}})
 			case "tool_use":
-				toolCalls = append(toolCalls, map[string]any{"id": "call_" + c.ToolName, "type": "function",
+				toolCalls = append(toolCalls, map[string]any{"id": firstNonEmpty(c.ToolCallID, "call_"+c.ToolName), "type": "function",
 					"function": map[string]any{"name": c.ToolName, "arguments": jsonString(c.ToolInput)}})
 			case "tool_result":
-				msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": c.ToolCallID, "content": toolResultText(c.ToolResult)})
+				msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": firstNonEmpty(c.ToolCallID, "call_"+c.ToolName), "content": toolResultText(c.ToolResult)})
 			}
 		}
 		if m.Role == "assistant" {
@@ -862,9 +893,11 @@ func openAIResponseToAnthropic(body []byte, model string) ([]byte, error) {
 			blocks = append(blocks, map[string]any{"type": "text", "text": s})
 		}
 		for _, tc := range m.ToolCalls {
-			var input any
-			if err := json.Unmarshal([]byte(tc.Function.Arguments), &input); err != nil {
-				input = map[string]any{"_raw": tc.Function.Arguments}
+			var input any = map[string]any{}
+			if strings.TrimSpace(tc.Function.Arguments) != "" {
+				if err := json.Unmarshal([]byte(tc.Function.Arguments), &input); err != nil {
+					input = map[string]any{"_raw": tc.Function.Arguments}
+				}
 			}
 			blocks = append(blocks, map[string]any{"type": "tool_use", "id": tc.ID, "name": tc.Function.Name, "input": input})
 		}
@@ -881,6 +914,9 @@ func openAIResponseToAnthropic(body []byte, model string) ([]byte, error) {
 			stop = "tool_use"
 		case "content_filter":
 			stop = "refusal"
+		}
+		if stop == "end_turn" && len(in.Choices[0].Message.ToolCalls) > 0 {
+			stop = "tool_use"
 		}
 	}
 	cached := in.Usage.PromptTokensDetails.CachedTokens
@@ -1053,7 +1089,7 @@ func openAIResponseToGemini(body []byte, model string) ([]byte, error) {
 			parts = append(parts, map[string]any{"text": s})
 		}
 		for _, tc := range in.Choices[0].Message.ToolCalls {
-			parts = append(parts, map[string]any{"functionCall": map[string]any{"name": tc.Function.Name, "args": json.RawMessage(tc.Function.Arguments)}})
+			parts = append(parts, map[string]any{"functionCall": map[string]any{"name": tc.Function.Name, "args": geminiArgs(tc.Function.Arguments)}})
 		}
 	}
 	out := map[string]any{
@@ -1062,6 +1098,30 @@ func openAIResponseToGemini(body []byte, model string) ([]byte, error) {
 		"modelVersion":  model,
 	}
 	return json.Marshal(out)
+}
+
+// geminiArgs, boş/geçersiz argüman metnini {} yapar; Marshal hatası olmaz.
+func geminiArgs(s string) json.RawMessage {
+	if strings.TrimSpace(s) == "" || !json.Valid([]byte(s)) {
+		return json.RawMessage(`{}`)
+	}
+	return json.RawMessage(s)
+}
+
+// responsesToolChoice, Responses tool_choice değerini OpenAI chat biçimine
+// bozmadan geçirir; düz {type:function,name} biçimi iç içe forma çevrilir.
+func responsesToolChoice(raw json.RawMessage) any {
+	var v struct {
+		Type     string `json:"type"`
+		Name     string `json:"name"`
+		Function *struct {
+			Name string `json:"name"`
+		} `json:"function"`
+	}
+	if json.Unmarshal(raw, &v) == nil && v.Type == "function" && v.Function == nil && v.Name != "" {
+		return map[string]any{"type": "function", "function": map[string]any{"name": v.Name}}
+	}
+	return raw
 }
 
 // helper used by the pricing estimator

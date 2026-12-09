@@ -92,9 +92,13 @@ func VerifyPassword(encoded, password string) bool {
 	if _, err := fmt.Sscanf(parts[2], "m=%d,t=%d,p=%d", &mem, &timeCost, &threads); err != nil {
 		return false
 	}
+	// Bozuk/kötü niyetli parametreler panik ya da aşırı bellek üretmesin.
+	if timeCost < 1 || timeCost > 64 || threads < 1 || mem < 8*uint32(threads) || mem > 1<<20 {
+		return false
+	}
 	salt, err1 := base64.RawStdEncoding.DecodeString(parts[3])
 	want, err2 := base64.RawStdEncoding.DecodeString(parts[4])
-	if err1 != nil || err2 != nil {
+	if err1 != nil || err2 != nil || len(want) < 16 || len(salt) < 8 {
 		return false
 	}
 	got := argon2.IDKey([]byte(password), salt, timeCost, mem, threads, uint32(len(want)))
@@ -121,6 +125,7 @@ func LoadVault(dir string) (*Vault, bool, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, false, err
 	}
+	chmod(dir, 0o700)
 	path := filepath.Join(dir, "master.key")
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -128,8 +133,31 @@ func LoadVault(dir string) (*Vault, bool, error) {
 		if err != nil {
 			return nil, false, err
 		}
-		if err := os.WriteFile(path, k, 0o600); err != nil {
+		// O_EXCL: yarışta başka bir süreç anahtarı yazdıysa ezme, onu oku.
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			b, err = os.ReadFile(path)
+			if err != nil {
+				return nil, false, err
+			}
+			if len(b) != 32 {
+				return nil, false, errors.New("master.key is corrupt (expected 32 bytes)")
+			}
+			return &Vault{key: b}, false, nil
+		}
+		if err != nil {
 			return nil, false, err
+		}
+		_, werr := f.Write(k)
+		if werr == nil {
+			werr = f.Sync()
+		}
+		if cerr := f.Close(); werr == nil {
+			werr = cerr
+		}
+		if werr != nil {
+			_ = os.Remove(path)
+			return nil, false, werr
 		}
 		chmod(path, 0o600)
 		return &Vault{key: k}, true, nil

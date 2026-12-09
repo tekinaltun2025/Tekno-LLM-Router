@@ -4,10 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"net"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/tekinaltun/llm-router/internal/config"
 	"github.com/tekinaltun/llm-router/internal/core"
@@ -123,7 +127,7 @@ func (e *Engine) Decide(in Input) (*core.Decision, error) {
 		m, ok := cfg.Model(sessions.Model)
 		prov, pok := cfg.Provider(sessions.Provider)
 		if ok && pok && m.Enabled && prov.Enabled && (len(in.AllowModels) == 0 || contains(in.AllowModels, m.ID)) &&
-			e.healthOK(m.ID, now) {
+			e.healthOK(m.ID, now) && e.pinPassesFilters(cfg, in, p, m, sessions.Tier, now) {
 			tier = sessions.Tier
 			task = sessions.Task
 			effort := downshift(sessions.Effort, p.EstTokens, len(p.Tools), p.ImageCount)
@@ -221,6 +225,16 @@ func (e *Engine) Decide(in Input) (*core.Decision, error) {
 		}
 	}
 	return &d, nil
+}
+
+// pinPassesFilters sabitlenmiş modeli sert filtrelerden (yetenek, bağlam,
+// izin/yasak, hassas veri, görsel...) geçirir; geçmezse pin yok sayılır.
+func (e *Engine) pinPassesFilters(cfg *config.Config, in Input, p *core.ChatRequest, m core.Model, tier string, now time.Time) bool {
+	if tier == "" {
+		tier = cfg.Routing.DefaultTier
+	}
+	c, _ := e.filterCandidates(cfg, in, p, config.RouteRule{Primary: m.ID}, tier, now)
+	return len(c) > 0
 }
 
 // decideCustomRoute, kullanıcı tanımlı sıralı model listesini uygular.
@@ -364,6 +378,16 @@ func (e *Engine) filterCandidates(cfg *config.Config, in Input, p *core.ChatRequ
 				continue
 			}
 			if len(in.AllowModels) > 0 && !contains(in.AllowModels, m.ID) {
+				continue
+			}
+			if len(cfg.Routing.AllowModels) > 0 && !contains(cfg.Routing.AllowModels, m.ID) {
+				continue
+			}
+			if contains(cfg.Routing.DenyModels, m.ID) {
+				continue
+			}
+			if cfg.Routing.PriceCeilingPerMTok > 0 &&
+				(m.Price.InputPerMTok > cfg.Routing.PriceCeilingPerMTok || m.Price.OutputPerMTok > cfg.Routing.PriceCeilingPerMTok) {
 				continue
 			}
 			if !capsOK(m, p) || !e.healthOK(m.ID, now) {
@@ -600,8 +624,31 @@ func isLocal(p config.Provider) bool {
 	if p.Kind == "lmstudio" {
 		return true
 	}
-	u := strings.ToLower(p.BaseURL)
-	return strings.Contains(u, "127.0.0.1") || strings.Contains(u, "localhost") || strings.Contains(u, "[::1]")
+	return isLocalURL(p.BaseURL)
+}
+
+// isLocalURL, ana makine adını ayrıştırıp yalnız gerçek yerel/özel ağ
+// adreslerini yerel sayar ("localhost.evil.com" yerel değildir).
+func isLocalURL(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return false
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "http://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	h := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate()
+	}
+	return false
 }
 
 func capsOK(m core.Model, p *core.ChatRequest) bool {
@@ -709,21 +756,24 @@ func detectTask(p *core.ChatRequest) (string, string) {
 	if p.EstTokens > 100_000 {
 		return core.TaskLongContext, "token_count>100k"
 	}
-	text := strings.ToLower(p.System)
+	var sb strings.Builder
+	sb.WriteString(strings.ToLower(p.System))
 	for _, m := range p.Messages {
 		for _, c := range m.Content {
 			if c.Type == "text" {
-				text += " " + strings.ToLower(c.Text)
-				if len(text) > 20000 {
-					break
-				}
+				sb.WriteString(" ")
+				sb.WriteString(strings.ToLower(c.Text))
 			}
 		}
+	}
+	text := sb.String()
+	if r := []rune(text); len(r) > 8000 {
+		text = string(r[len(r)-8000:])
 	}
 	scores := map[string]int{}
 	add := func(task string, words []string, weight int) {
 		for _, w := range words {
-			if strings.Contains(text, w) {
+			if hasWord(text, w) {
 				scores[task] += weight
 			}
 		}
@@ -747,4 +797,36 @@ func detectTask(p *core.ChatRequest) (string, string) {
 		return core.TaskDefault, "capability:vision"
 	}
 	return core.TaskDefault, "default"
+}
+
+// hasWord, w'nin metinde kelime başında geçip geçmediğine bakar ("improve"
+// içindeki "prove" sayılmaz). Kısa (<=5 harf) kelimelerde kelime sonu da aranır.
+func hasWord(text, w string) bool {
+	short := len([]rune(w)) <= 5
+	from := 0
+	for {
+		i := strings.Index(text[from:], w)
+		if i < 0 {
+			return false
+		}
+		i += from
+		end := i + len(w)
+		okStart := true
+		if i > 0 {
+			r, _ := utf8.DecodeLastRuneInString(text[:i])
+			okStart = !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		}
+		okEnd := true
+		if short && end < len(text) {
+			r, _ := utf8.DecodeRuneInString(text[end:])
+			okEnd = !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		}
+		if okStart && okEnd {
+			return true
+		}
+		from = i + 1
+		if from >= len(text) {
+			return false
+		}
+	}
 }

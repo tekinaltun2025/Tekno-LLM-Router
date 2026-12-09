@@ -339,8 +339,11 @@ type RequestFilter struct {
 }
 
 func (s *Store) ListRequests(f RequestFilter) ([]core.RequestRecord, error) {
-	if f.Limit <= 0 || f.Limit > 1000 {
+	if f.Limit <= 0 {
 		f.Limit = 100
+	}
+	if f.Limit > 1000 {
+		f.Limit = 1000
 	}
 	var where []string
 	var args []any
@@ -622,13 +625,18 @@ func (s *Store) DailySeries(days int) ([]DayPoint, error) {
 	return out, nil
 }
 
+// monthSeriesStart, N aylık serinin ilk ayının 1'i. Önce ayın 1'ine çekilir, sonra
+// aylar geri gidilir: 29-31'inde doğrudan AddDate taşar (31 Mart - 1 ay = 3 Mart).
+func monthSeriesStart(now time.Time, months int) time.Time {
+	return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -(months - 1), 0)
+}
+
 // MonthlySeries, son N ayın kullanım toplamlarını döner.
 func (s *Store) MonthlySeries(months int) ([]DayPoint, error) {
 	if months <= 0 {
 		months = 12
 	}
-	first := time.Now().UTC().AddDate(0, -(months - 1), 0)
-	first = time.Date(first.Year(), first.Month(), 1, 0, 0, 0, 0, time.UTC)
+	first := monthSeriesStart(time.Now().UTC(), months)
 	rows, err := s.db.Query(`SELECT strftime('%Y-%m', ts/1000, 'unixepoch') m,
  COALESCE(SUM(cost_usd),0), COUNT(*),
  COALESCE(SUM(input_tokens+output_tokens+cache_write_tokens+cache_read_tokens),0),
@@ -666,7 +674,8 @@ func (s *Store) DailySpend(days int) ([]DayPoint, error) {
 	if days <= 0 {
 		days = 30
 	}
-	start := time.Now().UTC().AddDate(0, 0, -days).Truncate(24 * time.Hour)
+	// DailySeries ile aynı pencere: bugün dahil son N gün.
+	start := time.Now().UTC().AddDate(0, 0, -(days - 1)).Truncate(24 * time.Hour)
 	rows, err := s.db.Query(`SELECT strftime('%Y-%m-%d', ts/1000, 'unixepoch') d, SUM(cost_usd), COUNT(*)
  FROM requests WHERE ts >= ? GROUP BY d ORDER BY d`, start.UnixMilli())
 	if err != nil {
@@ -908,14 +917,74 @@ func (s *Store) UpdatePerson(p Person) error {
 	return err
 }
 
+// UpdatePersonProfile, kişinin ad/tür/kota/süre alanlarını yazar; disabled,
+// anahtar ve genel anahtar alanlarına dokunmaz (eşzamanlı iptal ezilmesin).
+func (s *Store) UpdatePersonProfile(p Person) error {
+	am, _ := json.Marshal(p.AllowedModels)
+	var exp int64
+	if !p.ExpiresAt.IsZero() {
+		exp = p.ExpiresAt.UnixMilli()
+	}
+	res, err := s.db.Exec(`UPDATE people SET name=?,kind=?,allowed_models=?,daily_requests=?,monthly_requests=?,daily_tokens=?,monthly_tokens=?,
+ reset_interval=?,expires_at=?,rate_limit_per_min=?,max_concurrency=? WHERE id=?`,
+		p.Name, p.Kind, string(am), p.DailyRequests, p.MonthlyRequests, p.DailyTokens, p.MonthlyTokens, p.ResetInterval, exp,
+		p.RateLimitPerMin, p.MaxConcurrency, p.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("person not found")
+	}
+	return nil
+}
+
+// PersonLimits, bir kişinin yalnız kullanım sınırı alanlarıdır.
+type PersonLimits struct {
+	ID              string
+	DailyRequests   int64
+	MonthlyRequests int64
+	DailyTokens     int64
+	MonthlyTokens   int64
+}
+
+// UpdatePeopleLimits, birden çok kişinin yalnız sınır sütunlarını tek işlemde
+// yazar (oku-değiştir-yaz yok: eşzamanlı başka alan değişiklikleri ezilmez).
+// Bir kişi yoksa hiçbiri yazılmaz.
+func (s *Store) UpdatePeopleLimits(ls []PersonLimits) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, l := range ls {
+		res, err := tx.Exec(`UPDATE people SET daily_requests=?,monthly_requests=?,daily_tokens=?,monthly_tokens=? WHERE id=?`,
+			l.DailyRequests, l.MonthlyRequests, l.DailyTokens, l.MonthlyTokens, l.ID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("person %s not found", l.ID)
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *Store) DisablePerson(id string, disabled bool) error {
 	_, err := s.db.Exec(`UPDATE people SET disabled=? WHERE id=?`, boolInt(disabled), id)
 	return err
 }
 
+// ResetPersonKey yalnız anahtar özetini/önekini değiştirir; iptal edilmiş
+// (disabled) kişiyi yeniden AÇMAZ. Kişi yoksa hata döner.
 func (s *Store) ResetPersonKey(id, hash, prefix string) error {
-	_, err := s.db.Exec(`UPDATE people SET key_hash=?, key_prefix=?, disabled=0 WHERE id=?`, hash, prefix, id)
-	return err
+	res, err := s.db.Exec(`UPDATE people SET key_hash=?, key_prefix=? WHERE id=?`, hash, prefix, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("person not found")
+	}
+	return nil
 }
 
 func (s *Store) DeletePerson(id string) error {
@@ -1023,10 +1092,51 @@ func (s *Store) PairingByID(id string) (Pairing, string, bool, error) {
 	return p, keyCipher, true, nil
 }
 
+// ErrPairingNotPending: eşleştirme artık bekleyen durumda değil (çift onay/ret).
+var ErrPairingNotPending = errors.New("pairing is not pending")
+
 func (s *Store) ApprovePairing(id, personID, keyCipher string) error {
-	_, err := s.db.Exec(`UPDATE pairings SET status='approved',person_id=?,key_ciphertext=? WHERE id=? AND status='pending'`,
+	res, err := s.db.Exec(`UPDATE pairings SET status='approved',person_id=?,key_ciphertext=? WHERE id=? AND status='pending'`,
 		personID, keyCipher, id)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrPairingNotPending
+	}
+	return nil
+}
+
+// ApprovePairingWithKey, eşleştirmeyi onaylar ve kişinin anahtar özetini (varsa
+// genel anahtarını) tek işlemde yazar: çift onay ikinci kez anahtarı
+// değiştirmez, yarım kalan durum oluşmaz.
+func (s *Store) ApprovePairingWithKey(id, personID, keyCipher, keyHash, keyPrefix, publicKey string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.Exec(`UPDATE pairings SET status='approved',person_id=?,key_ciphertext=? WHERE id=? AND status='pending'`,
+		personID, keyCipher, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrPairingNotPending
+	}
+	res, err = tx.Exec(`UPDATE people SET key_hash=?, key_prefix=? WHERE id=?`, keyHash, keyPrefix, personID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("person not found")
+	}
+	if publicKey != "" {
+		if _, err := tx.Exec(`UPDATE people SET public_key=? WHERE id=?`, publicKey, personID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) DenyPairing(id string) error {
@@ -1073,9 +1183,20 @@ func (s *Store) AdminHash() (string, bool, error) {
 }
 
 func (s *Store) SetAdminHash(hash string) error {
-	_, err := s.db.Exec(`INSERT INTO admin (id,password_hash,created_at) VALUES (1,?,?)
- ON CONFLICT(id) DO UPDATE SET password_hash=excluded.password_hash`, hash, nowMS())
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO admin (id,password_hash,created_at) VALUES (1,?,?)
+ ON CONFLICT(id) DO UPDATE SET password_hash=excluded.password_hash`, hash, nowMS()); err != nil {
+		return err
+	}
+	// Parola değişince/sıfırlanınca sızmış oturumlar düşsün.
+	if _, err := tx.Exec(`DELETE FROM admin_sessions`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) CreateAdminSession(tokenHash, csrf string, expires time.Time) error {

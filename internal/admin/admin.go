@@ -1,8 +1,10 @@
 package admin
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,9 +41,10 @@ type Server struct {
 	mu        sync.Mutex
 	approvals map[string]time.Time
 
-	checkMu   sync.Mutex
-	check     *modelCheckStatus
-	lastCheck time.Time
+	checkMu     sync.Mutex
+	check       *modelCheckStatus
+	lastCheck   time.Time
+	checkCancel context.CancelFunc
 
 	done     chan struct{}
 	doneOnce sync.Once
@@ -49,6 +53,7 @@ type Server struct {
 func New(app *state.App, gate *guard.Gate) *Server {
 	s := &Server{App: app, approvals: map[string]time.Time{}, done: make(chan struct{})}
 	s.gate.Store(gate)
+	s.lastCheck = s.loadLastCheck()
 	go s.modelCheckScheduler()
 	return s
 }
@@ -60,7 +65,18 @@ func (s *Server) Gate() *guard.Gate { return s.gate.Load() }
 func (s *Server) SetGate(g *guard.Gate) { s.gate.Store(g) }
 
 // Close, model kontrol zamanlayıcısını durdurur.
-func (s *Server) Close() { s.doneOnce.Do(func() { close(s.done) }) }
+// Çalışan bir kontrol varsa iptal edilir.
+func (s *Server) Close() {
+	s.doneOnce.Do(func() {
+		close(s.done)
+		s.checkMu.Lock()
+		cancel := s.checkCancel
+		s.checkMu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+	})
+}
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -97,6 +113,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /admin/api/models", s.withAuth(s.putModels, true))
 	mux.HandleFunc("GET /admin/api/models/check", s.withAuth(s.getModelCheck, false))
 	mux.HandleFunc("POST /admin/api/models/check", s.withAuth(s.startModelCheck, true))
+	mux.HandleFunc("POST /admin/api/models/check/cancel", s.withAuth(s.cancelModelCheck, true))
 	mux.HandleFunc("POST /admin/api/models/check/schedule", s.withAuth(s.putModelCheckSchedule, true))
 	mux.HandleFunc("POST /admin/api/pricing/research", s.withAuth(s.researchPricing, true))
 	mux.HandleFunc("GET /admin/api/routing", s.withAuth(s.getRouting, false))
@@ -219,7 +236,8 @@ func (s *Server) withAuth(fn func(http.ResponseWriter, *http.Request, sessionCtx
 			return
 		}
 		if requireCSRF {
-			if r.Header.Get("X-Admin-CSRF") != csrf {
+			got := r.Header.Get("X-Admin-CSRF")
+			if csrf == "" || subtle.ConstantTimeCompare([]byte(got), []byte(csrf)) != 1 {
 				WriteJSON(w, 403, map[string]any{"error": "invalid CSRF token"})
 				return
 			}
@@ -237,7 +255,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Password string `json:"password"`
 	}
-	if err := decode(r, &body); err != nil || body.Password == "" {
+	if err := decodeLimit(r, &body, 64<<10); err != nil || body.Password == "" {
 		WriteJSON(w, 400, map[string]any{"error": "password required"})
 		return
 	}
@@ -264,9 +282,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: "llmr_admin", Value: token, Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteStrictMode, Expires: expires, MaxAge: 12 * 3600})
+		Secure: isSecureRequest(r), SameSite: http.SameSiteStrictMode, Expires: expires, MaxAge: 12 * 3600})
 	s.App.Store.Audit("admin", "login_success", "ip="+ip)
 	WriteJSON(w, 200, map[string]any{"ok": true, "csrf": csrf, "expires_at": expires})
+}
+
+// isSecureRequest: istek TLS üzerinden (ya da TLS sonlandıran bir önden) geldiyse oturum
+// çerezine Secure bayrağı konur.
+func isSecureRequest(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
@@ -274,7 +298,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 		s.App.Store.DeleteAdminSession(secure.HashToken(c.Value))
 	}
 	http.SetCookie(w, &http.Cookie{Name: "llmr_admin", Value: "", Path: "/", HttpOnly: true, MaxAge: -1,
-		SameSite: http.SameSiteStrictMode})
+		Secure: isSecureRequest(r), SameSite: http.SameSiteStrictMode})
 	WriteJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -388,23 +412,22 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request, sc sessionCtx
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
-	cur := map[string]config.Provider{}
-	for _, p := range s.App.Config().Providers {
-		cur[p.ID] = p
+	cur := s.App.Config()
+	if err := s.checkProviderSet(cur, next.Providers, modeEdit); err != nil {
+		WriteJSON(w, 400, map[string]any{"error": err.Error()})
+		return
 	}
-	for _, p := range next.Providers {
-		if p.Kind == "custom" && p.Enabled {
-			old, exists := cur[p.ID]
-			if !exists || old.Kind != "custom" || strings.TrimRight(old.BaseURL, "/") != strings.TrimRight(p.BaseURL, "/") {
-				if !s.isApproved(p.ID, p.BaseURL) {
-					WriteJSON(w, 400, map[string]any{"error": "custom provider address must be tested and approved first"})
-					return
-				}
-			}
-			if err := guard.ValidateUpstreamURL(p.BaseURL, p.AllowPrivate); err != nil {
-				WriteJSON(w, 400, map[string]any{"error": "address rejected: " + err.Error()})
-				return
-			}
+	if err := checkConnect(next.Connect); err != nil {
+		WriteJSON(w, 400, map[string]any{"error": err.Error()})
+		return
+	}
+	norm := next.Clone()
+	norm.Normalize()
+	if !reflect.DeepEqual(cur.Sharing, norm.Sharing) {
+		active, _ := s.App.Store.CountPeople(false)
+		if err := checkSharing(norm.Sharing, active); err != nil {
+			WriteJSON(w, 400, map[string]any{"error": err.Error()})
+			return
 		}
 	}
 	err := s.App.Update(func(c *config.Config) error {
@@ -415,6 +438,7 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request, sc sessionCtx
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
+	s.dropOrphanSecrets(cur.Providers, next.Providers)
 	s.App.Store.Audit("admin", "config_replace", "")
 	WriteJSON(w, 200, map[string]any{"ok": true})
 }

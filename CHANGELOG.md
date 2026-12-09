@@ -16,6 +16,9 @@ Sürüm 1 (0.2.26) `v1` dalında ve `v1.0` etiketinde olduğu gibi saklanır.
 
 ### Düzeltilen
 
+- **Kod incelemesi (2026-12-09):** istek yolu, yönetim, depo, yapılandırma, güvenlik ve arayüzde çok sayıda mantık/kodlama hatası düzeltildi (ayrıntı: `docs/KOD-HARITASI.md`). Öne çıkanlar: oturum sabitlemenin hassas/yasak filtrelerini atlaması, upstream kimlik hatalarının istemciye sızması, Responses/Gemini araç çağrısı dönüşümleri, claude-bridge'e tarayıcıdan erişim, `--reset-admin` sonrası geçerli kalan oturumlar, kişi anahtarı sıfırlamanın iptal edilmiş kişiyi geri açması, yedek içe aktarmada güvenlik kontrollerinin atlanması, ayarların kısmi gövdeyle sıfırlanması.
+- `connect`: `--pin` verilmezse artık normal sertifika doğrulaması yapılır (kendinden imzalı sunucular için `--pin` gerekir).
+
 - Düşünen modellerin istediği `reasoning_content` eksik olduğunda 400 ile düşmek yerine boş alanla yeniden deneme ve sonraki modele geçiş.
 - Yeniden sıralama sırasında yönlendirme modunun sıfırlanması.
 

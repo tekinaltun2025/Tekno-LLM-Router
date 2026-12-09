@@ -12,6 +12,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tekinaltun/llm-router/internal/config"
@@ -25,6 +26,9 @@ type Registry struct {
 	Cfg   func() *config.Config
 	Store *store.Store
 	Vault *secure.Vault
+
+	clientMu sync.Mutex
+	clients  map[bool]*http.Client
 }
 
 func New(cfg func() *config.Config, st *store.Store, v *secure.Vault) *Registry {
@@ -187,12 +191,12 @@ func (r *Registry) Build(ctx context.Context, t Target, inboundFormat string, bo
 			return nil, fmt.Errorf("provider %s has no API key", t.Provider.ID)
 		}
 		req.Header.Set("x-api-key", key)
-		if t.Format == core.FormatAnthropic {
-			req.Header.Set("anthropic-version", "2023-06-01")
-		}
 	case "none":
 	default:
 		return nil, fmt.Errorf("provider %s has unknown auth style", t.Provider.ID)
+	}
+	if t.Format == core.FormatAnthropic && req.Header.Get("anthropic-version") == "" {
+		req.Header.Set("anthropic-version", "2023-06-01")
 	}
 	for k, v := range t.Provider.ExtraHeaders {
 		req.Header.Set(k, v)
@@ -216,19 +220,37 @@ func (r *Registry) applyServerAllowlist(t Target, body []byte) ([]byte, string, 
 	return out, "OpenRouter sub-provider order pinned to the approved list", err
 }
 
+// Client, allowPrivate değeri başına tek bir paylaşımlı istemci döner
+// (bağlantı havuzu istekler arasında yeniden kullanılır).
 func (r *Registry) Client(allowPrivate bool) *http.Client {
-	return guard.SafeClient(allowPrivate, 10*time.Minute)
+	r.clientMu.Lock()
+	defer r.clientMu.Unlock()
+	if r.clients == nil {
+		r.clients = map[bool]*http.Client{}
+	}
+	c, ok := r.clients[allowPrivate]
+	if !ok {
+		c = guard.SafeClient(allowPrivate, 10*time.Minute)
+		r.clients[allowPrivate] = c
+	}
+	return c
 }
 
 // TestConnection performs a keyed, cheap request to the provider's model list
 // (OpenAI-compatible) or a minimal messages request (Anthropic). It never sends
 // user content.
 func (r *Registry) TestConnection(ctx context.Context, providerID string) (int64, error) {
-	cfg := r.Cfg()
-	p, ok := cfg.Provider(providerID)
+	p, ok := r.Cfg().Provider(providerID)
 	if !ok {
 		return 0, errors.New("provider not found")
 	}
+	return r.TestConnectionWith(ctx, p)
+}
+
+// TestConnectionWith, kayıtlı olmayan (düzenlenmiş) bir sağlayıcı tanımını sınar;
+// kaydetmeden önce yeni adresi denemek için.
+func (r *Registry) TestConnectionWith(ctx context.Context, p config.Provider) (int64, error) {
+	cfg := r.Cfg()
 	var pick core.Model
 	for _, m := range cfg.Models {
 		if m.ProviderID != p.ID {
@@ -417,73 +439,171 @@ type HTTPStatusError struct {
 
 func (e *HTTPStatusError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.Status, e.Body) }
 
-// TestModel, tek bir upstream modelin gerçekten yanıt verdiğini küçük bir
-// istekle ölçer. Claude Code köprüsünde CLI çalıştırmaz; yalnız /v1/models
-// listesinde olup olmadığını kontrol eder (abonelik kotası harcanmasın).
-func (r *Registry) TestModel(ctx context.Context, providerID, upstreamID string) (int64, error) {
+// ProbeResult, bir modele gönderilen gerçek sınama isteğinin sonucudur.
+type ProbeResult struct {
+	LatencyMS int64  `json:"latency_ms"`
+	Reply     string `json:"reply"`     // modelin metin yanıtı (kısaltılmış)
+	Thinking  bool   `json:"thinking"`  // yanıt yalnız düşünme içeriğiyle geldi
+	Correct   bool   `json:"correct"`   // yanıt beklenen cevabı (12) içeriyor
+	Truncated bool   `json:"truncated"` // çıktı sınırına takıldı ama model yanıt verdi
+}
+
+// ErrBadResponse: HTTP 200 geldi ama gövde geçerli bir model yanıtı değil.
+var ErrBadResponse = errors.New("geçersiz yanıt")
+
+// ErrEmptyReply: model yanıt verdi ama metin üretmedi.
+var ErrEmptyReply = errors.New("boş yanıt")
+
+const probePrompt = "What is 7+5? Answer with only the number."
+
+// ProbeModel, tek bir upstream modele GERÇEK bir sohbet isteği gönderir ve yanıtını ayrıştırır
+// (yalnız erişilebilirlik değil). Claude Code köprüsünde CLI çalıştırmaz (abonelik kotası harcanmasın):
+// yalnız /v1/models listesinde olup olmadığına bakar.
+func (r *Registry) ProbeModel(ctx context.Context, providerID, upstreamID string) (ProbeResult, error) {
+	var res ProbeResult
 	cfg := r.Cfg()
 	p, ok := cfg.Provider(providerID)
 	if !ok {
-		return 0, errors.New("provider not found")
+		return res, errors.New("provider not found")
 	}
 	if strings.TrimSpace(upstreamID) == "" {
-		return 0, errors.New("empty model id")
+		return res, errors.New("empty model id")
 	}
 	if p.Kind == "claudecode" {
 		models, err := r.DiscoverModels(ctx, providerID)
 		if err != nil {
-			return 0, err
+			return res, err
 		}
 		for _, m := range models {
 			if m.ID == upstreamID {
-				return 0, nil
+				return res, nil
 			}
 		}
-		return 0, fmt.Errorf("model %s köprüde yok", upstreamID)
+		return res, fmt.Errorf("model %s köprüde yok", upstreamID)
 	}
 	native := p.Kind == "anthropic" || (p.AuthStyle == "x-api-key" && p.OpenAIBaseURL == "")
-	start := time.Now()
-	var req *http.Request
-	var err error
+	format := core.FormatOpenAI
 	if native {
-		base, format := p.ResolveBase(core.FormatAnthropic)
-		if base == "" {
-			return 0, errors.New("provider has no address")
+		format = core.FormatAnthropic
+	}
+	base, resolved := p.ResolveBase(format)
+	if base == "" {
+		return res, errors.New("provider has no address")
+	}
+	if err := guard.ValidateUpstreamURLBasic(base, p.AllowPrivate); err != nil {
+		return res, err
+	}
+	t := Target{Provider: p, BaseURL: strings.TrimRight(base, "/"), Format: resolved}
+	send := func(limitKey string) (int, []byte, int64, error) {
+		payload := map[string]any{"model": upstreamID, limitKey: 256,
+			"messages": []any{map[string]any{"role": "user", "content": probePrompt}}}
+		body, _ := json.Marshal(payload)
+		req, err := r.Build(ctx, t, format, body, false)
+		if err != nil {
+			return 0, nil, 0, err
 		}
-		if err := guard.ValidateUpstreamURLBasic(base, p.AllowPrivate); err != nil {
-			return 0, err
+		start := time.Now()
+		resp, err := r.Client(p.AllowPrivate).Do(req)
+		if err != nil {
+			return 0, nil, time.Since(start).Milliseconds(), err
 		}
-		t := Target{Provider: p, BaseURL: strings.TrimRight(base, "/"), Format: format}
-		body, _ := json.Marshal(map[string]any{"model": upstreamID, "max_tokens": 1,
-			"messages": []any{map[string]any{"role": "user", "content": "ping"}}})
-		req, err = r.Build(ctx, t, core.FormatAnthropic, body, false)
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b, time.Since(start).Milliseconds(), nil
+	}
+	status, b, ms, err := send("max_tokens")
+	if err != nil {
+		res.LatencyMS = ms
+		return res, err
+	}
+	// Bazı yeni modeller max_tokens yerine max_completion_tokens ister.
+	if status == 400 && !native && strings.Contains(string(b), "max_completion_tokens") {
+		status, b, ms, err = send("max_completion_tokens")
+		if err != nil {
+			res.LatencyMS = ms
+			return res, err
+		}
+	}
+	res.LatencyMS = ms
+	if status >= 400 {
+		return res, &HTTPStatusError{Status: status, Body: truncate(string(b), 200)}
+	}
+	var out struct {
+		Choices []struct {
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
+				Content          any    `json:"content"`
+				ReasoningContent string `json:"reasoning_content"`
+				Reasoning        string `json:"reasoning"`
+				ToolCalls        []any  `json:"tool_calls"`
+			} `json:"message"`
+		} `json:"choices"`
+		Content []struct {
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			Thinking string `json:"thinking"`
+		} `json:"content"`
+		StopReason string `json:"stop_reason"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return res, fmt.Errorf("%w: JSON değil (%s)", ErrBadResponse, truncate(strings.TrimSpace(string(b)), 80))
+	}
+	var text string
+	var thinking, truncated bool
+	if native {
+		if len(out.Content) == 0 {
+			return res, fmt.Errorf("%w: içerik yok", ErrBadResponse)
+		}
+		for _, c := range out.Content {
+			text += c.Text
+			if c.Thinking != "" {
+				thinking = true
+			}
+		}
+		truncated = out.StopReason == "max_tokens"
 	} else {
-		base, format := p.ResolveBase(core.FormatOpenAI)
-		if base == "" {
-			return 0, errors.New("provider has no address")
+		if len(out.Choices) == 0 {
+			return res, fmt.Errorf("%w: choices yok", ErrBadResponse)
 		}
-		if err := guard.ValidateUpstreamURLBasic(base, p.AllowPrivate); err != nil {
-			return 0, err
+		c := out.Choices[0]
+		switch v := c.Message.Content.(type) {
+		case string:
+			text = v
+		case []any:
+			for _, part := range v {
+				if m, ok := part.(map[string]any); ok {
+					if tx, ok := m["text"].(string); ok {
+						text += tx
+					}
+				}
+			}
 		}
-		t := Target{Provider: p, BaseURL: strings.TrimRight(base, "/"), Format: format}
-		body, _ := json.Marshal(map[string]any{"model": upstreamID, "max_tokens": 1,
-			"messages": []any{map[string]any{"role": "user", "content": "ping"}}})
-		req, err = r.Build(ctx, t, core.FormatOpenAI, body, false)
+		thinking = c.Message.ReasoningContent != "" || c.Message.Reasoning != ""
+		truncated = c.FinishReason == "length"
+		if strings.TrimSpace(text) == "" && len(c.Message.ToolCalls) > 0 {
+			text = "(araç çağrısı)"
+		}
 	}
-	if err != nil {
-		return 0, err
+	text = strings.TrimSpace(text)
+	res.Reply = truncate(text, 120)
+	res.Thinking = thinking && text == ""
+	res.Truncated = truncated
+	res.Correct = strings.Contains(text, "12")
+	if text == "" {
+		if thinking && truncated {
+			// Düşünen model sınırı düşünmeye harcadı: canlı ve yanıt veriyor.
+			res.Thinking = true
+			return res, nil
+		}
+		return res, ErrEmptyReply
 	}
-	client := r.Client(p.AllowPrivate)
-	resp, err := client.Do(req)
-	if err != nil {
-		return time.Since(start).Milliseconds(), err
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode >= 400 {
-		return time.Since(start).Milliseconds(), &HTTPStatusError{Status: resp.StatusCode, Body: truncate(string(b), 200)}
-	}
-	return time.Since(start).Milliseconds(), nil
+	return res, nil
+}
+
+// TestModel, eski imza: ProbeModel'in gecikme + hata biçimi.
+func (r *Registry) TestModel(ctx context.Context, providerID, upstreamID string) (int64, error) {
+	res, err := r.ProbeModel(ctx, providerID, upstreamID)
+	return res.LatencyMS, err
 }
 
 func truncate(s string, n int) string {
