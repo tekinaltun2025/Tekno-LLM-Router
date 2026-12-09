@@ -1,5 +1,9 @@
 # Değişiklik Günlüğü
 
+## 2.0.1 — 2026-12-09
+
+2.0.0 paketleri eski commit'ten derlenmişti; bu sürüm 2.0.0'daki tüm değişiklikleri (kod incelemesi düzeltmeleri, yönlendirme düzenleyici, gerçek istek-yanıt model kontrolü, Kaydet tuşu, sağlayıcı adres düzenleme) güncel paketle sunar. Yeni özellik yoktur.
+
 ## 2.0.0 — 2026-12-06
 
 Sürüm 1 (0.2.26) `v1` dalında ve `v1.0` etiketinde olduğu gibi saklanır.
