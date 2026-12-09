@@ -4,7 +4,7 @@
 > admin screen, named route groups, real cost tracking and strict limit
 > enforcement.
 
-**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `2.0.1`**
+**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `2.0.2`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -151,7 +151,7 @@ llm-router
 ### First run output
 
 ```
-Tekno LLM Router 2.0.1
+Tekno LLM Router 2.0.2
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
   Config : /home/you/.config/llm-router/config.json
