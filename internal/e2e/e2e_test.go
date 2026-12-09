@@ -1485,6 +1485,10 @@ func TestGeminiInboundNonStream(t *testing.T) {
 
 func TestSharingRefusesWithoutPersonKey(t *testing.T) {
 	h := newHarness(t, opts{withRuntime: true})
+	// Master anahtar her zaman oluşturulur; anahtarsız durumu için devre dışı bırakılır.
+	if err := h.app.Store.DisablePerson("master", true); err != nil {
+		t.Fatal(err)
+	}
 	err := h.app.Update(func(c *config.Config) error {
 		c.Sharing.Mode = "network"
 		c.Sharing.Interface = "lo"

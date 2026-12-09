@@ -1,5 +1,11 @@
 # Değişiklik Günlüğü
 
+## 2.0.4 — 2026-12-09
+
+- **Master API anahtarı:** tek, kalıcı ve her zaman görülebilen anahtar; uygulama başlarken yoksa oluşturulur. Hızlı paylaşım artık varsayılan olarak master anahtarı kullanır; ayrı anahtar için "API anahtarı üret".
+- **Göz işareti:** uygulama anahtarlarının yanında tam anahtarı gösterir/gizler ve kopyalar. Anahtarlar kasayla şifreli saklanır (bu sürümden önce üretilenlerin yalnız özeti vardır, gösterilemez).
+- Yedek içe aktarmada her makinenin kendi master anahtarı korunur.
+
 ## 2.0.3 — 2026-12-09
 
 - Hızlı paylaşımda API adresi artık makinenin gerçek (varsayılan yoldaki) yerel adresidir. VirtualBox/VMware/Hyper-V/WSL gibi sanal bağdaştırıcıların adresleri (ör. 192.168.56.1) seçilmez; Windows bağdaştırıcı adları da tanınır.

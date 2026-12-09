@@ -130,7 +130,13 @@ func TestImportRestoresAppKeys(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &exported); err != nil {
 		t.Fatal(err)
 	}
-	if len(exported.People) != 1 || exported.People[0].KeyHash == "" {
+	found := false
+	for _, bp := range exported.People {
+		if bp.ID == "p_app" && bp.KeyHash != "" {
+			found = true
+		}
+	}
+	if !found {
 		t.Fatalf("backup is missing the app key hash: %+v", exported.People)
 	}
 	if strings.Contains(rec.Body.String(), plain) {

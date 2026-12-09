@@ -461,3 +461,43 @@ func mustJSON(v any) []byte {
 	}
 	return b
 }
+
+func TestMasterKeyStableRevealableAndNewKeysRevealable(t *testing.T) {
+	f := newModelCheckFixture(t)
+	post := func(path string, body any) (int, map[string]any) {
+		resp, b := adminDo(t, "POST", f.url+path, mustJSON(body), f.cookies, f.csrf)
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		return resp.StatusCode, m
+	}
+	code, m1 := post("/admin/api/master-key", map[string]any{})
+	if code != 200 || m1["api_key"] == "" {
+		t.Fatalf("master: %d %v", code, m1)
+	}
+	_, m2 := post("/admin/api/master-key", map[string]any{})
+	if m1["api_key"] != m2["api_key"] {
+		t.Fatal("master key must be stable across calls")
+	}
+	// Anahtar gerçekten geçerli olmalı (özet kayıtlı).
+	if _, ok, _ := f.h.app.Store.PersonByKeyHash(secure.HashToken(m1["api_key"].(string))); !ok {
+		t.Fatal("master key hash not registered")
+	}
+	// Yeni anahtar göz işaretiyle görülebilir.
+	code, c := post("/admin/api/people", map[string]any{"name": "x", "kind": "app", "rate_limit_per_min": 10, "max_concurrency": 1})
+	if code != 200 {
+		t.Fatalf("create: %d %v", code, c)
+	}
+	id := c["person"].(map[string]any)["id"].(string)
+	_, rv := post("/admin/api/people/"+id+"/reveal-key", map[string]any{})
+	if rv["api_key"] != c["api_key"] {
+		t.Fatalf("reveal mismatch: %v vs %v", rv["api_key"], c["api_key"])
+	}
+	// Yenileme eskisini geçersiz kılar, yenisi görüntülenir.
+	_, r := post("/admin/api/master-key/reset", map[string]any{})
+	if r["api_key"] == m1["api_key"] {
+		t.Fatal("reset must rotate the key")
+	}
+	if _, ok, _ := f.h.app.Store.PersonByKeyHash(secure.HashToken(m1["api_key"].(string))); ok {
+		t.Fatal("old master key still valid")
+	}
+}

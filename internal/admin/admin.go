@@ -54,6 +54,8 @@ func New(app *state.App, gate *guard.Gate) *Server {
 	s := &Server{App: app, approvals: map[string]time.Time{}, done: make(chan struct{})}
 	s.gate.Store(gate)
 	s.lastCheck = s.loadLastCheck()
+	// Master API anahtarı her zaman hazır olsun (yoksa oluşturulur).
+	_, _, _ = s.ensureMaster(false)
 	go s.modelCheckScheduler()
 	return s
 }
@@ -134,6 +136,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /admin/api/people/{id}", s.withAuth(s.putPerson, true))
 	mux.HandleFunc("DELETE /admin/api/people/{id}", s.withAuth(s.deletePerson, true))
 	mux.HandleFunc("POST /admin/api/people/{id}/reset-key", s.withAuth(s.resetPersonKey, true))
+	mux.HandleFunc("POST /admin/api/people/{id}/reveal-key", s.withAuth(s.revealPersonKey, true))
+	mux.HandleFunc("POST /admin/api/master-key", s.withAuth(s.masterKey, true))
+	mux.HandleFunc("POST /admin/api/master-key/reset", s.withAuth(s.resetMasterKey, true))
 
 	mux.HandleFunc("GET /admin/api/invites", s.withAuth(s.getInvites, false))
 	mux.HandleFunc("POST /admin/api/invites", s.withAuth(s.postInvite, true))
