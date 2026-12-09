@@ -1,5 +1,9 @@
 # Değişiklik Günlüğü
 
+## 2.0.3 — 2026-12-09
+
+- Hızlı paylaşımda API adresi artık makinenin gerçek (varsayılan yoldaki) yerel adresidir. VirtualBox/VMware/Hyper-V/WSL gibi sanal bağdaştırıcıların adresleri (ör. 192.168.56.1) seçilmez; Windows bağdaştırıcı adları da tanınır.
+
 ## 2.0.2 — 2026-12-09
 
 - Yapılandırma içe aktarmada varsayılan mod "Tamamen değiştir" oldu: başka makineye aktarılan yedekte hedefte kalan fazladan (hazır gelen) sağlayıcılar artık listeye gelmez. "Birleştir" seçeneği duruyor, açıklaması netleştirildi.
