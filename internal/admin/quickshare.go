@@ -81,6 +81,11 @@ func pickLANInterface() (name, ip, cidr string, err error) {
 		return "", "", "", err
 	}
 	skipPrefixes := []string{"docker", "veth", "br-", "virbr", "tun", "tap", "tailscale", "zt", "wg", "vmnet", "vboxnet", "lo"}
+	// Sanal bağdaştırıcılar (VirtualBox/VMware/Hyper-V/WSL, Windows adlarıyla).
+	skipContains := []string{"virtualbox", "vmware", "vethernet", "hyper-v", "wsl", "host-only", "loopback", "bluetooth", "pseudo"}
+	// Varsayılan yönlü (gerçek internete/yönlendiriciye giden) yerel adres: UDP
+	// "bağlantısı" paket göndermez, yalnız işletim sisteminin seçtiği kaynak adresi verir.
+	defIP := defaultRouteIPv4()
 	bestScore := -1
 	for _, in := range ifaces {
 		if in.Flags&net.FlagUp == 0 || in.Flags&net.FlagLoopback != 0 {
@@ -90,6 +95,12 @@ func pickLANInterface() (name, ip, cidr string, err error) {
 		skip := false
 		for _, p := range skipPrefixes {
 			if strings.HasPrefix(lower, p) {
+				skip = true
+				break
+			}
+		}
+		for _, c := range skipContains {
+			if strings.Contains(lower, c) {
 				skip = true
 				break
 			}
@@ -114,6 +125,12 @@ func pickLANInterface() (name, ip, cidr string, err error) {
 			case ip4[0] == 10:
 				score = 2
 			}
+			if ip4[0] == 192 && ip4[1] == 168 && ip4[2] == 56 {
+				score = 0 // VirtualBox host-only varsayılan ağı
+			}
+			if defIP != "" && ip4.String() == defIP {
+				score = 10
+			}
 			if score <= bestScore {
 				continue
 			}
@@ -127,4 +144,18 @@ func pickLANInterface() (name, ip, cidr string, err error) {
 		return "", "", "", fmt.Errorf("no local network interface found — connect to Wi-Fi or Ethernet, then try again")
 	}
 	return name, ip, cidr, nil
+}
+
+// defaultRouteIPv4, varsayılan yol üzerinden çıkan yerel IPv4 adresini verir
+// (bulunamazsa boş). Ağ trafiği oluşturmaz.
+func defaultRouteIPv4() string {
+	c, err := net.Dial("udp4", "192.0.2.1:9")
+	if err != nil {
+		return ""
+	}
+	defer c.Close()
+	if a, ok := c.LocalAddr().(*net.UDPAddr); ok && a.IP.To4() != nil {
+		return a.IP.String()
+	}
+	return ""
 }
