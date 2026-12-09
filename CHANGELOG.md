@@ -1,5 +1,9 @@
 # Değişiklik Günlüğü
 
+## 2.0.2 — 2026-12-09
+
+- Yapılandırma içe aktarmada varsayılan mod "Tamamen değiştir" oldu: başka makineye aktarılan yedekte hedefte kalan fazladan (hazır gelen) sağlayıcılar artık listeye gelmez. "Birleştir" seçeneği duruyor, açıklaması netleştirildi.
+
 ## 2.0.1 — 2026-12-09
 
 2.0.0 paketleri eski commit'ten derlenmişti; bu sürüm 2.0.0'daki tüm değişiklikleri (kod incelemesi düzeltmeleri, yönlendirme düzenleyici, gerçek istek-yanıt model kontrolü, Kaydet tuşu, sağlayıcı adres düzenleme) güncel paketle sunar. Yeni özellik yoktur.

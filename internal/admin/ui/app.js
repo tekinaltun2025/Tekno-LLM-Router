@@ -2338,7 +2338,7 @@ async function renderSettings() {
     } catch (e) { toast(e.message, "bad"); }
   }});
 
-  const importMode = selectEl("", [["merge", t("import_merge")], ["replace", t("import_replace")]], "merge");
+  const importMode = selectEl("", [["replace", t("import_replace")], ["merge", t("import_merge")]], "replace");
   importMode.style.maxWidth = "320px";
   const cfgFile = h("input", { type: "file", accept: ".json,application/json" });
   const doExport = () => {
