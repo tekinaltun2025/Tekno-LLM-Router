@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -14,13 +16,34 @@ import (
 	"github.com/tekinaltun/llm-router/internal/store"
 )
 
+// maxDays: istatistik/istek sorgularında en çok geriye bakılacak gün.
+const maxDays = 3650
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func validStatGroup(g string) bool {
+	switch g {
+	case "provider", "model", "task", "person", "tier", "session":
+		return true
+	}
+	return false
+}
+
 func (s *Server) getRequests(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	q := r.URL.Query()
 	since := time.Time{}
 	if d := parseInt(q.Get("days"), 0); d > 0 {
-		since = time.Now().AddDate(0, 0, -d)
+		since = time.Now().AddDate(0, 0, -clampInt(d, 1, maxDays))
 	}
-	f := store.RequestFilter{Limit: parseInt(q.Get("limit"), 100), PersonID: q.Get("person"),
+	f := store.RequestFilter{Limit: clampInt(parseInt(q.Get("limit"), 100), 1, 1000), PersonID: q.Get("person"),
 		Provider: q.Get("provider"), Model: q.Get("model"), Task: q.Get("task"),
 		SessionID: q.Get("session"), Since: since}
 	reqs, err := s.App.Store.ListRequests(f)
@@ -34,13 +57,17 @@ func (s *Server) getRequests(w http.ResponseWriter, r *http.Request, sc sessionC
 func (s *Server) getRequest(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	id := r.PathValue("id")
 	rec, attempts, err := s.App.Store.GetRequest(id)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		WriteJSON(w, 404, map[string]any{"error": "request not found"})
+		return
+	}
+	if err != nil {
+		WriteJSON(w, 500, map[string]any{"error": err.Error()})
 		return
 	}
 	if rec.PersonID != "" {
 		// H12: the owner looking at a guest's request is itself audited.
-		s.App.Store.Audit("admin", "guest_request_view", "request="+id+"person="+rec.PersonID)
+		s.App.Store.Audit("admin", "guest_request_view", "request="+id+" person="+rec.PersonID)
 	}
 	_, _, contentErr := s.App.Store.GetContent(id)
 	WriteJSON(w, 200, map[string]any{"request": rec, "attempts": attempts, "content_available": contentErr == nil})
@@ -49,13 +76,22 @@ func (s *Server) getRequest(w http.ResponseWriter, r *http.Request, sc sessionCt
 func (s *Server) getContent(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	id := r.PathValue("id")
 	reqBody, respBody, err := s.App.Store.GetContent(id)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		WriteJSON(w, 404, map[string]any{"error": "content is not stored for this request"})
 		return
 	}
+	if err != nil {
+		WriteJSON(w, 500, map[string]any{"error": err.Error()})
+		return
+	}
 	s.App.Store.Audit("admin", "content_view", "request="+id)
-	w.Header().Set("Content-Type", "application/json")
-	WriteJSON(w, 200, map[string]any{"request_body": json.RawMessage(reqBody), "response_body": string(respBody)})
+	// Geçerli JSON ise olduğu gibi, değilse metin olarak: geçersiz RawMessage
+	// bütün yanıtı bozardı.
+	var reqOut any = string(reqBody)
+	if json.Valid(reqBody) {
+		reqOut = json.RawMessage(reqBody)
+	}
+	WriteJSON(w, 200, map[string]any{"request_body": reqOut, "response_body": string(respBody)})
 }
 
 func (s *Server) getStats(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
@@ -63,19 +99,27 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request, sc sessionCtx)
 	if group == "" {
 		group = "provider"
 	}
-	days := parseInt(r.URL.Query().Get("days"), 30)
+	if !validStatGroup(group) {
+		WriteJSON(w, 400, map[string]any{"error": "invalid group"})
+		return
+	}
+	days := clampInt(parseInt(r.URL.Query().Get("days"), 30), 1, maxDays)
 	since := time.Now().AddDate(0, 0, -days)
 	rows, err := s.App.Store.Stats(group, since)
 	if err != nil {
-		WriteJSON(w, 400, map[string]any{"error": err.Error()})
+		WriteJSON(w, 500, map[string]any{"error": err.Error()})
 		return
 	}
-	tot, _ := s.App.Store.Summary(since, "")
+	tot, err := s.App.Store.Summary(since, "")
+	if err != nil {
+		WriteJSON(w, 500, map[string]any{"error": err.Error()})
+		return
+	}
 	WriteJSON(w, 200, map[string]any{"group": group, "rows": rows, "totals": tot, "since": since})
 }
 
 func (s *Server) getSavings(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
-	days := parseInt(r.URL.Query().Get("days"), 30)
+	days := clampInt(parseInt(r.URL.Query().Get("days"), 30), 1, maxDays)
 	since := time.Now().AddDate(0, 0, -days)
 	tot, _ := s.App.Store.Summary(since, "")
 	cfg := s.App.Config()
@@ -109,7 +153,7 @@ func (s *Server) getHealth(w http.ResponseWriter, r *http.Request, sc sessionCtx
 }
 
 func (s *Server) getAudit(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
-	limit := parseInt(r.URL.Query().Get("limit"), 200)
+	limit := clampInt(parseInt(r.URL.Query().Get("limit"), 200), 1, 1000)
 	rows, _ := s.App.Store.ListAudit(limit)
 	WriteJSON(w, 200, map[string]any{"audit": rows})
 }

@@ -2,7 +2,7 @@ GO ?= go
 VERSION ?= 0.1.0-dev
 LDFLAGS := -s -w -X main.Version=$(VERSION)
 
-.PHONY: all build test vet race clean cross deploy-laptop deploy-hook
+.PHONY: all build test vet race clean cross
 
 all: build test
 
@@ -22,12 +22,6 @@ race:
 
 clean:
 	rm -rf dist llm-router llm-router-connect claude-bridge
-
-deploy-laptop:
-	./scripts/deploy-laptop.sh
-
-deploy-hook:
-	./scripts/install-git-hook.sh
 
 cross:
 	mkdir -p dist

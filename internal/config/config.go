@@ -611,10 +611,21 @@ func (c *Config) Normalize() {
 	if c.Features.ModelCheckMinutes < 0 || c.Features.ModelCheckMinutes > 1440 {
 		c.Features.ModelCheckMinutes = 0
 	}
+	// Her kontrol tüm modelleri sınar: en kısa aralık 15 dk (1-14 yükseltilir).
+	if c.Features.ModelCheckMinutes > 0 && c.Features.ModelCheckMinutes < 15 {
+		c.Features.ModelCheckMinutes = 15
+	}
 	c.migrateLocalProvider()
 	c.ensureClaudeCode()
 	c.ensureToolCaps()
 	c.NormalizeModelIDs()
+	c.pruneDanglingRouteModels()
+	for i := range c.Quotas {
+		if c.Quotas[i].ID == "" {
+			c.Quotas[i].ID = fmt.Sprintf("q_legacy%d", i+1)
+			c.classified = true
+		}
+	}
 	// Load tarafında kalıcılaştırma için sonucu sakla (önceki adımların
 	// işaretini ezme).
 	c.classified = c.classifyUnsetModels() || c.classified
@@ -683,6 +694,21 @@ func (c *Config) NormalizeModelIDs() {
 	}
 	if len(rename) == 0 {
 		return
+	}
+	renameList := func(ids []string) {
+		for j, id := range ids {
+			if n, ok := rename[id]; ok {
+				ids[j] = n
+			}
+		}
+	}
+	renameList(c.Routing.AllowModels)
+	renameList(c.Routing.DenyModels)
+	if n, ok := rename[c.Routing.BaselineModel]; ok {
+		c.Routing.BaselineModel = n
+	}
+	if n, ok := rename[c.Freebies.ScanModel]; ok {
+		c.Freebies.ScanModel = n
 	}
 	for i := range c.Routing.Routes {
 		for j, id := range c.Routing.Routes[i].Models {
@@ -922,13 +948,77 @@ func (c *Config) migrateLocalProvider() {
 		p.Notes = "Local OpenAI-compatible server. Start the LM Studio server on port 1234; the connection test discovers its loaded models."
 	}
 	kept := c.Models[:0]
+	var dropped []string
 	for _, m := range c.Models {
 		if m.ProviderID == "ollama" {
-			continue // LM Studio models are discovered from /v1/models
+			dropped = append(dropped, m.ID) // LM Studio models are discovered from /v1/models
+			continue
 		}
 		kept = append(kept, m)
 	}
 	c.Models = kept
+	for _, id := range dropped {
+		c.PruneModelRefs(id)
+	}
+}
+
+// PruneModelRefs, kaldırılan bir modeli özel yönlendirmelerden ve kural
+// zincirlerinden temizler. Kuralın birincil modeliyse ilk yedek birincil olur.
+// Modelin çıkarıldığı özel yönlendirme adlarını döner.
+func (c *Config) PruneModelRefs(id string) (routes []string) {
+	for i := range c.Routing.Routes {
+		r := &c.Routing.Routes[i]
+		kept := make([]string, 0, len(r.Models))
+		for _, m := range r.Models {
+			if m != id {
+				kept = append(kept, m)
+			}
+		}
+		if len(kept) != len(r.Models) {
+			routes = append(routes, r.Name)
+		}
+		r.Models = kept
+	}
+	for i := range c.Routing.Rules {
+		rule := &c.Routing.Rules[i]
+		if rule.Primary == id && len(rule.Fallbacks) > 0 {
+			rule.Primary = rule.Fallbacks[0]
+			rule.Fallbacks = rule.Fallbacks[1:]
+		}
+		kept := make([]string, 0, len(rule.Fallbacks))
+		for _, f := range rule.Fallbacks {
+			if f != id && f != rule.Primary {
+				kept = append(kept, f)
+			}
+		}
+		rule.Fallbacks = kept
+	}
+	return routes
+}
+
+// pruneDanglingRouteModels, katalogda olmayan modellere işaret eden özel
+// yönlendirme girdilerini ve yinelenenleri temizler.
+func (c *Config) pruneDanglingRouteModels() {
+	have := make(map[string]bool, len(c.Models))
+	for _, m := range c.Models {
+		have[m.ID] = true
+	}
+	for i := range c.Routing.Routes {
+		r := &c.Routing.Routes[i]
+		seen := map[string]bool{}
+		kept := make([]string, 0, len(r.Models))
+		for _, id := range r.Models {
+			if id == "" || !have[id] || seen[id] {
+				continue
+			}
+			seen[id] = true
+			kept = append(kept, id)
+		}
+		if len(kept) != len(r.Models) {
+			r.Models = kept
+			c.classified = true
+		}
+	}
 }
 
 func (c *Config) Validate() error {
@@ -938,6 +1028,24 @@ func (c *Config) Validate() error {
 	if c.APIHost != "127.0.0.1" && c.APIHost != "::1" && c.APIHost != "localhost" {
 		return errors.New("api host must default to loopback; use sharing.mode for LAN")
 	}
+	// Sıkı denetimler ham girdide yapılır: Normalize bunları sessizce düzeltebilir.
+	rawModels := map[string]bool{}
+	for _, m := range c.Models {
+		if m.ID != "" && rawModels[m.ID] {
+			return fmt.Errorf("duplicate model %q", m.ID)
+		}
+		rawModels[m.ID] = true
+	}
+	for _, q := range c.Quotas {
+		if q.ID == "" {
+			return fmt.Errorf("quota %q has an empty id", q.Name)
+		}
+	}
+	// Başvuru denetimleri Normalize edilmiş kopyada yapılır: Save zaten
+	// Normalize eder; böylece göç/temizlik sonrası geçerli olan yapılandırma
+	// askıda bir başvuru yüzünden reddedilmez.
+	c = c.Clone()
+	c.Normalize()
 	providers := map[string]Provider{}
 	for _, p := range c.Providers {
 		if p.ID == "" {
@@ -1028,6 +1136,9 @@ func (c *Config) Validate() error {
 		for _, id := range r.Models {
 			if id == "" {
 				return fmt.Errorf("route %q has an empty model", r.Name)
+			}
+			if _, ok := models[id]; !ok {
+				return fmt.Errorf("route %q references model %q that is not in the catalog", r.Name, id)
 			}
 			if seenModel[id] {
 				return fmt.Errorf("route %q repeats model %q", r.Name, id)

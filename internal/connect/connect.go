@@ -259,16 +259,29 @@ func randomToken(n int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// pinnedClient pins the server's SPKI hash. If no pin is known yet, the first
-// observed certificate is returned through the callback (trust on first use).
+// pinnedClient pins the server's SPKI hash. Pin boşsa normal (CA) sertifika
+// doğrulaması yapılır; ilk görülen sertifika geri çağrıyla bildirilir.
+// Kısa (30 sn) toplam zaman aşımı vardır: eşleştirme/durum gibi kısa çağrılar için.
 func pinnedClient(pin string) (*http.Client, func() string) {
+	return newPinnedClient(pin, false)
+}
+
+// pinnedStreamClient, köprü akışları içindir: toplam Client.Timeout yoktur
+// (uzun SSE akışları kesilmesin), yalnız yanıt başlığı beklenir.
+func pinnedStreamClient(pin string) (*http.Client, func() string) {
+	return newPinnedClient(pin, true)
+}
+
+func newPinnedClient(pin string, stream bool) (*http.Client, func() string) {
 	var mu sync.Mutex
 	var observed string
 	tr := &http.Transport{
-		Proxy: nil,
+		Proxy:               nil,
+		TLSHandshakeTimeout: 15 * time.Second,
 		TLSClientConfig: &tls.Config{
-			MinVersion:         tls.VersionTLS12,
-			InsecureSkipVerify: true, // verification is replaced by SPKI pinning
+			MinVersion: tls.VersionTLS12,
+			// Yalnız pin varsa CA doğrulaması SPKI sabitlemesiyle değiştirilir.
+			InsecureSkipVerify: pin != "",
 			VerifyConnection: func(cs tls.ConnectionState) error {
 				if len(cs.PeerCertificates) == 0 {
 					return errors.New("no server certificate")
@@ -289,9 +302,15 @@ func pinnedClient(pin string) (*http.Client, func() string) {
 			},
 		},
 	}
-	return &http.Client{Transport: tr, Timeout: 30 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	c := &http.Client{Transport: tr, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		return errors.New("redirects are not followed")
-	}}, func() string { mu.Lock(); defer mu.Unlock(); return observed }
+	}}
+	if stream {
+		tr.ResponseHeaderTimeout = 60 * time.Second
+	} else {
+		c.Timeout = 30 * time.Second
+	}
+	return c, func() string { mu.Lock(); defer mu.Unlock(); return observed }
 }
 
 func testing() bool { return os.Getenv("LLM_ROUTER_CONNECT_FILE_ONLY") == "1" }

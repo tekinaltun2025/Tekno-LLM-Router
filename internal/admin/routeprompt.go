@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -373,26 +374,62 @@ func (s *Server) suggestRouteModels(w http.ResponseWriter, r *http.Request, sc s
 		chosen = append(chosen, m.ID)
 	}
 
+	// Replace + boş sonuç: mevcut listeyi BOŞALTMA; kullanıcıya haber ver.
+	if body.Replace && len(chosen) == 0 {
+		WriteJSON(w, 422, map[string]any{"error": "ölçüte uyan model bulunamadı; liste değişmedi",
+			"considered": len(pool), "matched": matched, "selector": sel.ID, "summary": spec.Summary, "spec": spec})
+		return
+	}
+	var added []string
+	errRouteGone := errors.New("route not found")
 	err = s.App.Update(func(c *config.Config) error {
+		added = nil
 		for i := range c.Routing.Routes {
 			rt := &c.Routing.Routes[i]
 			if rt.Name != body.Route {
 				continue
 			}
-			rt.Prompt = body.Prompt
-			if body.Replace {
-				rt.Models = append([]string{}, chosen...)
-			} else {
-				rt.Models = append(rt.Models, chosen...)
+			// Güncel listeye göre tekilleştir (seçim sırasında liste değişmiş olabilir).
+			have := map[string]bool{}
+			var next []string
+			if !body.Replace {
+				for _, id := range rt.Models {
+					have[id] = true
+				}
+				next = append(next, rt.Models...)
 			}
+			for _, id := range chosen {
+				if have[id] {
+					continue
+				}
+				if _, ok := c.Model(id); !ok {
+					continue
+				}
+				have[id] = true
+				next = append(next, id)
+				added = append(added, id)
+			}
+			rt.Prompt = body.Prompt
+			if next == nil {
+				next = []string{}
+			}
+			rt.Models = next
+			return nil
 		}
-		return nil
+		return errRouteGone
 	})
+	if errors.Is(err, errRouteGone) {
+		WriteJSON(w, 404, map[string]any{"error": "yönlendirme bulunamadı"})
+		return
+	}
 	if err != nil {
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
+	if added == nil {
+		added = []string{}
+	}
 	s.App.Store.Audit("admin", "route_prompt_fill", body.Route)
-	WriteJSON(w, 200, map[string]any{"added": chosen, "considered": len(pool), "matched": matched,
+	WriteJSON(w, 200, map[string]any{"added": added, "considered": len(pool), "matched": matched,
 		"selector": sel.ID, "summary": spec.Summary, "relaxed": relaxed, "spec": spec})
 }

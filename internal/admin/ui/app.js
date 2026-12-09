@@ -49,10 +49,19 @@ function num0(v) { return num(Math.round(Number(v) || 0)); }
 function pct(v) { return (Number(v || 0) * 100).toFixed(1) + "%"; }
 // Go'nun sıfır zamanı ("0001-01-01…") dolu görünür; gerçek bir zaman sayılmaz.
 function hasTime(v) { if (!v) return false; const d = new Date(v); return !isNaN(d) && d.getFullYear() > 1970; }
+// ISO (UTC) zamanı datetime-local alanı için YEREL saate çevirir.
+function localDT(v) {
+  const d = v ? new Date(v) : null;
+  if (!d || isNaN(d)) return "";
+  const p = (n) => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "T" + p(d.getHours()) + ":" + p(d.getMinutes());
+}
 function when(v) { if (!v) return "—"; const d = new Date(v); if (isNaN(d)) return String(v); if (!hasTime(v)) return "—"; return d.toLocaleString(state.lang === "tr" ? "tr-TR" : "en-US"); }
 function dur(v) { return v ? (v >= 1000 ? (v / 1000).toFixed(1) + "s" : Math.round(v) + "ms") : "—"; }
 function safeURL(u) { try { const x = new URL(u); return (x.protocol === "https:" || x.protocol === "http:") ? u : "#"; } catch (_) { return "#"; } }
 function tag(text, cls) { return h("span", { class: "tag " + (cls || ""), text }); }
+
+window.addEventListener("beforeunload", (e) => { if (state.routeDraft) { e.preventDefault(); e.returnValue = ""; } });
 
 let toastTimer = null;
 function toast(msg, kind) {
@@ -88,6 +97,8 @@ async function api(path, method, body) {
 
 function applyStaticI18n() {
   document.documentElement.lang = state.lang;
+  const lt = document.querySelector("#lang-toggle");
+  if (lt) lt.textContent = state.lang === "tr" ? "EN" : "TR";
   document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
 }
 
@@ -115,7 +126,7 @@ async function boot() {
   $("#lang-toggle").textContent = state.lang === "tr" ? "EN" : "TR";
   showApp();
   if (state.me.consent_accepted === false) showConsent();
-  setupNav();
+  if (!state.wired) { setupNav(); state.wired = true; }
   connectEvents();
   await go(state.section);
 }
@@ -160,7 +171,10 @@ function setupNav() {
   });
 }
 
-async function go(section) {
+let navSeq = 0;
+async function go(section, opts) {
+  const silent = !!(opts && opts.silent);
+  navSeq++;
   state.section = section;
   document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.section === section));
   const activeBtn = document.querySelector('#nav button.active');
@@ -173,8 +187,10 @@ async function go(section) {
   };
   $("#section-title").textContent = t(map[section] || "nav_overview");
   const content = $("#content");
-  clear(content);
-  content.appendChild(h("p", { class: "muted", text: t("loading") }));
+  if (!silent) {
+    clear(content);
+    content.appendChild(h("p", { class: "muted", text: t("loading") }));
+  }
   try {
     if (section === "overview") await renderOverview();
     else if (section === "providers") await renderProviders();
@@ -214,6 +230,12 @@ function restoreScroll(state) {
   });
 }
 
+// Eski (yavaş kalmış) bir render, kullanıcı başka sayfaya geçtiyse içeriği ezmesin.
+function setContentFor(seq, ...nodes) {
+  if (seq !== navSeq) return;
+  setContent(...nodes);
+}
+
 function setContent(...nodes) {
   const content = $("#content");
   const scroll = captureScroll();
@@ -248,6 +270,7 @@ function updateChrome(ov) {
 
 
 async function renderOverview() {
+  const __seq = navSeq;
   const ov = await api("/admin/api/overview");
   state.overview = ov;
   updateChrome(ov);
@@ -321,7 +344,7 @@ async function renderOverview() {
     stat(t("success_rate"), okRate, t("error") + ": " + num0(today.errors), sparkline(last14.map((d) => d.errors))),
     stat(t("cache"), pct(ov.cache_ratio), num0(ov.cache_samples) + " " + t("requests")),
     stat(t("month") + " " + t("requests"), num0((ov.month || {}).requests), t("tokens") + ": " + num0((ov.month || {}).tokens)),
-    stat(t("people"), num0(ov.people), ov.sharing.mode),
+    stat(t("people"), num0(ov.people), (ov.sharing || {}).mode || "off"),
     stat(t("avg"), dur(today.avg_duration_ms), t("completed") + ": " + num0(today.ok)),
     stat(t("limit_status"), t("open_limits"), t("limit_note_short"))
   );
@@ -336,7 +359,7 @@ async function renderOverview() {
       when(r.ts), statusTag(r.status), r.person_name || "owner", r.model,
       num0(r.usage.input_tokens + r.usage.output_tokens + r.usage.cache_write_tokens + r.usage.cache_read_tokens),
       dur(r.duration_ms), h("span", { class: "truncate", text: r.reason, title: r.reason })
-    ]), (i) => openRequest((ov.recent || [])[i].id));
+    ]), (i) => openRequest((ov.recent || [])[i].id).catch((e) => toast(e.message, "bad")));
   // --- grafikler ---
   const series = ov.daily_series || [];
   const monthly = ov.monthly_series || [];
@@ -370,7 +393,7 @@ async function renderOverview() {
     return [p.name, num(remReq), num(remTok), num0(u.requests_day), num0(u.tokens_day), api.requests_reset || api.tokens_reset || "—"];
   });
   const quotaHost = h("div", { class: "quota-card", style: "margin-top:14px" }, h("p", { class: "muted", text: t("loading") }));
-  setContent(
+  setContentFor(__seq, 
     connCard,
     cards,
     charts,
@@ -406,7 +429,7 @@ function resetIn(iso) {
 
 // Kota ölçeri: ad, doluluk çubuğu, değer ve sıfırlanma. frac 0..1 veya null.
 function meter(label, frac, valueText, sub, actions) {
-  const f = frac == null ? null : Math.max(0, Math.min(1, frac));
+  const f = (frac == null || !isFinite(frac)) ? null : Math.max(0, Math.min(1, frac));
   const level = f == null ? "" : f >= 0.9 ? "bad" : f >= 0.7 ? "warn" : "ok";
   return h("div", { class: "qmeter" },
     h("div", { class: "qm-head" },
@@ -436,7 +459,7 @@ function quotaForm(group, existing, list, reload) {
   const unit = h("input", { value: q.unit, placeholder: "USD / token / istek" });
   const limit = h("input", { type: "number", min: "0", step: "any", value: String(q.limit) });
   const used = h("input", { type: "number", min: "0", step: "any", value: String(q.used) });
-  const reset = h("input", { type: "datetime-local", value: q.reset_at ? q.reset_at.slice(0, 16) : "" });
+  const reset = h("input", { type: "datetime-local", value: localDT(q.reset_at) });
   const note = h("input", { value: q.note || "", placeholder: t("quota_note_ph") });
   const err = h("p", { class: "error", role: "alert" });
   const body = h("div", { class: "stack" },
@@ -806,7 +829,8 @@ function providerIsConfigured(pv) {
 }
 
 async function renderProviders() {
-  if (state.checkTimer) { clearInterval(state.checkTimer); state.checkTimer = null; }
+  const __seq = navSeq;
+  if (state.checkTimer) { clearTimeout(state.checkTimer); state.checkTimer = null; }
   const data = await api("/admin/api/providers");
   state.providers = (data.providers || []).map((x) => x);
   const checkData = await api("/admin/api/models/check").catch(() => ({ check: null, minutes: 0 }));
@@ -829,49 +853,154 @@ async function renderProviders() {
     h("div", { class: "row end", style: "margin-top:10px" },
       h("label", { class: "switch" }, h("input", { type: "checkbox", id: "np-private" }), t("allow_private")),
       h("button", { text: t("add"), onclick: addCustomProvider })));
-  const checkText = (c) => {
-    if (!c) return t("check_never");
-    if (c.running) return t("check_running") + " " + c.done + "/" + c.total;
-    return t("check_last") + ": " + (c.finished_at ? when(c.finished_at) : "—") +
-      " · " + t("check_removed") + ": " + (c.removed || 0) + " · " + t("check_failed") + ": " + (c.failed || 0);
+  // --- Model kontrolü kartı (sayfanın en altında) ---
+  const checkBox = h("div", { class: "card mcheck" });
+  let mcScope = state.checkScope || "";
+  const mcActionLabel = { delisted: "mc_a_delisted", rejected: "mc_a_rejected", reenabled: "mc_a_reenabled", added: "mc_a_added", attached: "mc_a_attached" };
+  const mcActionCls = { delisted: "warn", rejected: "bad", reenabled: "ok", added: "info", attached: "info" };
+  const statChip = (label, val, cls) => h("span", { class: "mc-chip " + (cls || "") }, h("b", { text: String(val) }), h("span", { text: label }));
+  const paintCheck = (d) => {
+    const c = d.check || {};
+    const running = !!c.running;
+    const hasRun = !!(c.started_at);
+    const phaseLabel = { discover: "mc_ph_discover", delist: "mc_ph_delist", test: "mc_ph_test", apply: "mc_ph_apply" };
+    const pct = c.total ? Math.min(100, Math.round((c.done || 0) * 100 / c.total)) : (running ? 5 : 0);
+    const provSel = selectEl("", [["", t("mc_all_providers")]].concat((d.providers || []).filter((p) => p.enabled).map((p) => [p.id, p.name])), mcScope);
+    provSel.style.maxWidth = "220px";
+    provSel.onchange = () => { mcScope = provSel.value; state.checkScope = mcScope; };
+    const run = async (mode) => {
+      if (!window.confirm(t(mode === "list" ? "mc_confirm_list" : "mc_confirm_full"))) return;
+      try { await api("/admin/api/models/check", "POST", { mode, provider: mcScope }); pollCheck(); }
+      catch (e) { toast(e.message, "bad"); }
+    };
+    const cancel = async () => { try { await api("/admin/api/models/check/cancel", "POST", {}); } catch (e) { toast(e.message, "bad"); } };
+    const saveSchedule = async () => {
+      const el = checkBox.querySelector("#check-minutes");
+      try { await api("/admin/api/models/check/schedule", "POST", { minutes: Number(el.value || 0) }); toast(t("ok"), "ok"); }
+      catch (e) { toast(e.message, "bad"); }
+    };
+    const head = h("div", { class: "row between", style: "flex-wrap:wrap;gap:8px" },
+      h("h3", { text: t("model_check") }),
+      h("div", { class: "row", style: "gap:8px;flex-wrap:wrap" },
+        provSel,
+        running ? h("button", { class: "danger small", text: t("mc_cancel"), onclick: cancel }) : null,
+        h("button", { class: "ghost", text: t("mc_run_list"), disabled: running || undefined, title: t("mc_run_list_hint"), onclick: () => run("list") }),
+        h("button", { text: t("check_models"), disabled: running || undefined, title: t("mc_run_full_hint"), onclick: () => run("full") })));
+    const nodes = [head, h("p", { class: "hint", text: t("check_hint") })];
+
+    if (running) {
+      nodes.push(h("div", { class: "mc-progress" },
+        h("div", { class: "mc-bar" }, h("i", { style: "width:" + pct + "%" })),
+        h("span", { class: "hint", text: t(phaseLabel[c.phase] || "check_running") + (c.phase === "test" ? " · " + (c.done || 0) + "/" + (c.total || 0) : "") })));
+    } else if (!hasRun) {
+      nodes.push(h("p", { class: "hint", text: t("check_never") }));
+    } else {
+      nodes.push(h("p", { class: "hint" },
+        t("check_last") + ": " + when(c.finished_at) + " · " + t("mc_duration") + " " + dur(c.duration_ms) + " · " +
+        t(c.mode === "list" ? "mc_mode_list" : "mc_mode_full") + " · " + t(c.trigger === "schedule" ? "mc_trig_schedule" : "mc_trig_manual") +
+        (c.scope ? " · " + c.scope : "") + (c.cancelled ? " · " + t("mc_cancelled") : "")));
+    }
+    if (hasRun) {
+      const rejected = c.failed || 0;
+      nodes.push(h("div", { class: "mc-chips" },
+        statChip(t("mc_s_providers"), c.providers || 0),
+        statChip(t("mc_s_tested"), c.total || 0),
+        statChip(t("mc_s_rejected"), rejected, rejected ? "bad" : ""),
+        statChip(t("mc_s_delisted"), c.delisted || 0, c.delisted ? "warn" : ""),
+        statChip(t("mc_s_reenabled"), c.reenabled || 0, c.reenabled ? "ok" : ""),
+        statChip(t("mc_s_added"), c.added || 0, c.added ? "info" : ""),
+        statChip(t("mc_s_attached"), c.attached || 0)));
+      // Tablo, şu anki etkin sağlayıcılardan kurulur (Sağlayıcılar sayfasıyla aynı küme);
+      // son kontrolde olmayan sağlayıcılar "henüz denenmedi" görünür, artık kapalı/silinenler gizlenir.
+      const repBy = {};
+      (c.reports || []).forEach((r) => { repBy[r.id] = r; });
+      const cur = d.providers || [];
+      const hidden = (c.reports || []).filter((r) => !cur.some((p) => p.id === r.id)).length;
+      const dash = h("span", { class: "hint", text: "—" });
+      const rows = cur.map((p) => {
+        const r = repBy[p.id];
+        const reasons = r ? Object.entries(r.reasons || {}).map(([k, v]) => k + " ×" + v).join(", ") : "";
+        const note = r && r.error ? tag(r.error, "bad") : (r && r.issue ? tag(r.issue, "warn") : null);
+        const num = (v) => (r ? String(v || 0) : "—");
+        return h("tr", {},
+          h("td", {}, h("strong", { text: p.name || p.id }), p.enabled ? null : tag(t("disabled"), "warn"), p.key_present ? null : tag(t("key_missing"), "warn")),
+          h("td", { title: t("mc_catalog_hint"), text: p.models_enabled + "/" + p.models_total +
+            (p.models_auto_disabled ? " · " + p.models_auto_disabled + " " + t("mc_auto_off") : "") +
+            (p.models_manual_off ? " · " + p.models_manual_off + " " + t("mc_manual_off") : "") }),
+          h("td", { text: num(r && r.listed) }),
+          h("td", { text: num(r && r.added) }),
+          h("td", { text: num(r && r.tested) }),
+          h("td", { text: r ? String(r.ok || 0) + (r.correct ? " (" + r.correct + " ✓)" : "") : "—" }),
+          h("td", { text: r && r.ok ? dur(r.avg_ms) : "—" }),
+          h("td", { text: num(r && r.rejected) }),
+          h("td", { text: num(r && r.transient) }),
+          h("td", { text: num(r && r.delisted) }),
+          h("td", {}, r ? [note, reasons ? h("div", { class: "hint", text: reasons }) : null,
+              r.sample ? h("div", { class: "hint", title: t("mc_sample"), text: "↳ " + r.sample }) : null]
+            : h("span", { class: "hint", text: p.enabled ? t("mc_not_checked") : t("mc_provider_off") })));
+      });
+      if (cur.length) {
+        nodes.push(h("details", { open: state.mcProvOpen !== false || undefined, ontoggle: (e) => { state.mcProvOpen = e.target.open; } },
+          h("summary", { text: t("mc_per_provider") + " (" + cur.length + ")" }),
+          hidden ? h("p", { class: "hint", text: hidden + " " + t("mc_hidden_note") }) : null,
+          h("div", { class: "table-wrap", style: "margin-top:6px" }, h("table", {},
+            h("thead", {}, h("tr", {}, ...["mc_c_provider", "mc_c_catalog", "mc_c_listed", "mc_c_new", "mc_c_tested", "mc_c_ok", "mc_c_latency", "mc_c_rejected", "mc_c_transient", "mc_c_delisted", "mc_c_notes"].map((k) => h("th", { text: t(k) })))),
+            h("tbody", {}, rows)))));
+      }
+      const ch = c.changes || [];
+      if (ch.length) {
+        nodes.push(h("details", { open: state.mcChangesOpen || undefined, ontoggle: (e) => { state.mcChangesOpen = e.target.open; } },
+          h("summary", { text: t("mc_changes") + " (" + ch.length + (ch.length >= 400 ? "+" : "") + ")" }),
+          h("div", { class: "mc-changes" }, ch.map((x) => h("div", { class: "mc-change" },
+            tag(t(mcActionLabel[x.action] || x.action), mcActionCls[x.action] || ""),
+            h("span", { class: "mc-cname", title: x.model, text: x.name || x.model }),
+            h("span", { class: "hint", text: x.provider + (x.reason ? " · " + x.reason : "") }),
+            x.detail ? h("span", { class: "hint", style: "flex-basis:100%;padding-left:6px", title: x.detail, text: "↳ " + x.detail }) : null)))));
+      }
+    }
+    const hist = d.history || [];
+    if (hist.length) {
+      nodes.push(h("details", { open: state.mcHistOpen || undefined, ontoggle: (e) => { state.mcHistOpen = e.target.open; } },
+        h("summary", { text: t("mc_history") + " (" + hist.length + ")" }),
+        h("div", { class: "table-wrap", style: "margin-top:6px" }, h("table", {},
+          h("thead", {}, h("tr", {}, ...["mc_h_when", "mc_h_mode", "mc_h_tested", "mc_h_rejected", "mc_h_delisted", "mc_h_reenabled", "mc_h_added", "mc_h_issues", "mc_duration"].map((k) => h("th", { text: t(k) })))),
+          h("tbody", {}, hist.map((x) => h("tr", {},
+            h("td", { text: when(x.started_at) + (x.trigger === "schedule" ? " ⏱" : "") }),
+            h("td", { text: t(x.mode === "list" ? "mc_mode_list" : "mc_mode_full") + (x.cancelled ? " · " + t("mc_cancelled") : "") }),
+            h("td", { text: String(x.tested || 0) }), h("td", { text: String(x.failed || 0) }),
+            h("td", { text: String(x.delisted || 0) }), h("td", { text: String(x.reenabled || 0) }),
+            h("td", { text: String(x.added || 0) }), h("td", { text: String(x.issues || 0) }),
+            h("td", { text: dur(x.duration_ms) }))))))));
+    }
+    nodes.push(h("details", {},
+      h("summary", { text: t("mc_rules") }),
+      h("ul", { class: "hint mc-rules" }, ["mc_rule_1", "mc_rule_2", "mc_rule_3", "mc_rule_4", "mc_rule_5"].map((k) => h("li", { text: t(k) })))));
+    nodes.push(h("div", { class: "row", style: "margin-top:8px;flex-wrap:wrap" },
+      h("label", { class: "switch" }, h("input", { type: "number", id: "check-minutes", min: "0", max: "1440", value: d.minutes || 0, style: "max-width:90px" }), t("check_interval")),
+      h("button", { class: "small", text: t("save"), onclick: saveSchedule }),
+      h("span", { class: "hint", text: d.minutes > 0 && d.next_at ? t("mc_next") + ": " + when(d.next_at) : t("check_interval_hint") })));
+    checkBox.replaceChildren(...nodes);
   };
   const pollCheck = () => {
-    if (state.checkTimer) clearInterval(state.checkTimer);
-    state.checkTimer = setInterval(async () => {
-      if (state.section !== "providers") { clearInterval(state.checkTimer); state.checkTimer = null; return; }
+    if (state.checkTimer) clearTimeout(state.checkTimer);
+    let fails = 0;
+    const tick = async () => {
+      if (state.section !== "providers") { state.checkTimer = null; return; }
       try {
         const d = await api("/admin/api/models/check");
-        const el = document.querySelector("#check-status");
-        if (el) el.textContent = checkText(d.check);
-        if (d.check && !d.check.running) {
-          clearInterval(state.checkTimer); state.checkTimer = null;
-          toast(t("check_done"), "ok");
-          await renderProviders();
-        }
-      } catch (_) { clearInterval(state.checkTimer); state.checkTimer = null; }
-    }, 1500);
+        fails = 0;
+        const a = document.activeElement;
+        const editing = a && checkBox.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName);
+        const finished = d.check && !d.check.running;
+        if (!editing || finished) paintCheck(d); // yazarken/seçerken alanı bozma
+        if (finished) { state.checkTimer = null; toast(t("check_done"), "ok"); return; }
+      } catch (_) { if (++fails >= 3) { state.checkTimer = null; return; } }
+      state.checkTimer = setTimeout(tick, 1500);
+    };
+    state.checkTimer = setTimeout(tick, 1500);
   };
-  const startCheck = async () => {
-    if (!window.confirm(t("check_confirm"))) return;
-    try { await api("/admin/api/models/check", "POST", {}); pollCheck(); }
-    catch (e) { toast(e.message, "bad"); }
-  };
-  const saveSchedule = async () => {
-    const el = document.querySelector("#check-minutes");
-    try {
-      await api("/admin/api/models/check/schedule", "POST", { minutes: Number(el.value || 0) });
-      toast(t("ok"), "ok");
-    } catch (e) { toast(e.message, "bad"); }
-  };
-  const checkCard = h("div", { class: "card" },
-    h("div", { class: "row between" }, h("h3", { text: t("model_check") }),
-      h("button", { text: t("check_models"), onclick: startCheck })),
-    h("p", { class: "hint", text: t("check_hint") }),
-    h("p", { class: "hint", id: "check-status", text: checkText(checkData.check) }),
-    h("div", { class: "row", style: "margin-top:8px" },
-      h("label", { class: "switch" }, h("input", { type: "number", id: "check-minutes", value: checkData.minutes || 0, style: "max-width:90px" }), t("check_interval")),
-      h("button", { class: "small", text: t("save"), onclick: saveSchedule }),
-      h("span", { class: "hint", text: t("check_interval_hint") })));
+  paintCheck(checkData);
+  state.refreshCheck = async () => { try { paintCheck(await api("/admin/api/models/check")); } catch (_) {} };
   if (checkData.check && checkData.check.running) pollCheck();
 
   const otherBlock = other.length
@@ -883,15 +1012,15 @@ async function renderProviders() {
       h("summary", { text: t("providers_other") + " (" + other.length + ")" }),
       h("div", { class: "grid", style: "gap:14px;margin-top:12px" }, ...otherCards))
     : null;
-  setContent(
+  setContentFor(__seq, 
     h("div", { class: "grid", style: "gap:10px" },
-      checkCard,
       h("p", { class: "hint", text: t("providers_note") }),
       h("h3", { text: t("providers_working") + (working.length ? " (" + working.length + ")" : "") }),
       working.length ? null : h("div", { class: "empty", text: t("providers_none_working") }),
       ...cards,
       otherBlock,
-      addForm));
+      addForm,
+      checkBox));
 }
 
 function providerCard(pv, idx, showDelete) {
@@ -903,7 +1032,8 @@ function providerCard(pv, idx, showDelete) {
       ? h("span", { class: "tag ok", text: pv.key_source + (pv.key_hint ? " · " + pv.key_hint : "") })
       : h("span", { class: "tag bad", text: t("key_missing") });
   const keyInput = h("input", { type: "password", placeholder: t("api_key"), autocomplete: "off" });
-  const baseInput = h("input", { value: p.base_url || "" });
+  const origBase = p.base_url || "";
+  const baseInput = h("input", { value: origBase });
   const envInput = h("input", { value: p.env_var || "", placeholder: p.id === "openai" ? "OPENAI_API_KEY" : p.id === "google" ? "GEMINI_API_KEY" : "" });
   const serversInput = h("input", { value: (p.servers || []).join(", "), placeholder: "provider-a, provider-b" });
   const enabled = h("input", { type: "checkbox", checked: p.enabled });
@@ -917,12 +1047,27 @@ function providerCard(pv, idx, showDelete) {
     p.allow_private = privateBox.checked;
     await api("/admin/api/providers", "PUT", { providers: state.providers.map((x) => x.provider) });
   };
+  // Etkin kutusu yalnız "enabled" alanını yazar; düzenlenmemiş adres/anahtar alanlarını sunucuya göndermez.
   enabled.addEventListener("change", async () => {
-    try { await persist(); toast(t("ok"), "ok"); }
-    catch (e) { enabled.checked = !enabled.checked; toast(e.message, "bad"); }
+    const was = p.enabled;
+    try {
+      // Özel sağlayıcıyı açarken adres onayı gerekir: önce kayıtlı adresi sına.
+      if (enabled.checked && p.kind === "custom") {
+        await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/test", "POST", { base_url: p.base_url, allow_private: p.allow_private });
+      }
+      p.enabled = enabled.checked;
+      await api("/admin/api/providers", "PUT", { providers: state.providers.map((x) => x.provider) });
+      toast(t("ok"), "ok"); if (state.refreshCheck) state.refreshCheck();
+    } catch (e) { p.enabled = was; enabled.checked = was; toast(e.message, "bad"); }
   });
   const saveBtn = h("button", { class: "small", text: t("save"), onclick: async () => {
+    const prev = { base_url: p.base_url, env_var: p.env_var, servers: p.servers, enabled: p.enabled, allow_private: p.allow_private };
     try {
+      // Özel sağlayıcıda yeni adres önce sınanıp onaylanmalı; Kaydet bunu kendisi yapar.
+      const nb = baseInput.value.trim();
+      if (p.kind === "custom" && enabled.checked && nb.replace(/\/+$/, "") !== (origBase || "").replace(/\/+$/, "")) {
+        await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/test", "POST", { base_url: nb, allow_private: privateBox.checked });
+      }
       await persist();
       if (p.auth_style !== "none" && keyInput.value.trim()) {
         await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/key", "POST", { api_key: keyInput.value.trim() });
@@ -931,14 +1076,17 @@ function providerCard(pv, idx, showDelete) {
       state.providerOpen[p.id] = true;
       toast(t("ok"), "ok"); await renderProviders();
     }
-    catch (e) { toast(e.message, "bad"); }
+    catch (e) { Object.assign(p, prev); toast(e.message, "bad"); }
   }});
   const testBtn = h("button", { class: "ghost small", text: t("test"), onclick: async () => {
     status.textContent = "…"; status.className = "hint";
     try {
-      const r = await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/test", "POST", {});
+      const r = await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/test", "POST",
+        { base_url: baseInput.value.trim(), allow_private: privateBox.checked });
+      const changed = baseInput.value.trim().replace(/\/+$/, "") !== (origBase || "").replace(/\/+$/, "");
       status.textContent = t("test_result") + ": OK · " + r.latency_ms + "ms" +
-        (r.models_added ? " · " + r.models_added + " " + t("models_added") : "");
+        (r.models_added ? " · " + r.models_added + " " + t("models_added") : "") +
+        (changed ? " · " + t("test_save_hint") : "");
       status.className = "hint ok";
       if (r.approved) { pv.approved = true; }
     } catch (e) { status.textContent = t("test_result") + ": " + e.message; status.className = "hint bad"; }
@@ -1028,6 +1176,7 @@ async function addCustomProvider() {
 // --- routing -------------------------------------------------------------
 
 async function renderRouting() {
+  const __seq = navSeq;
   const [data, modelsData, provData] = await Promise.all([
     api("/admin/api/routing"),
     api("/admin/api/models"),
@@ -1053,20 +1202,47 @@ async function renderRouting() {
     }));
     if (added > 0) { await renderRouting(); return; }
   }
-  const routes = (rt.routes || []).map((r) => ({ name: r.name, models: (r.models || []).slice(), mode: r.mode || "fallback", prompt: r.prompt || "" }));
+  const copyRoutes = (list) => list.map((r) => ({ name: r.name, models: (r.models || []).slice(), mode: r.mode || "fallback", prompt: r.prompt || "" }));
+  const serverRoutes = copyRoutes(rt.routes || []);
+  // Kaydedilmemiş taslak varsa o gösterilir; değişiklikler Kaydet'e basılana kadar sunucuya gitmez.
+  const routes = state.routeDraft ? copyRoutes(state.routeDraft) : serverRoutes;
+  const dirty = !!state.routeDraft;
   if (!routes.some((r) => r.name === state.selectedRoute)) {
     state.selectedRoute = routes.length ? routes[0].name : "";
   }
   const selected = routes.find((r) => r.name === state.selectedRoute) || null;
   const validName = (name) => /^[\p{L}\p{N}._·& -]{1,40}$/u.test(name) && name.trim() === name;
 
+  // Değişiklik taslağa yazılır; sunucuya yalnız Kaydet ile gider.
   const persistRoutes = async (next, select) => {
+    if (state.routeBusy) return; // yeniden çizim bitmeden gelen ikinci tıklama eski görünümle çalışmasın
+    state.routeBusy = true;
     try {
-      await api("/admin/api/routing", "PUT", Object.assign({}, rt, { routes: next }));
       if (select !== undefined) state.selectedRoute = select;
-      toast(t("ok"), "ok");
+      const draft = copyRoutes(next);
+      state.routeDraft = JSON.stringify(draft) === JSON.stringify(serverRoutes) ? null : draft;
+      if (!state.routeDraft) state.routeRenames = {};
       await renderRouting();
-    } catch (e) { toast(e.message, "bad"); }
+    } finally { state.routeBusy = false; }
+  };
+  const saveRoutes = async () => {
+    if (!state.routeDraft) return true;
+    try {
+      // Yeniden adlandırılan yönlendirmeyi gösteren kural referanslarını da taşı.
+      const ren = state.routeRenames || {};
+      const fix = (n) => (Object.prototype.hasOwnProperty.call(ren, n) ? ren[n] : n);
+      const rules = (rt.rules || []).map((r) => Object.assign({}, r, { primary: fix(r.primary), fallbacks: (r.fallbacks || []).map(fix) }));
+      await api("/admin/api/routing", "PUT", Object.assign({}, rt, { rules, routes: state.routeDraft }));
+      state.routeDraft = null; state.routeRenames = {};
+      toast(t("route_saved"), "ok");
+      await renderRouting();
+      return true;
+    } catch (e) { toast(e.message, "bad"); return false; }
+  };
+  const discardRoutes = async () => {
+    if (!window.confirm(t("route_discard_confirm"))) return;
+    state.routeDraft = null; state.routeRenames = {};
+    await renderRouting();
   };
 
   const modelLabel = (m) => {
@@ -1183,7 +1359,13 @@ async function renderRouting() {
     const name = entered.trim();
     if (!validName(name)) { toast(t("route_name_invalid"), "bad"); return; }
     if (name !== selected.name && routes.some((r) => r.name === name)) { toast(t("route_exists"), "bad"); return; }
-    await persistRoutes(routes.map((r) => r.name === selected.name ? { name, models: r.models } : r), name);
+    if (name !== selected.name) {
+      state.routeRenames = state.routeRenames || {};
+      const origin = Object.keys(state.routeRenames).find((k) => state.routeRenames[k] === selected.name) || selected.name;
+      state.routeRenames[origin] = name;
+      if (state.routeSel && state.routeSel[selected.name]) { state.routeSel[name] = state.routeSel[selected.name]; delete state.routeSel[selected.name]; }
+    }
+    await persistRoutes(routes.map((r) => r.name === selected.name ? Object.assign({}, r, { name }) : r), name);
   }}) : null;
   const deleteBtn = selected ? h("button", { class: "ghost small", style: "color:var(--bad)", text: t("delete"), onclick: async () => {
     if (!window.confirm(t("confirm_delete_route"))) return;
@@ -1231,16 +1413,16 @@ async function renderRouting() {
       if (target === idx) return;
       rows[target].classList.add(target > idx ? "drop-after" : "drop-before");
     };
+    // Hedef: imlecin altındaki satırın indeksi (sınırlara kırpılır); splice(target) bununla tutarlı.
     const calc = (y) => {
-      let best = rows.length - 1;
       for (let i = 0; i < rows.length; i++) {
-        const b = rows[i].getBoundingClientRect();
-        if (y < b.top + b.height / 2) { best = i; break; }
+        if (y < rows[i].getBoundingClientRect().bottom) return i;
       }
-      return best;
+      return rows.length - 1;
     };
     let raf = 0;
     const tick = () => {
+      if (!handle.isConnected) { finish(null, true); return; } // liste yeniden çizildi
       const b = listEl.getBoundingClientRect();
       const edge = 40;
       if (lastY < b.top + edge) listEl.scrollTop -= Math.ceil((b.top + edge - lastY) / 4);
@@ -1330,7 +1512,9 @@ async function renderRouting() {
   const promptBox = (() => {
     if (!selected) return null;
     const ta = h("textarea", { rows: "3", maxlength: "4000", style: "width:100%", placeholder: t("route_prompt_ph") });
-    ta.value = selected.prompt || "";
+    state.routePromptDraft = state.routePromptDraft || {};
+    ta.value = state.routePromptDraft[selected.name] != null ? state.routePromptDraft[selected.name] : (selected.prompt || "");
+    ta.addEventListener("input", () => { state.routePromptDraft[selected.name] = ta.value; });
     const selOpts = [["", t("route_prompt_auto")]].concat(models
       .filter((m) => { const p = providers.find((x) => x.id === m.provider_id); return m.enabled && p && p.enabled && (m.provider_id === "claudecode" || m.quality !== "ekonomik"); })
       .map((m) => [m.id, modelLabel(m)]));
@@ -1341,9 +1525,11 @@ async function renderRouting() {
     btn.onclick = async () => {
       const text = ta.value.trim();
       if (!text) { toast(t("route_prompt_empty"), "bad"); return; }
+      if (state.routeDraft && !(await saveRoutes())) return;
       btn.disabled = true; btn.textContent = t("route_prompt_busy");
       try {
         const r = await api("/admin/api/routing/suggest", "POST", { route: selected.name, prompt: text, selector: selSel.value, replace: repl.checked });
+        delete state.routePromptDraft[selected.name];
         toast((r.summary ? r.summary + " — " : "") + (r.added || []).length + " " + t("route_prompt_done") + " (" + (r.matched || 0) + " " + t("route_prompt_matched") + ")", (r.added || []).length ? "ok" : "bad");
         await renderRouting();
       } catch (e) { toast(e.message, "bad"); btn.disabled = false; btn.textContent = t("route_prompt_go"); }
@@ -1448,7 +1634,10 @@ async function renderRouting() {
   data.tasks.forEach((task) => {
     data.tiers.forEach((tier) => {
       const rule = (rt.rules || []).find((r) => r.task === task && r.tier === tier) || { primary: "", effort: "medium", fallbacks: [] };
-      const primary = selectEl("", modelOpts, rule.primary);
+      // Kuralın birincil modeli kapalıysa/bilinmiyorsa seçenek olarak tut; yoksa Kaydet kuralı sessizce siler.
+      const optsFor = !rule.primary || modelOpts.some((o) => o[0] === rule.primary)
+        ? modelOpts : modelOpts.concat([[rule.primary, rule.primary + " (" + t("disabled") + ")"]]);
+      const primary = selectEl("", optsFor, rule.primary);
       const effort = selectEl("", [["low", "low"], ["medium", "medium"], ["high", "high"]], rule.effort);
       const fallbacks = h("input", { value: (rule.fallbacks || []).join(", "), placeholder: "model-a, model-b" });
       primary.dataset.task = task; primary.dataset.tier = tier; primary.dataset.kind = "primary";
@@ -1480,7 +1669,7 @@ async function renderRouting() {
       sensitive_only_local: sensitiveLocal.checked,
       allow_models: allowModels.value.split(",").map((x) => x.trim()).filter(Boolean),
       deny_models: denyModels.value.split(",").map((x) => x.trim()).filter(Boolean),
-      routes }));
+      routes: rt.routes || [] }));
       toast(t("ok"), "ok"); } catch (e) { toast(e.message, "bad"); }
   }});
 
@@ -1527,7 +1716,7 @@ async function renderRouting() {
         h("table", {}, h("thead", {}, h("tr", {}, [t("model"), t("quality"), t("context"), t("source"), t("verified_at"), t("stale"), t("enabled")].map((x) => h("th", { text: x })))),
           h("tbody", {}, mrows)))));
 
-  setContent(
+  setContentFor(__seq, 
     h("div", { class: "card" },
       h("div", { class: "row between" }, h("h3", { text: t("routes") })),
       h("p", { class: "hint", text: t("routes_hint") }),
@@ -1544,7 +1733,12 @@ async function renderRouting() {
         renameBtn, deleteBtn) : null),
     h("div", { class: "grid two", style: "margin-top:14px" },
       h("div", { class: "card" },
-        h("div", { class: "row between" }, h("h3", { text: t("route_models") }), sortBox),
+        h("div", { class: "row between", style: "flex-wrap:wrap;gap:8px" },
+          h("div", { class: "row", style: "gap:8px" }, h("h3", { text: t("route_models") }),
+            dirty ? tag(t("route_unsaved"), "warn") : null),
+          h("div", { class: "row", style: "gap:8px;flex-wrap:wrap" }, sortBox,
+            dirty ? h("button", { class: "ghost small", text: t("route_discard"), onclick: discardRoutes }) : null,
+            h("button", { class: "small", text: t("save"), disabled: dirty ? undefined : true, onclick: saveRoutes }))),
         h("p", { class: "hint", text: t("route_models_hint") }),
         promptBox,
         selected && selected.models.length ? bulkBar : null,
@@ -1559,6 +1753,7 @@ async function renderRouting() {
 // --- requests ------------------------------------------------------------
 
 async function renderRequests() {
+  const __seq = navSeq;
   const days = 7;
   const data = await api("/admin/api/requests?limit=150&days=" + days);
   const rows = (data.requests || []).map((r) => [
@@ -1567,13 +1762,13 @@ async function renderRequests() {
     r.cache_hit ? tag(t("cache_hit"), "ok") : "—", dur(r.duration_ms),
     h("span", { class: "truncate", title: r.reason, text: r.reason })
   ]);
-  setContent(
+  setContentFor(__seq, 
     h("div", { class: "card" },
       h("div", { class: "row between" }, h("h3", { text: t("nav_requests") }),
         h("button", { class: "ghost small", text: t("refresh"), onclick: () => go("requests") })),
       h("p", { class: "hint", text: "Son 7 gün · her deneme ayrı kayıtta" }),
       simpleTable([t("time"), t("status"), t("person"), t("task"), t("provider"), t("model"), t("tokens"), t("cache"), t("duration"), t("reason")],
-        rows, (i) => openRequest((data.requests || [])[i].id)))
+        rows, (i) => openRequest((data.requests || [])[i].id).catch((e) => toast(e.message, "bad"))))
   );
 }
 
@@ -1612,6 +1807,7 @@ async function openRequest(id) {
 }
 
 async function renderLimits() {
+  const __seq = navSeq;
   const data = await api("/admin/api/limits");
   const save = h("button", { text: t("save_limits"), onclick: async () => {
     const providers = [];
@@ -1676,7 +1872,7 @@ async function renderLimits() {
         field(t("monthly_tokens"), inp("mtok", p.monthly_tokens)),
         h("div", { class: "hint", text: "0 = " + t("no_limit") })));
   });
-  setContent(
+  setContentFor(__seq, 
     h("div", { class: "card" },
       h("div", { class: "row between" }, h("h3", { text: t("nav_limits") }), save),
       h("p", { class: "hint", text: t("limit_note") }),
@@ -1689,6 +1885,7 @@ async function renderLimits() {
 // --- sharing -------------------------------------------------------------
 
 async function renderSharing() {
+  const __seq = navSeq;
   const data = await api("/admin/api/sharing");
   state.share = data;
   const sh = data.sharing;
@@ -1702,6 +1899,8 @@ async function renderSharing() {
   const tls = h("input", { type: "checkbox", checked: sh.tls_enabled });
   const cert = h("input", { value: sh.tls_cert_file || "", placeholder: "/path/cert.pem" });
   const key = h("input", { value: sh.tls_key_file || "", placeholder: "/path/key.pem" });
+  const tlsFields = h("div", { class: "grid two", hidden: !tls.checked }, field("Cert", cert), field("Key", key));
+  tls.addEventListener("change", () => { tlsFields.hidden = !tls.checked; });
   const tunProv = selectEl("", [["none", "none"], ["tailscale", "Tailscale Serve"], ["cloudflare", "Cloudflare Tunnel"], ["custom", "Custom"]], sh.tunnel.provider);
   const tunHost = h("input", { value: sh.tunnel.public_host || "", placeholder: "router.tailnet.ts.net" });
   const tunIdent = h("input", { type: "checkbox", checked: sh.tunnel.require_identity });
@@ -1748,7 +1947,7 @@ async function renderSharing() {
     h("thead", {}, h("tr", {}, ["device", t("status"), t("time"), ""].map((x) => h("th", { text: x })))),
     h("tbody", {}, pairingRows))) : h("div", { class: "empty", text: t("no_data") });
 
-  setContent(
+  setContentFor(__seq, 
     h("div", { class: "card" },
       h("h3", { text: t("nav_sharing") }),
       h("p", { class: "hint", text: t("sharing_warning") }),
@@ -1756,7 +1955,7 @@ async function renderSharing() {
         field(t("sharing_mode"), mode), field(t("interface"), iface), field(t("auto_off"), autoOff),
         field(t("allowed_cidrs"), cidrs), field(t("public_hosts"), hosts)),
       h("div", { class: "row", style: "margin-top:10px" }, h("label", { class: "switch" }, tls, t("tls"))),
-      tls.checked ? h("div", { class: "grid two" }, field("Cert", cert), field("Key", key)) : null,
+      tlsFields,
       h("div", { class: "grid three", style: "margin-top:10px" },
         field(t("tunnel_provider"), tunProv), field(t("tunnel_host"), tunHost)),
       h("div", { class: "row", style: "margin-top:8px" }, h("label", { class: "switch" }, tunIdent, t("tunnel_identity"))),
@@ -1853,6 +2052,7 @@ async function createInvite(personID) {
 // --- freebies ------------------------------------------------------------
 
 async function renderFreebies() {
+  const __seq = navSeq;
   const data = await api("/admin/api/freebies");
   state.freebies = data;
   const results = h("div", { class: "grid", style: "gap:14px" });
@@ -1864,7 +2064,8 @@ async function renderFreebies() {
       const ok = Object.entries(r.results || {}).filter(([, v]) => !String(v).startsWith("error")).length;
       toast(ok + " " + t("added"), "ok");
       ids.forEach((id) => {
-        const box = results.querySelector('.cand-check[value="' + id + '"]');
+        if (String((r.results || {})[id] || "").startsWith("error")) return;
+        const box = results.querySelector('.cand-check[value="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]');
         if (box) {
           box.checked = false; box.disabled = true;
           const card = box.closest('.card');
@@ -1905,7 +2106,7 @@ async function renderFreebies() {
   const searchBtn = h("button", { text: t("search_button"), onclick: runSearch });
   const quotaRows = Object.entries(data.quota || {}).map(([pid, q]) => [pid, q.enabled ? t("enabled") : t("disabled"),
     q.minute_remaining, q.day_remaining, q.trains_on_data ? tag(t("free_trains"), "warn") : tag(t("free_no_train"), "ok")]);
-  setContent(
+  setContentFor(__seq, 
     h("div", { class: "card" },
       h("h3", { text: t("nav_freebies") }),
       h("p", { class: "hint", text: t("search_only_hint") }),
@@ -1990,6 +2191,7 @@ async function blockFreebie(id) {
 // --- playground ----------------------------------------------------------
 
 async function renderPlayground() {
+  const __seq = navSeq;
   const fmt = selectEl("", [["openai", "OpenAI Chat Completions"], ["anthropic", "Anthropic Messages"]], "openai");
   const body = h("textarea", { spellcheck: "false" });
   body.value = JSON.stringify({ model: "auto", messages: [{ role: "user", content: "Merhaba, kısaca kendini tanıt." }], max_tokens: 256 }, null, 2);
@@ -2045,7 +2247,7 @@ async function renderPlayground() {
       }
     } catch (e) { clear(out); out.appendChild(h("div", { class: "empty", text: e.message })); }
   }});
-  setContent(
+  setContentFor(__seq, 
     h("div", { class: "card" },
       h("h3", { text: t("nav_playground") }),
       h("p", { class: "hint", text: t("playground_hint") }),
@@ -2104,12 +2306,16 @@ function renderThemes() {
 }
 
 async function renderSettings() {
+  const __seq = navSeq;
   const cfg = await api("/admin/api/config");
   state.cfg = cfg;
   const lang = selectEl("", [["tr", "Türkçe"], ["en", "English"]], cfg.language);
   const ret = h("input", { type: "number", value: cfg.logging.retention_days });
   const contentOn = h("input", { type: "checkbox", checked: cfg.logging.content_opt_in });
   const contentMin = h("input", { type: "number", value: cfg.logging.content_minutes });
+  const contentField = field(t("content_minutes"), contentMin);
+  contentField.hidden = !contentOn.checked;
+  contentOn.addEventListener("change", () => { contentField.hidden = !contentOn.checked; });
   const features = {};
   const featureDefs = [
     ["response_cache", "feature_cache"], ["cache_markers", "feature_markers"], ["health_checks", "feature_health"],
@@ -2184,14 +2390,14 @@ async function renderSettings() {
   }});
   const audit = await api("/admin/api/audit?limit=100");
   const health = await api("/admin/api/health");
-  setContent(
+  setContentFor(__seq, 
     h("div", { class: "card" },
       h("h3", { text: t("nav_settings") }),
       h("p", { class: "hint", text: t("settings_hint") }),
       h("div", { class: "grid three", style: "margin-top:12px" },
         field(t("language"), lang), field(t("retention_days"), ret)),
       h("div", { class: "row", style: "margin-top:10px" }, h("label", { class: "switch" }, contentOn, t("content_opt_in"))),
-      contentOn.checked ? field(t("content_minutes"), contentMin) : null,
+      contentField,
       h("h3", { style: "margin-top:16px", text: t("features") }), featureBox,
       h("div", { class: "row end", style: "margin-top:12px" }, save)),
     backupCard,
@@ -2237,15 +2443,25 @@ function openModal(title, content) {
 function closeModal() { const x = $("#modal-backdrop"); if (x) x.remove(); }
 
 let refreshTimer = null;
+// Canlı yenileme: kullanıcı bir alana yazıyorsa ya da seçim yapıyorsa dokunma; içeriği silmeden çiz.
+function quietRefresh() {
+  if (state.section !== "overview" && state.section !== "requests") return;
+  const a = document.activeElement;
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && $("#content").contains(a)) return;
+  go(state.section, { silent: true });
+}
+let eventSource = null;
 function connectEvents() {
   try {
+    if (eventSource) { eventSource.close(); eventSource = null; }
     const es = new EventSource("/admin/api/events");
+    eventSource = es;
     es.addEventListener("request", () => {
       clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => { if (state.section === "overview" || state.section === "requests") go(state.section); }, 800);
+      refreshTimer = setTimeout(() => quietRefresh(), 800);
     });
     es.addEventListener("health", () => {
-      if (state.section === "overview") go("overview");
+      if (state.section === "overview") quietRefresh();
     });
     es.onerror = () => { /* EventSource reconnects by itself */ };
   } catch (_) {}

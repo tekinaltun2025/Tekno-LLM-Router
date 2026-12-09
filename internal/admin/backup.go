@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"time"
 
 	"github.com/tekinaltun/llm-router/internal/config"
@@ -102,6 +103,8 @@ func (s *Server) exportConfig(w http.ResponseWriter, r *http.Request, sc session
 // importConfig, dışa aktarılmış dosyayı geri yükler.
 // mode=merge: yalnız dosyadaki kayıtlar eklenir/güncellenir, diğerleri korunur.
 // mode=replace: yapılandırma dosyadaki hâle getirilir.
+// mode zorunludur; başka değer 400 döner. Sağlayıcı adresleri, köprü ve paylaşım
+// ayarları arayüzden kaydetmeyle aynı güvenlik denetimlerinden geçer.
 func (s *Server) importConfig(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	var body struct {
 		Mode    string     `json:"mode"`
@@ -109,6 +112,10 @@ func (s *Server) importConfig(w http.ResponseWriter, r *http.Request, sc session
 	}
 	if err := decode(r, &body); err != nil {
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
+		return
+	}
+	if body.Mode != "merge" && body.Mode != "replace" {
+		WriteJSON(w, 400, map[string]any{"error": `mode is required and must be "merge" or "replace"`})
 		return
 	}
 	if body.Payload.Format != "tekno-llm-router-backup" || body.Payload.Config == nil {
@@ -119,6 +126,44 @@ func (s *Server) importConfig(w http.ResponseWriter, r *http.Request, sc session
 	if err := next.Validate(); err != nil {
 		WriteJSON(w, 400, map[string]any{"error": "yedek doğrulanamadı: " + err.Error()})
 		return
+	}
+
+	cur := s.App.Config()
+	var warnings []string
+	// result: içe aktarma sonrası beklenen yapılandırma (denetimler bunun üzerinde).
+	result := next
+	if body.Mode == "merge" {
+		result = cur.Clone()
+		mergeConfig(result, next)
+	}
+	if err := checkConnect(result.Connect); err != nil {
+		WriteJSON(w, 400, map[string]any{"error": "yedek reddedildi: " + err.Error()})
+		return
+	}
+	if err := s.checkProviderSet(cur, result.Providers, modeImport); err != nil {
+		WriteJSON(w, 400, map[string]any{"error": "yedek reddedildi: " + err.Error()})
+		return
+	}
+	if body.Mode == "replace" {
+		norm := next.Clone()
+		norm.Normalize()
+		if !reflect.DeepEqual(cur.Sharing, norm.Sharing) {
+			active, _ := s.App.Store.CountPeople(false)
+			for _, p := range body.Payload.People {
+				if p.KeyHash == "" || p.Disabled || (!p.ExpiresAt.IsZero() && p.ExpiresAt.Before(time.Now())) {
+					continue
+				}
+				if _, exists, _ := s.App.Store.PersonByID(p.ID); !exists {
+					active++
+				}
+			}
+			if err := checkSharing(norm.Sharing, active); err != nil {
+				// Bu makinede geçersiz paylaşım ayarı (ağ arayüzü, TLS dosyaları, kişi yok):
+				// açık bırakmak yerine kapatılır.
+				next.Sharing.Mode = "off"
+				warnings = append(warnings, "paylaşım ayarı bu makinede geçersiz ("+err.Error()+"); paylaşım kapatıldı")
+			}
+		}
 	}
 
 	var err error
@@ -137,52 +182,68 @@ func (s *Server) importConfig(w http.ResponseWriter, r *http.Request, sc session
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
+	if body.Mode == "replace" {
+		s.dropOrphanSecrets(cur.Providers, next.Providers)
+	}
 
+	final := s.App.Config()
+	inFinal := func(id string) bool { _, ok := final.Provider(id); return ok }
 	restoredSecrets := 0
 	// Yeni biçim: düz anahtarlar hedef makinenin kendi kasasına/keyring'ine
 	// yeniden yazılır. Böylece yedek başka bir makinede de çalışır.
 	for id, plain := range body.Payload.ProviderKeys {
-		if plain == "" {
+		if plain == "" || !inFinal(id) {
 			continue
 		}
-		if _, err := s.App.Registry.SetSecret(id, plain); err == nil {
-			restoredSecrets++
+		if _, err := s.App.Registry.SetSecret(id, plain); err != nil {
+			warnings = append(warnings, "sağlayıcı anahtarı yazılamadı: "+id+": "+err.Error())
+			continue
 		}
+		restoredSecrets++
 	}
 	// Eski biçim: aynı makinede alınmış kasa şifreli metin.
 	for id, ct := range body.Payload.Secrets {
-		if ct == "" {
+		if ct == "" || !inFinal(id) {
 			continue
 		}
-		if err := s.App.Store.SetProviderSecret(id, ct, "imported"); err == nil {
-			restoredSecrets++
+		if err := s.App.Store.SetProviderSecret(id, ct, "imported"); err != nil {
+			warnings = append(warnings, "sağlayıcı anahtarı yazılamadı: "+id+": "+err.Error())
+			continue
 		}
+		restoredSecrets++
 	}
-	restoredPeople := 0
+	restoredPeople, skippedPeople := 0, 0
 	for _, p := range body.Payload.People {
 		if p.KeyHash == "" {
 			continue
 		}
-		err := s.App.Store.CreatePerson(storePersonFromBackup(p), p.KeyHash)
-		if err == nil {
-			restoredPeople++
+		// Mevcut kişiye dokunulmaz: ne anahtarı ne alanları ne de iptal durumu değişir.
+		if _, exists, err := s.App.Store.PersonByID(p.ID); err != nil {
+			warnings = append(warnings, "kişi okunamadı: "+p.ID+": "+err.Error())
+			continue
+		} else if exists {
+			skippedPeople++
 			continue
 		}
-		// zaten varsa anahtarı güncelle
-		if _, ok, _ := s.App.Store.PersonByID(p.ID); ok {
-			if err := s.App.Store.ResetPersonKey(p.ID, p.KeyHash, p.KeyPrefix); err == nil {
-				restoredPeople++
-			}
+		if err := s.App.Store.CreatePerson(storePersonFromBackup(p), p.KeyHash); err != nil {
+			warnings = append(warnings, "kişi eklenemedi: "+p.ID+": "+err.Error())
+			continue
 		}
+		restoredPeople++
 	}
-	s.App.Store.Audit("admin", "config_import", fmt.Sprintf("mode=%s providers=%d people=%d", body.Mode, restoredSecrets, restoredPeople))
-	WriteJSON(w, 200, map[string]any{
-		"ok": true, "providers": restoredSecrets, "people": restoredPeople, "mode": body.Mode,
-	})
+	s.App.Store.Audit("admin", "config_import", fmt.Sprintf("mode=%s providers=%d people=%d skipped=%d", body.Mode, restoredSecrets, restoredPeople, skippedPeople))
+	out := map[string]any{
+		"ok": true, "providers": restoredSecrets, "people": restoredPeople, "people_skipped": skippedPeople, "mode": body.Mode,
+	}
+	if len(warnings) > 0 {
+		out["warnings"] = warnings
+	}
+	WriteJSON(w, 200, out)
 }
 
 // mergeConfig, dosyadaki sağlayıcı/modelleri mevcut yapılandırmaya ekler.
 // Aynı ID varsa dosyadaki değer kazanır; dosyada olmayanlar korunur.
+// Yedekte boş olan kurallar/izin/yasak listeleri mevcut olanı ezmez.
 func mergeConfig(dst, src *config.Config) {
 	provIdx := map[string]int{}
 	for i, p := range dst.Providers {
@@ -204,6 +265,7 @@ func mergeConfig(dst, src *config.Config) {
 		if i, ok := modelIdx[m.ID]; ok {
 			dst.Models[i] = m
 		} else {
+			modelIdx[m.ID] = len(dst.Models)
 			dst.Models = append(dst.Models, m)
 		}
 	}
@@ -215,12 +277,45 @@ func mergeConfig(dst, src *config.Config) {
 		if i, ok := routeIdx[r.Name]; ok {
 			dst.Routing.Routes[i] = r
 		} else {
+			routeIdx[r.Name] = len(dst.Routing.Routes)
 			dst.Routing.Routes = append(dst.Routing.Routes, r)
 		}
 	}
-	dst.Routing.Rules = src.Routing.Rules
-	dst.Routing.AllowModels = src.Routing.AllowModels
-	dst.Routing.DenyModels = src.Routing.DenyModels
+	// Kurallar görev/kademe anahtarıyla: yedekteki kural varsa değiştirir, yoksa eklenir.
+	ruleIdx := map[string]int{}
+	for i, r := range dst.Routing.Rules {
+		ruleIdx[r.Task+"/"+r.Tier] = i
+	}
+	for _, r := range src.Routing.Rules {
+		k := r.Task + "/" + r.Tier
+		if i, ok := ruleIdx[k]; ok {
+			dst.Routing.Rules[i] = r
+		} else {
+			ruleIdx[k] = len(dst.Routing.Rules)
+			dst.Routing.Rules = append(dst.Routing.Rules, r)
+		}
+	}
+	dst.Routing.AllowModels = unionStrings(dst.Routing.AllowModels, src.Routing.AllowModels)
+	dst.Routing.DenyModels = unionStrings(dst.Routing.DenyModels, src.Routing.DenyModels)
+}
+
+// unionStrings, a'nın sırasını koruyup b'deki yeni öğeleri sona ekler.
+func unionStrings(a, b []string) []string {
+	if len(b) == 0 {
+		return a
+	}
+	seen := make(map[string]bool, len(a))
+	for _, x := range a {
+		seen[x] = true
+	}
+	out := append([]string(nil), a...)
+	for _, x := range b {
+		if !seen[x] {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // storePersonFromBackup, yedekteki kişi kaydını store tipine çevirir.

@@ -1,6 +1,11 @@
 package freebie
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/tekinaltun/llm-router/internal/config"
+)
 
 func TestBroadSearchParsersFilterNoise(t *testing.T) {
 	hn := []byte(`{"hits":[{"title":"Free LLM API resources","url":"https://example.com/list","objectID":"1"},{"title":"Letting an LLM write robot programs","url":"https://example.com/robot","objectID":"2"}]}`)
@@ -39,5 +44,25 @@ func TestCatalogHasOfficialProviders(t *testing.T) {
 		if x.TrustClass != "addable" || x.APIBase == "" || x.SourceURL == "" {
 			t.Fatalf("bad catalog entry: %+v", x)
 		}
+	}
+}
+
+func TestOfficialHostExcludesUserContent(t *testing.T) {
+	for _, h := range []string{"storage.googleapis.com", "sites.google.com", "docs.google.com", "bucket.oss-cn-hangzhou.aliyuncs.com", "x.fc.aliyuncs.com"} {
+		if officialHost(h) {
+			t.Fatalf("%s resmî sayıldı", h)
+		}
+	}
+	for _, h := range []string{"generativelanguage.googleapis.com", "dashscope.aliyuncs.com", "api.groq.com"} {
+		if !officialHost(h) {
+			t.Fatalf("%s resmî sayılmalı", h)
+		}
+	}
+}
+
+func TestExtractDerivesID(t *testing.T) {
+	out := extract(`[{"id":"google-free","name":"X","api_base":"https://a.b","status":"added"},{"name":"Y","api_base":"https://c.d"}]`, config.FreebieSource{URL: "u"})
+	if len(out) != 2 || out[0].ID == "google-free" || out[0].ID == out[1].ID || out[0].Status != "" || !strings.HasPrefix(out[1].ID, "src_") {
+		t.Fatalf("%+v", out)
 	}
 }

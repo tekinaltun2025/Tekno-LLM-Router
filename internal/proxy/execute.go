@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -34,16 +35,9 @@ type execResult struct {
 func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.ChatRequest,
 	pr *Principal, d *core.Decision, model core.Model, reqID string, started time.Time, source string) {
 	cfg := p.App.Config()
-	// Her aday kendi sağlayıcısının AllowPrivate değerine uygun istemciyle denenir.
-	clients := map[bool]*http.Client{}
-	clientFor := func(allowPrivate bool) *http.Client {
-		c, ok := clients[allowPrivate]
-		if !ok {
-			c = p.App.Registry.Client(allowPrivate)
-			clients[allowPrivate] = c
-		}
-		return c
-	}
+	// Her aday kendi sağlayıcısının AllowPrivate değerine uygun (Registry'de
+	// önbelleklenmiş, paylaşımlı) istemciyle denenir.
+	clientFor := p.App.Registry.Client
 	// Eşzamanlılık yuvası: her turun başında ve çıkışta (defer) bırakılır; sızıntı olmaz.
 	var releaseProv func()
 	defer func() {
@@ -62,6 +56,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 	reasoningTried := map[string]bool{}
 	for i := 0; i < len(d.Candidates); i++ {
 		cand := d.Candidates[i]
+		lastBody = nil // önceki adayın gövdesi bu denemeye karışmasın
 		if releaseProv != nil {
 			releaseProv()
 			releaseProv = nil
@@ -112,7 +107,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 		}
 		rel, ok := p.App.Limiter.Acquire("provider:"+target.Provider.ID, target.Provider.MaxConcurrency)
 		if !ok {
-			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
+			p.App.Limits.ReleaseProvider(target.Provider, limitEstimate)
 			lastErr = fmt.Errorf("%s concurrency limit reached", target.Provider.Name)
 			d.Warnings = append(d.Warnings, lastErr.Error())
 			continue
@@ -121,7 +116,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 		bodyUp, warns, err := codec.ToUpstream(parsed, target.Format, m.UpstreamID)
 		if err != nil {
 			releaseProv()
-			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
+			p.App.Limits.ReleaseProvider(target.Provider, limitEstimate)
 			lastErr = err
 			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: time.Now().UTC(),
 				Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "translation", Error: err.Error()})
@@ -151,7 +146,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 		if err != nil {
 			cancel()
 			releaseProv()
-			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
+			p.App.Limits.ReleaseProvider(target.Provider, limitEstimate)
 			lastErr = err
 			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: time.Now().UTC(),
 				Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "config", Error: err.Error()})
@@ -169,6 +164,17 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 			cancel()
 			releaseProv()
 			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
+			if r.Context().Err() != nil {
+				// İstemci bağlantıyı kesti: sağlayıcıyı suçlama, yedeğe geçme.
+				attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
+					Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "client_cancelled", Error: err.Error(), DurationMS: dur})
+				result.status = "cancelled"
+				result.httpStatus = 499
+				result.errMsg = "client disconnected"
+				result.attempts = len(attempts)
+				p.finish(w, parsed, pr, d, m, reqID, started, source, result, attempts)
+				return
+			}
 			class := "transport"
 			if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout") {
 				class = "timeout"
@@ -188,7 +194,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 			releaseProv()
 			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
 			class, retry := classifyStatus(resp.StatusCode)
-			msg := providerErrorMessage(body)
+			msg := redactSecrets(providerErrorMessage(body))
 			if resp.StatusCode == 400 && strings.Contains(msg, "reasoning_content") {
 				// Düşünen model, önceki her asistan mesajında reasoning_content ister; başka modelle
 				// verilmiş ya da istemcinin düşürdüğü mesajlar için boş değer ekleyip aynı modeli bir kez yeniden dene.
@@ -215,8 +221,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 				continue
 			}
 			result.status = "error"
-			result.httpStatus = resp.StatusCode
-			result.errMsg = msg
+			result.httpStatus, result.errMsg = clientError(resp.StatusCode, msg)
 			result.attempts = len(attempts)
 			p.finish(w, parsed, pr, d, m, reqID, started, source, result, attempts)
 			return
@@ -234,17 +239,40 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 		if err != nil {
 			releaseProv()
 			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
+			if r.Context().Err() != nil {
+				attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
+					Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "client_cancelled", Error: err.Error(), DurationMS: dur})
+				result.status = "cancelled"
+				result.httpStatus = 499
+				result.errMsg = "client disconnected"
+				result.attempts = len(attempts)
+				p.finish(w, parsed, pr, d, m, reqID, started, source, result, attempts)
+				return
+			}
 			p.markFailure(m.ID, "transport", err.Error())
 			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
 				Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "transport", Error: err.Error(), DurationMS: dur})
 			lastErr = err
 			continue
 		}
+		if isErrorBody200(body) {
+			// HTTP 200 ama gövde bir hata nesnesi: başarısız say, yedeğe geç, önbelleğe yazma.
+			releaseProv()
+			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
+			msg := redactSecrets(providerErrorMessage(body))
+			p.markFailure(m.ID, "upstream_error_body", msg)
+			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
+				Provider: m.ProviderID, Model: m.ID, OK: false, HTTPStatus: resp.StatusCode,
+				ErrorClass: "upstream_error_body", Error: msg, DurationMS: dur})
+			lastStatus, lastBody, lastErr = http.StatusBadGateway, body, errors.New(msg)
+			lastModel, lastTarget = m, target
+			continue
+		}
 		usage, hasUsage := codec.UsageFromResponse(target.Format, body)
-		p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, usage.Total())
 		if !hasUsage {
 			usage = core.Usage{InputTokens: parsed.EstTokens, OutputTokens: int64(len([]rune(codec.ResponseText(target.Format, body)))/4) + 1}
 		}
+		p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, usage.Total())
 		if codec.IsRefusal(target.Format, body) && i < len(d.Candidates)-1 {
 			p.markRefusal(m.ID)
 			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
@@ -315,8 +343,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 	_ = lastModel
 	_ = lastTarget
 	result.status = "error"
-	result.httpStatus = status
-	result.errMsg = msg
+	result.httpStatus, result.errMsg = clientError(status, redactSecrets(msg))
 	result.attempts = len(attempts)
 	p.finish(w, parsed, pr, d, lastModel, reqID, started, source, result, attempts)
 }
@@ -339,6 +366,42 @@ func classifyStatus(code int) (string, bool) {
 	default:
 		return "upstream", false
 	}
+}
+
+// clientError, upstream durum kodunu ve mesajını istemciye gösterilecek hâle
+// getirir: 401/403 (sağlayıcı kimlik bilgisi reddi) istemciye 502 + genel mesaj
+// olur; ayrıntı yalnız attempts günlüğünde kalır.
+func clientError(status int, msg string) (int, string) {
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return http.StatusBadGateway, "upstream provider rejected credentials"
+	}
+	return status, msg
+}
+
+var secretRe = regexp.MustCompile(`(?i)(bearer\s+[A-Za-z0-9._\-]{8,}|\b(?:sk|pk|rk|gsk|xai|hf|ghp|key)[-_][A-Za-z0-9_\-*.]{6,}|AIza[A-Za-z0-9_\-]{10,})`)
+
+// redactSecrets, hata mesajındaki anahtar benzeri parçaları siler.
+func redactSecrets(s string) string {
+	return secretRe.ReplaceAllString(s, "[redacted]")
+}
+
+// isErrorBody200, HTTP 200 gövdesinin yalnızca bir üst düzey "error" nesnesi
+// taşıyıp kullanım/içerik içermediğini söyler.
+func isErrorBody200(body []byte) bool {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(body, &m) != nil {
+		return false
+	}
+	e, ok := m["error"]
+	if !ok || len(e) == 0 || e[0] != '{' {
+		return false
+	}
+	for _, k := range []string{"usage", "choices", "content", "candidates", "output", "usageMetadata"} {
+		if _, has := m[k]; has {
+			return false
+		}
+	}
+	return true
 }
 
 func providerErrorMessage(body []byte) string {
@@ -442,7 +505,7 @@ func (p *Proxy) streamSuccess(w http.ResponseWriter, r *http.Request, resp *http
 		usage.OutputTokens = int64(len([]rune(st.Text))/4) + 1
 	}
 	cost := core.ComputeCost(m.Price, usage, attemptStart)
-	p.App.Limits.AdjustProvider(m.ProviderID, parsed.EstTokens+limitOutputEstimate(parsed, 512), usage.Total())
+	p.App.Limits.AdjustProvider(m.ProviderID, parsed.EstTokens+limitOutputEstimate(parsed, p.App.Config().Routing.OutputReserveTokens), usage.Total())
 	status := "ok"
 	class := ""
 	if st.Refusal {
@@ -519,12 +582,6 @@ func (p *Proxy) finish(w http.ResponseWriter, parsed *core.ChatRequest, pr *Prin
 	// Store baseline in the record's estimate field? It has its own column; the
 	// store API reads EstimateUSD for baseline in this version, so keep both
 	// values explicit in the log by using Cost.Total and a metadata field.
-	for _, a := range attempts {
-		_ = p.App.Store.InsertAttempt(a)
-	}
-	if err := p.App.Store.InsertRequest(rec); err != nil {
-		p.App.Store.Audit("router", "record_error", err.Error())
-	}
 	if cfg.Logging.ContentOptIn && pr.Owner && len(parsed.Raw) > 0 {
 		body := []byte(res.respText)
 		if len(body) > 0 {
@@ -536,6 +593,12 @@ func (p *Proxy) finish(w http.ResponseWriter, parsed *core.ChatRequest, pr *Prin
 				rec.ContentStored = true
 			}
 		}
+	}
+	for _, a := range attempts {
+		_ = p.App.Store.InsertAttempt(a)
+	}
+	if err := p.App.Store.InsertRequest(rec); err != nil {
+		p.App.Store.Audit("router", "record_error", err.Error())
 	}
 	p.App.Bus.Publish("request", rec)
 }
@@ -577,12 +640,15 @@ type heartbeatWriter struct {
 	w     io.Writer
 	flush func()
 	quit  chan struct{}
+	done  chan struct{}
 	once  sync.Once
 }
 
 func (h *heartbeatWriter) start() {
 	h.quit = make(chan struct{})
+	h.done = make(chan struct{})
 	go func() {
+		defer close(h.done)
 		t := time.NewTicker(20 * time.Second)
 		defer t.Stop()
 		for {
@@ -601,6 +667,9 @@ func (h *heartbeatWriter) start() {
 
 func (h *heartbeatWriter) stop() {
 	h.once.Do(func() { close(h.quit) })
+	if h.done != nil {
+		<-h.done // goroutine bitmeden dönme: yazma yarışı olmasın
+	}
 }
 
 func (h *heartbeatWriter) Write(p []byte) (int, error) {

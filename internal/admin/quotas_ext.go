@@ -91,7 +91,7 @@ var (
 func (s *Server) fetchCommandCodeQuota(force bool) extQuota {
 	ccMu.Lock()
 	defer ccMu.Unlock()
-	if !force && time.Since(ccAt) < 60*time.Second && ccCache.FetchedAt != "" {
+	if cacheServes(force, ccAt, ccCache.FetchedAt != "", ccCache.OK, 60*time.Second) {
 		return ccCache
 	}
 	q := extQuota{FetchedAt: time.Now().UTC().Format(time.RFC3339)}
@@ -164,7 +164,7 @@ func findBL() string {
 func fetchBailianQuota(force bool) extQuota {
 	bailMu.Lock()
 	defer bailMu.Unlock()
-	if !force && time.Since(bailAt) < 120*time.Second && bailCache.FetchedAt != "" {
+	if cacheServes(force, bailAt, bailCache.FetchedAt != "", bailCache.OK, 120*time.Second) {
 		return bailCache
 	}
 	q := extQuota{FetchedAt: time.Now().UTC().Format(time.RFC3339)}
@@ -175,17 +175,21 @@ func fetchBailianQuota(force bool) extQuota {
 		q.Error = "Bailian CLI (bl) bu makinede kurulu değil"
 		return done()
 	}
+	lastRunErr := ""
 	for _, sub := range [][]string{{"usage", "token-plan"}, {"usage", "summary"}} {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		args := append(append([]string{}, sub...), "--output", "json")
 		cmd := exec.CommandContext(ctx, bl, args...)
 		var so, se bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &so, &se
-		_ = cmd.Run()
+		runErr := cmd.Run()
 		cancel()
 		// CLI hata JSON'unu stdout'a ya da stderr'e yazabilir; önce başarılı çıktıya bak.
 		var raw map[string]any
 		if json.Unmarshal(so.Bytes(), &raw) != nil && json.Unmarshal(se.Bytes(), &raw) != nil {
+			if runErr != nil {
+				lastRunErr = fmt.Sprintf("bl %s: %v", strings.Join(sub, " "), runErr)
+			}
 			continue
 		}
 		if e, ok := raw["error"].(map[string]any); ok {
@@ -205,6 +209,9 @@ func fetchBailianQuota(force bool) extQuota {
 	}
 	if len(q.Fields) == 0 {
 		q.State, q.Error = "error", "Bailian CLI kota verisi döndürmedi"
+		if lastRunErr != "" {
+			q.Error += " (" + lastRunErr + ")"
+		}
 		return done()
 	}
 	q.OK, q.State = true, "ok"

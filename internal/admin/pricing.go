@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -19,6 +20,10 @@ type modelPrice struct {
 	Out        float64
 	CacheRead  float64
 	CacheWrite float64
+	// HasCacheRead/HasCacheWrite: kaynak bu alanı gerçekten verdi mi. Vermediyse
+	// mevcut değer 0 ile ezilmez.
+	HasCacheRead  bool
+	HasCacheWrite bool
 }
 
 type namedPrice struct {
@@ -45,9 +50,14 @@ func (s *Server) researchPricing(w http.ResponseWriter, r *http.Request, sc sess
 		if !p.Enabled {
 			continue
 		}
-		hay := strings.ToLower(p.ID + " " + p.Name + " " + p.BaseURL + " " + p.SourceURL)
+		// Eşleme sağlayıcı türü/kimliği/adres sunucusuyla yapılır; ad ya da not
+		// metnindeki bir geçişe (örn. "openrouter" yazan başka sağlayıcı) bakılmaz.
+		host := ""
+		if u, err := url.Parse(p.BaseURL); err == nil {
+			host = strings.ToLower(u.Hostname())
+		}
 		switch {
-		case strings.Contains(hay, "commandcode"):
+		case strings.Contains(strings.ToLower(p.ID), "commandcode") || host == "api.commandcode.ai":
 			src := "https://commandcode.ai/docs/resources/pricing-limits"
 			prices, err := fetchCommandCodePrices(client, src)
 			if err != nil {
@@ -63,7 +73,7 @@ func (s *Server) researchPricing(w http.ResponseWriter, r *http.Request, sc sess
 					sources[m.ID] = src
 				}
 			}
-		case strings.Contains(hay, "openrouter"):
+		case p.Kind == "openrouter" || strings.ToLower(p.ID) == "openrouter" || host == "openrouter.ai":
 			src := "https://openrouter.ai/api/v1/models"
 			prices, err := fetchOpenRouterPrices(client, src)
 			if err != nil {
@@ -85,7 +95,8 @@ func (s *Server) researchPricing(w http.ResponseWriter, r *http.Request, sc sess
 	}
 
 	updated := 0
-	_ = s.App.Update(func(c *config.Config) error {
+	err := s.App.Update(func(c *config.Config) error {
+		updated = 0
 		for i := range c.Models {
 			m := &c.Models[i]
 			pr, ok := updates[m.ID]
@@ -94,8 +105,10 @@ func (s *Server) researchPricing(w http.ResponseWriter, r *http.Request, sc sess
 			}
 			m.Price.InputPerMTok = pr.In
 			m.Price.OutputPerMTok = pr.Out
-			m.Price.CacheReadPerMTok = pr.CacheRead
-			if pr.CacheWrite > 0 {
+			if pr.HasCacheRead {
+				m.Price.CacheReadPerMTok = pr.CacheRead
+			}
+			if pr.HasCacheWrite && pr.CacheWrite > 0 {
 				m.Price.CacheWritePerMTok = pr.CacheWrite
 			}
 			m.SourceURL = sources[m.ID]
@@ -104,6 +117,13 @@ func (s *Server) researchPricing(w http.ResponseWriter, r *http.Request, sc sess
 		}
 		return nil
 	})
+	if err != nil {
+		// Kaydedilemedi: güncellendi sayılmaz.
+		errs = append(errs, "fiyatlar kaydedilemedi: "+err.Error())
+		s.App.Store.Audit("admin", "pricing_research", "failed: "+err.Error())
+		WriteJSON(w, 500, map[string]any{"updated": 0, "skipped": skipped, "errors": errs, "error": err.Error()})
+		return
+	}
 	s.App.Store.Audit("admin", "pricing_research", fmt.Sprintf("updated=%d", updated))
 	WriteJSON(w, 200, map[string]any{
 		"updated": updated,
@@ -142,20 +162,22 @@ func fetchCommandCodePrices(client *http.Client, url string) ([]namedPrice, erro
 	}
 	out := make([]namedPrice, 0, len(matches))
 	for _, m := range matches {
-		in, _ := strconv.ParseFloat(string(m[3]), 64)
-		op, _ := strconv.ParseFloat(string(m[4]), 64)
-		cr, _ := strconv.ParseFloat(string(m[5]), 64)
-		cw := 0.0
-		if len(m[6]) > 0 {
-			cw, _ = strconv.ParseFloat(string(m[6]), 64)
+		in, err1 := strconv.ParseFloat(string(m[3]), 64)
+		op, err2 := strconv.ParseFloat(string(m[4]), 64)
+		cr, err3 := strconv.ParseFloat(string(m[5]), 64)
+		if err1 != nil || err2 != nil || in < 0 || op < 0 {
+			continue // okunamayan ya da negatif fiyat: yanlış yazmaktansa atla
 		}
-		out = append(out, namedPrice{
-			ID:   string(m[1]),
-			Name: string(m[2]),
-			modelPrice: modelPrice{
-				In: in, Out: op, CacheRead: cr, CacheWrite: cw,
-			},
-		})
+		pr := modelPrice{In: in, Out: op}
+		if err3 == nil && cr >= 0 {
+			pr.CacheRead, pr.HasCacheRead = cr, true
+		}
+		if len(m[6]) > 0 {
+			if cw, err := strconv.ParseFloat(string(m[6]), 64); err == nil && cw >= 0 {
+				pr.CacheWrite, pr.HasCacheWrite = cw, true
+			}
+		}
+		out = append(out, namedPrice{ID: string(m[1]), Name: string(m[2]), modelPrice: pr})
 	}
 	return out, nil
 }
@@ -165,6 +187,13 @@ func fetchOpenRouterPrices(client *http.Client, url string) (map[string]modelPri
 	if err != nil {
 		return nil, err
 	}
+	return parseOpenRouterPrices(b)
+}
+
+// parseOpenRouterPrices, OpenRouter model listesini fiyat tablosuna çevirir.
+// Giriş/çıkış fiyatı boş, okunamayan ya da negatif ("-1" = dinamik fiyat) olan
+// model atlanır; önbellek alanı boşsa o alan "verilmedi" sayılır.
+func parseOpenRouterPrices(b []byte) (map[string]modelPrice, error) {
 	var body struct {
 		Data []struct {
 			ID      string `json:"id"`
@@ -179,16 +208,29 @@ func fetchOpenRouterPrices(client *http.Client, url string) (map[string]modelPri
 	if err := json.Unmarshal(b, &body); err != nil {
 		return nil, err
 	}
+	// per: "token başına USD" metnini 1M token fiyatına çevirir; geçersizse ok=false.
+	per := func(s string) (float64, bool) {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return 0, false
+		}
+		v, err := strconv.ParseFloat(s, 64)
+		if err != nil || v < 0 {
+			return 0, false
+		}
+		return v * 1_000_000, true
+	}
 	out := map[string]modelPrice{}
 	for _, d := range body.Data {
-		per := func(s string) float64 {
-			v, _ := strconv.ParseFloat(s, 64)
-			return v * 1_000_000
+		in, ok1 := per(d.Pricing.Prompt)
+		op, ok2 := per(d.Pricing.Completion)
+		if !ok1 || !ok2 {
+			continue
 		}
-		out[d.ID] = modelPrice{
-			In: per(d.Pricing.Prompt), Out: per(d.Pricing.Completion),
-			CacheRead: per(d.Pricing.InputCacheRead), CacheWrite: per(d.Pricing.InputCacheWrite),
-		}
+		pr := modelPrice{In: in, Out: op}
+		pr.CacheRead, pr.HasCacheRead = per(d.Pricing.InputCacheRead)
+		pr.CacheWrite, pr.HasCacheWrite = per(d.Pricing.InputCacheWrite)
+		out[d.ID] = pr
 	}
 	return out, nil
 }

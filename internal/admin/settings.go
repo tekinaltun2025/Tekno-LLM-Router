@@ -15,18 +15,30 @@ import (
 )
 
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
+	// Alt nesneler ham alınır ve MEVCUT değerin üzerine bindirilir: gövdede
+	// gelmeyen alanlar (örn. features.model_check_minutes, connect.require_signed)
+	// sıfırlanmaz.
 	var body struct {
-		Language string           `json:"language"`
-		Theme    string           `json:"theme"`
-		Logging  *config.Logging  `json:"logging"`
-		Features *config.Features `json:"features"`
-		Connect  *config.Connect  `json:"connect"`
-		Consent  *bool            `json:"consent"`
-		Freebies *config.Freebies `json:"freebies"`
+		Language string          `json:"language"`
+		Theme    string          `json:"theme"`
+		Logging  json.RawMessage `json:"logging"`
+		Features json.RawMessage `json:"features"`
+		Connect  json.RawMessage `json:"connect"`
+		Consent  *bool           `json:"consent"`
+		Freebies json.RawMessage `json:"freebies"`
 	}
 	if err := decode(r, &body); err != nil {
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
 		return
+	}
+	overlay := func(raw json.RawMessage, dst any, name string) error {
+		if len(raw) == 0 {
+			return nil
+		}
+		if err := json.Unmarshal(raw, dst); err != nil {
+			return fmt.Errorf("%s: %v", name, err)
+		}
+		return nil
 	}
 	err := s.App.Update(func(c *config.Config) error {
 		if body.Language != "" {
@@ -41,36 +53,49 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, sc sessionC
 			}
 			c.Theme = body.Theme
 		}
-		if body.Logging != nil {
-			if body.Logging.RetentionDays <= 0 || body.Logging.RetentionDays > 3650 {
+		if len(body.Logging) > 0 {
+			if err := overlay(body.Logging, &c.Logging, "logging"); err != nil {
+				return err
+			}
+			if c.Logging.RetentionDays <= 0 || c.Logging.RetentionDays > 3650 {
 				return fmt.Errorf("retention must be 1..3650 days")
 			}
-			if body.Logging.ContentOptIn && body.Logging.ContentMinutes <= 0 {
+			if c.Logging.ContentOptIn && c.Logging.ContentMinutes <= 0 {
 				return fmt.Errorf("content log duration must be positive")
 			}
-			c.Logging = *body.Logging
-			c.Logging.MetadataOnly = !body.Logging.ContentOptIn
+			c.Logging.MetadataOnly = !c.Logging.ContentOptIn
 		}
-		if body.Features != nil {
-			c.Features = *body.Features
+		if len(body.Features) > 0 {
+			if err := overlay(body.Features, &c.Features, "features"); err != nil {
+				return err
+			}
+			if c.Features.ModelCheckMinutes < 0 || c.Features.ModelCheckMinutes > 1440 {
+				return fmt.Errorf("model_check_minutes must be 0..1440")
+			}
 		}
-		if body.Freebies != nil {
-			if body.Freebies.MaxScanUSD < 0 {
+		if len(body.Freebies) > 0 {
+			if err := overlay(body.Freebies, &c.Freebies, "freebies"); err != nil {
+				return err
+			}
+			if c.Freebies.MaxScanUSD < 0 {
 				return fmt.Errorf("max_scan_usd must not be negative")
 			}
-			c.Freebies = *body.Freebies
 		}
 		if body.Consent != nil {
 			c.Consent.Accepted = *body.Consent
 			if *body.Consent {
 				c.Consent.AcceptedAt = time.Now().UTC().Format(time.RFC3339)
+			} else {
+				c.Consent.AcceptedAt = ""
 			}
 		}
-		if body.Connect != nil {
-			if body.Connect.ListenHost != "" && body.Connect.ListenHost != "127.0.0.1" {
-				return fmt.Errorf("connect bridge must listen on 127.0.0.1")
+		if len(body.Connect) > 0 {
+			if err := overlay(body.Connect, &c.Connect, "connect"); err != nil {
+				return err
 			}
-			c.Connect = *body.Connect
+			if err := checkConnect(c.Connect); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -127,6 +152,20 @@ func (s *Server) markApproved(id, base string) {
 	s.mu.Unlock()
 }
 
+// withNewBase, sağlayıcının adresini değiştirir; eski adresi izleyen biçim adreslerini de taşır
+// (custom sağlayıcıda openai_base_url/anthropic_base_url BaseURL'den önceliklidir).
+func withNewBase(p config.Provider, nb string) config.Provider {
+	old := strings.TrimRight(p.BaseURL, "/")
+	if strings.TrimRight(p.OpenAIBaseURL, "/") == old {
+		p.OpenAIBaseURL = nb
+	}
+	if strings.TrimRight(p.AnthropicBaseURL, "/") == old {
+		p.AnthropicBaseURL = nb
+	}
+	p.BaseURL = nb
+	return p
+}
+
 func (s *Server) putProviders(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	var body struct {
 		Providers []config.Provider `json:"providers"`
@@ -140,11 +179,17 @@ func (s *Server) putProviders(w http.ResponseWriter, r *http.Request, sc session
 	for _, p := range current.Providers {
 		cur[p.ID] = p
 	}
-	for _, p := range body.Providers {
+	seenID := map[string]bool{}
+	for pi, p := range body.Providers {
 		if p.ID == "" || p.Name == "" {
 			WriteJSON(w, 400, map[string]any{"error": "provider id and name are required"})
 			return
 		}
+		if seenID[p.ID] {
+			WriteJSON(w, 400, map[string]any{"error": "duplicate provider " + p.ID})
+			return
+		}
+		seenID[p.ID] = true
 		if p.Kind != "anthropic" && p.Kind != "openai" && p.Kind != "google" &&
 			p.Kind != "dashscope" && p.Kind != "openrouter" && p.Kind != "lmstudio" && p.Kind != "claudecode" && p.Kind != "custom" {
 			WriteJSON(w, 400, map[string]any{"error": "unknown provider kind " + p.Kind})
@@ -159,18 +204,24 @@ func (s *Server) putProviders(w http.ResponseWriter, r *http.Request, sc session
 			return
 		}
 		old, exists := cur[p.ID]
-		if p.Kind == "custom" && p.Enabled {
-			if !exists || strings.TrimRight(old.BaseURL, "/") != strings.TrimRight(p.BaseURL, "/") || old.Kind != "custom" {
-				if !s.isApproved(p.ID, p.BaseURL) {
-					WriteJSON(w, 400, map[string]any{"error": "custom provider address must be tested and approved first"})
-					return
-				}
-			}
-			if err := guard.ValidateUpstreamURL(p.BaseURL, p.AllowPrivate); err != nil {
-				WriteJSON(w, 400, map[string]any{"error": "address rejected: " + err.Error()})
-				return
-			}
+		if !exists && !providerIDRe.MatchString(p.ID) {
+			WriteJSON(w, 400, map[string]any{"error": "provider id must match ^[a-z0-9][a-z0-9._-]{0,63}$"})
+			return
 		}
+		if exists && strings.TrimRight(old.BaseURL, "/") != strings.TrimRight(p.BaseURL, "/") {
+			// Adres düzenlendi: eski adrese bağlı biçim adresleri yeni adrese taşınır.
+			if strings.TrimRight(p.OpenAIBaseURL, "/") == strings.TrimRight(old.OpenAIBaseURL, "/") && strings.TrimRight(old.OpenAIBaseURL, "/") == strings.TrimRight(old.BaseURL, "/") {
+				p.OpenAIBaseURL = p.BaseURL
+			}
+			if strings.TrimRight(p.AnthropicBaseURL, "/") == strings.TrimRight(old.AnthropicBaseURL, "/") && strings.TrimRight(old.AnthropicBaseURL, "/") == strings.TrimRight(old.BaseURL, "/") {
+				p.AnthropicBaseURL = p.BaseURL
+			}
+			body.Providers[pi] = p
+		}
+	}
+	if err := s.checkProviderSet(current, body.Providers, modeEdit); err != nil {
+		WriteJSON(w, 400, map[string]any{"error": err.Error()})
+		return
 	}
 	err := s.App.Update(func(c *config.Config) error {
 		c.Providers = body.Providers
@@ -180,6 +231,7 @@ func (s *Server) putProviders(w http.ResponseWriter, r *http.Request, sc session
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
+	s.dropOrphanSecrets(current.Providers, body.Providers)
 	s.App.Store.Audit("admin", "providers_update", "")
 	WriteJSON(w, 200, map[string]any{"ok": true})
 }
@@ -222,22 +274,56 @@ func (s *Server) testProvider(w http.ResponseWriter, r *http.Request, sc session
 		WriteJSON(w, 404, map[string]any{"error": "provider not found"})
 		return
 	}
-	ids, err := s.App.Registry.TestConnection(r.Context(), id)
+	// Arayüz düzenlenmiş (henüz kaydedilmemiş) adresi gönderirse onu dene; kaydetme.
+	var edit struct {
+		BaseURL      string `json:"base_url"`
+		AllowPrivate *bool  `json:"allow_private"`
+	}
+	_ = decodeLimit(r, &edit, 64<<10)
+	editable := p.Kind == "custom" || p.Kind == "lmstudio"
+	if nb := strings.TrimSpace(edit.BaseURL); nb != "" && strings.TrimRight(nb, "/") != strings.TrimRight(p.BaseURL, "/") {
+		if !editable {
+			WriteJSON(w, 400, map[string]any{"ok": false, "error": "only custom and LM Studio providers accept an edited address"})
+			return
+		}
+		p = withNewBase(p, nb)
+	}
+	if edit.AllowPrivate != nil && editable {
+		p.AllowPrivate = *edit.AllowPrivate
+	}
+	if p.Kind == "custom" {
+		if err := guard.ValidateUpstreamURL(p.BaseURL, p.AllowPrivate); err != nil {
+			WriteJSON(w, 502, map[string]any{"ok": false, "error": "address rejected: " + discoverHint(err)})
+			return
+		}
+	}
+	ids, err := s.App.Registry.TestConnectionWith(r.Context(), p)
 	if err != nil {
 		s.App.Store.Audit("admin", "provider_test_failed", "provider="+id)
 		WriteJSON(w, 502, map[string]any{"ok": false, "error": err.Error(), "latency_ms": ids})
 		return
 	}
 	if p.Kind == "custom" {
-		s.markApproved(p.ID, p.BaseURL)
+		for _, a := range providerAddrs(p) {
+			s.markApproved(p.ID, a)
+		}
 	}
 	added := 0
-	if p.Kind == "lmstudio" || p.Kind == "custom" {
-		dr, _ := s.discoverModels(r.Context(), p)
+	discoverErr := ""
+	if saved, ok := s.App.Config().Provider(id); ok && (p.Kind == "lmstudio" || p.Kind == "custom") &&
+		strings.TrimRight(saved.BaseURL, "/") == strings.TrimRight(p.BaseURL, "/") {
+		dr, derr := s.discoverModels(r.Context(), p)
 		added = dr.Added
+		if derr != nil {
+			discoverErr = derr.Error()
+		}
 	}
 	s.App.Store.Audit("admin", "provider_test_ok", "provider="+id)
-	WriteJSON(w, 200, map[string]any{"ok": true, "latency_ms": ids, "approved": p.Kind == "custom", "models_added": added})
+	out := map[string]any{"ok": true, "latency_ms": ids, "approved": p.Kind == "custom", "models_added": added}
+	if discoverErr != "" {
+		out["discover_error"] = discoverErr
+	}
+	WriteJSON(w, 200, out)
 }
 
 // discoverModels pulls the OpenAI-compatible /v1/models list into the config so
@@ -273,16 +359,19 @@ func (s *Server) discoverModels(ctx context.Context, p config.Provider) (discove
 		return res, err
 	}
 	res.Total = len(discovered)
+	// Keşif hangi biçimle yapılıyorsa (ResolveBase) o uç aranır: x-api-key stilli
+	// özel sağlayıcı da Anthropic biçimindedir.
 	wantEndpoint := "/chat/completions"
-	if p.OpenAIBaseURL == "" && p.AnthropicBaseURL != "" {
+	if _, f := p.ResolveBase(core.FormatOpenAI); f == core.FormatAnthropic {
 		wantEndpoint = "/messages"
 	}
 	source := p.SourceURL
 	if source == "" {
 		source = p.BaseURL
 	}
-	added := 0
+	added, skipped := 0, 0
 	err = s.App.Update(func(c *config.Config) error {
+		added, skipped = 0, 0
 		known := map[string]bool{}
 		for _, m := range c.Models {
 			if m.ProviderID == p.ID {
@@ -305,7 +394,7 @@ func (s *Server) discoverModels(ctx context.Context, p config.Provider) (discove
 				continue
 			}
 			if len(dm.Endpoints) > 0 && !containsStr(dm.Endpoints, wantEndpoint) {
-				res.Skipped++
+				skipped++
 				continue // bu model istenen API biçimini desteklemiyor
 			}
 			ctxWindow := dm.Context
@@ -329,12 +418,16 @@ func (s *Server) discoverModels(ctx context.Context, p config.Provider) (discove
 				Enabled: true, SourceURL: source, VerifiedAt: config.VerifiedAt,
 				Price: core.Price{}, Notes: "Discovered from " + p.Name + " /v1/models.",
 			})
+			known[dm.ID] = true // aynı kimlik listede iki kez gelirse -2 kopya eklenmesin
 			added++
 		}
 		return nil
 	})
-	res.Added = added
-	return res, err
+	if err != nil {
+		return res, err // kaydedilemedi: eklendi sayılmaz
+	}
+	res.Added, res.Skipped = added, skipped
+	return res, nil
 }
 
 // discoverProviderModels, sağlayıcının /v1/models listesini katalogua aktarır.
@@ -368,16 +461,39 @@ func (s *Server) deleteProvider(w http.ResponseWriter, r *http.Request, sc sessi
 		return
 	}
 	def, hasDefault := config.Default().Provider(id)
+	// removeModels, sağlayıcının modellerini kataloğdan çıkarır ve özel
+	// yönlendirmelerden/kural zincirlerinden temizler.
+	removeModels := func(c *config.Config) error {
+		var dropped []string
+		kept := make([]core.Model, 0, len(c.Models))
+		for _, m := range c.Models {
+			if m.ProviderID == id {
+				dropped = append(dropped, m.ID)
+				continue
+			}
+			kept = append(kept, m)
+		}
+		c.Models = kept
+		for _, mid := range dropped {
+			pruneModel(c, mid)
+		}
+		have := map[string]bool{}
+		for _, m := range c.Models {
+			have[m.ID] = true
+		}
+		for _, rl := range c.Routing.Rules {
+			if !have[rl.Primary] {
+				return fmt.Errorf("rule %s/%s uses only models of this provider; change the rule first", rl.Task, rl.Tier)
+			}
+		}
+		return nil
+	}
 	err := s.App.Update(func(c *config.Config) error {
 		if p.Kind == "custom" {
-			keptModels := c.Models[:0]
-			for _, m := range c.Models {
-				if m.ProviderID != id {
-					keptModels = append(keptModels, m)
-				}
+			if err := removeModels(c); err != nil {
+				return err
 			}
-			c.Models = keptModels
-			keptProviders := c.Providers[:0]
+			keptProviders := make([]config.Provider, 0, len(c.Providers))
 			for _, x := range c.Providers {
 				if x.ID != id {
 					keptProviders = append(keptProviders, x)
@@ -397,13 +513,9 @@ func (s *Server) deleteProvider(w http.ResponseWriter, r *http.Request, sc sessi
 				q.BaseURL = ""
 				q.OpenAIBaseURL = ""
 				q.AnthropicBaseURL = ""
-				kept := c.Models[:0]
-				for _, m := range c.Models {
-					if m.ProviderID != id {
-						kept = append(kept, m)
-					}
+				if err := removeModels(c); err != nil {
+					return err
 				}
-				c.Models = kept
 			} else if hasDefault {
 				q.Enabled = def.Enabled
 				q.BaseURL = def.BaseURL

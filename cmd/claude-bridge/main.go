@@ -24,31 +24,31 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"syscall"
 	"time"
 )
 
 const (
 	listenDefault = "127.0.0.1:8791"
 	requestLimit  = 10 * time.Minute
-	maxPromptChar = 200_000
+	maxPromptChar = 200_000 // stdin'den verilir; argüman sınırına takılmaz
+	maxSystemChar = 100_000 // argümandır (tek argüman sınırı ~128 KiB)
 )
 
-// Desteklenen model takma adları (claude --model değerleri).
-var modelAliases = map[string]string{
-	"sonnet": "sonnet",
-	"opus":   "opus",
-	"haiku":  "haiku",
-	"fable":  "fable",
-}
-
-// Tam model kimlikleri de claude --model'e aynen geçer.
+// Bilinen model takma adları ve tam kimlikler (claude --model değerleri).
 var modelOrder = []string{"sonnet", "opus", "haiku", "fable",
 	"claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}
+
+// Başka claude-* kimlikleri (yeni sürümler) bu desene uymalı; CLI ayrıca doğrular.
+var modelIDPattern = regexp.MustCompile(`^claude-[a-z0-9][a-z0-9.\-]{0,50}(\[[0-9a-z]+\])?$`)
 
 type chatMessage struct {
 	Role    string          `json:"role"`
@@ -85,7 +85,8 @@ type streamLine struct {
 			Text string `json:"text"`
 		} `json:"delta"`
 	} `json:"event"`
-	Result string `json:"result"`
+	Result  string `json:"result"`
+	IsError bool   `json:"is_error"`
 }
 
 type bridge struct {
@@ -95,12 +96,18 @@ type bridge struct {
 }
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 	addr := flag.String("addr", listenDefault, "dinlenecek adres (yalnız loopback)")
 	claudeFlag := flag.String("claude", "", "claude ikilisinin yolu (varsayılan: PATH)")
 	flag.Parse()
 
 	if !strings.HasPrefix(*addr, "127.0.0.1:") && !strings.HasPrefix(*addr, "[::1]:") && !strings.HasPrefix(*addr, "localhost:") {
-		log.Fatalf("güvenlik: yalnız loopback adresine bağlanılabilir, verilen: %s", *addr)
+		return fmt.Errorf("güvenlik: yalnız loopback adresine bağlanılabilir, verilen: %s", *addr)
 	}
 
 	bin := *claudeFlag
@@ -120,9 +127,14 @@ func main() {
 
 	workDir, err := os.MkdirTemp("", "claude-bridge-*")
 	if err != nil {
-		log.Fatalf("geçici çalışma dizini: %v", err)
+		return fmt.Errorf("geçici çalışma dizini: %w", err)
 	}
 	defer os.RemoveAll(workDir)
+
+	// SIGINT/SIGTERM: sunucu kapanır, istek bağlamları iptal olur (çocuk
+	// süreçler öldürülür) ve defer ile workDir silinir.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	b := &bridge{claudeBin: bin, workDir: workDir, sem: make(chan struct{}, 2)}
 
@@ -133,13 +145,57 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           mux,
+		Handler:           localOnly(mux),
 		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
 	log.Printf("claude-bridge dinliyor: http://%s/v1", *addr)
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatal(err)
+	select {
+	case err := <-errc:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+	case <-ctx.Done():
+		log.Printf("kapatılıyor")
+		sctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(sctx); err != nil {
+			_ = srv.Close()
+		}
 	}
+	return nil
+}
+
+// localOnly, tarayıcı kaynaklı (DNS rebinding / CSRF) istekleri reddeder:
+// Host yalnız loopback adı olabilir, Origin başlığı hiç olmamalıdır.
+// /health serbesttir.
+func localOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !loopbackHost(r.Host) {
+			writeError(w, http.StatusForbidden, "host izinli değil")
+			return
+		}
+		if r.Header.Get("Origin") != "" {
+			writeError(w, http.StatusForbidden, "tarayıcı kaynaklı istekler reddedilir")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func loopbackHost(h string) bool {
+	h = strings.ToLower(strings.TrimSpace(h))
+	if host, _, err := net.SplitHostPort(h); err == nil {
+		h = host
+	}
+	h = strings.TrimSuffix(strings.TrimPrefix(h, "["), "]")
+	return h == "127.0.0.1" || h == "localhost" || h == "::1"
 }
 
 func resolveClaude(bin string) (string, error) {
@@ -199,7 +255,7 @@ func (b *bridge) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if len(prompt) > maxPromptChar {
+	if len(prompt) > maxPromptChar || len(system) > maxSystemChar {
 		writeError(w, http.StatusRequestEntityTooLarge, "istem çok uzun")
 		return
 	}
@@ -219,10 +275,12 @@ func (b *bridge) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	args := b.claudeArgs(model, system, prompt, req.Stream)
+	args := b.claudeArgs(model, system, req.Stream)
 	cmd := exec.CommandContext(ctx, b.claudeBin, args...)
 	cmd.Dir = b.workDir
 	cmd.Env = claudeEnv()
+	cmd.Stdin = strings.NewReader(prompt) // argüman boyut sınırına takılmamak için
+	setupProcessGroup(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 
@@ -284,6 +342,7 @@ func (b *bridge) streamChat(w http.ResponseWriter, r *http.Request, cmd *exec.Cm
 	id := responseID()
 	created := time.Now().Unix()
 	sentText := false
+	resultErr := ""
 	reader := bufio.NewReaderSize(stdout, 1<<20)
 	for {
 		line, readErr := reader.ReadBytes('\n')
@@ -295,7 +354,12 @@ func (b *bridge) streamChat(w http.ResponseWriter, r *http.Request, cmd *exec.Cm
 					writeSSEChunk(w, fl, id, created, model, ev.Event.Delta.Text, false, false)
 					sentText = true
 				}
-				if ev.Type == "result" && !sentText && ev.Result != "" {
+				if ev.Type == "result" && ev.IsError {
+					resultErr = ev.Result
+					if resultErr == "" {
+						resultErr = "claude hata döndürdü"
+					}
+				} else if ev.Type == "result" && !sentText && ev.Result != "" {
 					writeSSEChunk(w, fl, id, created, model, ev.Result, false, false)
 					sentText = true
 				}
@@ -307,12 +371,16 @@ func (b *bridge) streamChat(w http.ResponseWriter, r *http.Request, cmd *exec.Cm
 	}
 
 	waitErr := cmd.Wait()
+	if resultErr != "" {
+		log.Printf("claude akış sonucu hata: %s", truncate(resultErr, 300))
+		writeSSEError(w, fl, "claude hata döndürdü: "+truncate(resultErr, 300))
+		return
+	}
 	if waitErr != nil {
+		// Kesik yanıt "stop" gibi gösterilmez.
 		log.Printf("claude akış hatası: %v · stderr: %s", waitErr, truncate(stderr.String(), 600))
-		if !sentText {
-			writeSSEError(w, fl, "claude çalıştırılamadı: "+truncate(stderr.String(), 300))
-			return
-		}
+		writeSSEError(w, fl, "claude çalıştırılamadı: "+truncate(stderr.String(), 300))
+		return
 	}
 	writeSSEChunk(w, fl, id, created, model, "", true, false)
 	if fl != nil {
@@ -324,14 +392,14 @@ func (b *bridge) streamChat(w http.ResponseWriter, r *http.Request, cmd *exec.Cm
 	}
 }
 
-func (b *bridge) claudeArgs(model, system, prompt string, stream bool) []string {
-	if strings.HasPrefix(prompt, "-") {
-		prompt = " " + prompt
-	}
+// claudeArgs, istemi içermez; istem stdin'den verilir.
+func (b *bridge) claudeArgs(model, system string, stream bool) []string {
 	args := []string{
-		"-p", prompt,
+		"-p",
 		"--model", model,
 		"--tools", "",
+		"--strict-mcp-config",
+		"--disable-slash-commands",
 		"--no-session-persistence",
 		"--system-prompt", system,
 	}
@@ -361,16 +429,13 @@ func resolveModel(id string) (string, bool) {
 	if i := strings.LastIndex(id, "/"); i >= 0 {
 		id = id[i+1:]
 	}
-	if m, ok := modelAliases[id]; ok {
-		return m, true
-	}
 	for _, known := range modelOrder {
 		if id == known {
 			return known, true
 		}
 	}
-	// Başka bir claude-* kimliği (örn. yeni sürüm): claude CLI kendisi doğrular.
-	if strings.HasPrefix(id, "claude-") && len(id) < 64 && !strings.ContainsAny(id, " \t\n;&|$`\"'") {
+	// Başka bir claude-* kimliği (örn. yeni sürüm): claude CLI kendisi de doğrular.
+	if modelIDPattern.MatchString(id) {
 		return id, true
 	}
 	return "", false

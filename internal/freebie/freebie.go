@@ -153,7 +153,12 @@ func (s *Scanner) Scan(ctx context.Context, sourceIDs []string) ([]Candidate, Es
 
 func (s *Scanner) readSource(ctx context.Context, src config.FreebieSource) (string, error) {
 	if src.SavedPath != "" {
-		b, err := os.ReadFile(src.SavedPath)
+		f, err := os.Open(src.SavedPath)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		b, err := io.ReadAll(io.LimitReader(f, 2<<20))
 		return string(b), err
 	}
 	if !s.App.Config().Freebies.AllowWebSearch {
@@ -214,6 +219,12 @@ func extract(text string, src config.FreebieSource) []Candidate {
 		}
 	}
 	for i := range out {
+		// Güvenilmeyen içerik: kimlik içerikten türetilir (resmî katalog
+		// kayıtlarının üzerine yazamaz, boş kimlikler birbirini elemez) ve
+		// sahibin verdiği durum alanı sıfırlanır.
+		sum := sha256.Sum256([]byte(strings.ToLower(out[i].Name + "|" + out[i].APIBase + "|" + out[i].SignupURL)))
+		out[i].ID = "src_" + hex.EncodeToString(sum[:6])
+		out[i].Status = ""
 		if out[i].SourceURL == "" {
 			out[i].SourceURL = src.URL
 		}
@@ -264,7 +275,31 @@ func classify(c Candidate) Candidate {
 	return c
 }
 
+// userContentHost: resmî alan adının altında olsa da kullanıcı içeriği/kod
+// barındıran adresler resmî sağlayıcı sayılmaz.
+func userContentHost(h string) bool {
+	for _, d := range []string{
+		"storage.googleapis.com", "sites.google.com", "docs.google.com", "drive.google.com",
+		"script.google.com", "colab.research.google.com", "groups.google.com", "forms.google.com",
+	} {
+		if h == d || strings.HasSuffix(h, "."+d) {
+			return true
+		}
+	}
+	if strings.HasSuffix(h, ".aliyuncs.com") {
+		for _, l := range strings.Split(strings.TrimSuffix(h, ".aliyuncs.com"), ".") {
+			if l == "oss" || l == "fc" || l == "cos" || strings.HasPrefix(l, "oss-") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func officialHost(h string) bool {
+	if userContentHost(h) {
+		return false
+	}
 	for _, d := range []string{
 		"googleapis.com", "google.com", "openrouter.ai", "groq.com", "mistral.ai",
 		"openai.com", "anthropic.com", "alibabacloud.com", "aliyuncs.com", "lmstudio.ai",

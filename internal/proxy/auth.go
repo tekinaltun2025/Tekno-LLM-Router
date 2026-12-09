@@ -43,6 +43,9 @@ func extractKey(r *http.Request) string {
 	if k := r.Header.Get("X-Api-Key"); k != "" {
 		return strings.TrimSpace(k)
 	}
+	if k := r.Header.Get("x-goog-api-key"); k != "" {
+		return strings.TrimSpace(k)
+	}
 	return ""
 }
 

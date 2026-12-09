@@ -351,3 +351,113 @@ func TestBanDoesNotBlockCorrectlySignedDeviceRequest(t *testing.T) {
 		t.Fatalf("correctly signed request after ban: %d %s", resp.StatusCode, b)
 	}
 }
+
+// Geçersiz anahtar (401) tüm kataloğu kapatmamalı; kullanıcının listeden çıkardığı modeller
+// her kontrolde geri eklenmemeli.
+func TestModelCheckProviderLevel401KeepsModelsAndDoesNotRefillRoutes(t *testing.T) {
+	f := newModelCheckFixture(t)
+	unauth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			writeJSON(w, 200, map[string]any{"object": "list", "data": []any{}})
+			return
+		}
+		writeJSON(w, 401, map[string]any{"error": map[string]any{"message": "invalid api key"}})
+	}))
+	t.Cleanup(unauth.Close)
+	err := f.h.app.Update(func(c *config.Config) error {
+		c.Providers = append(c.Providers, config.Provider{ID: "au", Name: "AU", Kind: "custom",
+			BaseURL: unauth.URL + "/v1", OpenAIBaseURL: unauth.URL + "/v1", AuthStyle: "none",
+			Enabled: true, AllowPrivate: true, SourceURL: "https://example.invalid", VerifiedAt: config.VerifiedAt})
+		for _, id := range []string{"au-1", "au-2"} {
+			c.Models = append(c.Models, core.Model{ID: id, ProviderID: "au", UpstreamID: id, DisplayName: id,
+				ContextWindow: 100000, MaxOutput: 4096, Capabilities: []string{core.CapText},
+				Quality: core.TierEconomy, Speed: "fast", Enabled: true, SourceURL: "https://example.invalid",
+				VerifiedAt: config.VerifiedAt})
+		}
+		// Kullanıcı "au-2"yi "mix" listesinden bilerek çıkarmış.
+		for i := range c.Routing.Routes {
+			if c.Routing.Routes[i].Name == "mix" {
+				c.Routing.Routes[i].Models = append(c.Routing.Routes[i].Models, "au-1")
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.runCheck(t)
+	cfg := f.h.app.Config()
+	for _, id := range []string{"au-1", "au-2"} {
+		if m := modelByID(cfg, id); !m.Enabled || m.AutoDisabled {
+			t.Fatalf("%s: 401 sağlayıcı sorunudur, model kapatılmamalı (enabled=%v auto=%v)", id, m.Enabled, m.AutoDisabled)
+		}
+	}
+	if !strings.Contains(strings.Join(routeModels(cfg, "mix"), ","), "au-1") {
+		t.Fatal("au-1 yönlendirmeden çıkarılmamalı")
+	}
+	if strings.Contains(strings.Join(routeModels(cfg, "mix"), ","), "au-2") {
+		t.Fatal("kullanıcının çıkardığı au-2 yeniden eklenmemeli")
+	}
+}
+
+// Özel sağlayıcının adresi düzenlenince: önce düzenlenen adres sınanır (kaydetmeden),
+// onaylanınca kaydedilir ve gerçekten kullanılan openai_base_url de yeni adrese taşınır.
+func TestProviderEditedBaseURLTestsThenSaves(t *testing.T) {
+	f := newModelCheckFixture(t)
+	mkSrv := func() *httptest.Server {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/models") {
+				writeJSON(w, 200, map[string]any{"object": "list", "data": []any{map[string]any{"id": "m1"}}})
+				return
+			}
+			writeJSON(w, 200, map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": "pong"}}}})
+		}))
+		t.Cleanup(s.Close)
+		return s
+	}
+	oldSrv, newSrv := mkSrv(), mkSrv()
+	if err := f.h.app.Update(func(c *config.Config) error {
+		c.Providers = append(c.Providers, config.Provider{ID: "ed", Name: "ED", Kind: "custom",
+			BaseURL: oldSrv.URL + "/v1", OpenAIBaseURL: oldSrv.URL + "/v1", AuthStyle: "none",
+			Enabled: true, AllowPrivate: true, SourceURL: "https://example.invalid", VerifiedAt: config.VerifiedAt})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	newBase := newSrv.URL + "/v1"
+	// 1) Kaydetmeden önce yeni adresi test et.
+	resp, b := adminDo(t, "POST", f.url+"/admin/api/providers/ed/test", mustJSON(map[string]any{"base_url": newBase, "allow_private": true}), f.cookies, f.csrf)
+	if resp.StatusCode != 200 {
+		t.Fatalf("test edited address: %d %s", resp.StatusCode, b)
+	}
+	if p, _ := f.h.app.Config().Provider("ed"); p.BaseURL != oldSrv.URL+"/v1" {
+		t.Fatalf("test must not save the address: %s", p.BaseURL)
+	}
+	// 2) Onaylanan adres kaydedilir.
+	cfg := f.h.app.Config()
+	provs := append([]config.Provider(nil), cfg.Providers...) // canlı yapılandırmayı değiştirmemek için kopya
+	for i := range provs {
+		if provs[i].ID == "ed" {
+			provs[i].BaseURL = newBase
+		}
+	}
+	resp, b = adminDo(t, "PUT", f.url+"/admin/api/providers", mustJSON(map[string]any{"providers": provs}), f.cookies, f.csrf)
+	if resp.StatusCode != 200 {
+		t.Fatalf("save: %d %s", resp.StatusCode, b)
+	}
+	p, _ := f.h.app.Config().Provider("ed")
+	if p.BaseURL != newBase || p.OpenAIBaseURL != newBase {
+		t.Fatalf("address not applied: base=%s openai=%s", p.BaseURL, p.OpenAIBaseURL)
+	}
+	if got, _ := p.ResolveBase(core.FormatOpenAI); got != newBase {
+		t.Fatalf("requests would still go to %s", got)
+	}
+}
+
+func mustJSON(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}

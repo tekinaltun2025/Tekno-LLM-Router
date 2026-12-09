@@ -65,6 +65,19 @@ func (r *Runtime) Start() error {
 	r.mu.Lock()
 	for _, spec := range specs {
 		if err := r.startLocked(spec); err != nil {
+			// Paylaşım dinleyicisi (port çakışması vb.) yönetim ekranını
+			// düşürmesin; hata arayüzde gösterilir.
+			if spec.name == "api-lan" || spec.name == "api-tunnel" {
+				log.Printf("listener %s could not start: %v", spec.name, err)
+				r.App.SetShareErr(err.Error())
+				continue
+			}
+			// Önceden açılan dinleyiciler açık kalmasın.
+			for name, x := range r.running {
+				_ = x.srv.Close()
+				_ = x.ln.Close()
+				delete(r.running, name)
+			}
 			r.mu.Unlock()
 			return err
 		}
@@ -257,7 +270,12 @@ func (r *Runtime) fingerprint(s listenerSpec) string {
 	}
 	sort.Strings(hosts)
 	sort.Strings(origins)
-	b, _ := json.Marshal([]any{s.addr, s.certFile, s.keyFile, s.requireIdentity, hosts, origins, len(s.gate.AllowedNets)})
+	nets := make([]string, 0, len(s.gate.AllowedNets))
+	for _, n := range s.gate.AllowedNets {
+		nets = append(nets, n.String())
+	}
+	sort.Strings(nets)
+	b, _ := json.Marshal([]any{s.addr, s.certFile, s.keyFile, s.requireIdentity, hosts, origins, nets, s.gate.RequireLocal})
 	return string(b)
 }
 

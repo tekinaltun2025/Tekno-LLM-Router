@@ -30,6 +30,24 @@ type claudeQuota struct {
 	FetchedAt string         `json:"fetched_at,omitempty"`
 }
 
+// refreshGap: ?refresh=1 ile zorlanan yenilemeler arasındaki en kısa süre.
+const refreshGap = 10 * time.Second
+
+// cacheServes, önbellek yanıtının dönülüp dönülmeyeceğini söyler. Başarılı sonuç
+// ttl boyunca; HATA sonucu normal isteklerde hiç önbellekten verilmez (hemen
+// yeniden denenir). Zorla yenilemede (?refresh=1) son sonuç ne olursa olsun
+// refreshGap içinde yeniden kullanılır.
+func cacheServes(force bool, at time.Time, have, lastOK bool, ttl time.Duration) bool {
+	if !have {
+		return false
+	}
+	age := time.Since(at)
+	if force {
+		return age < refreshGap
+	}
+	return lastOK && age < ttl
+}
+
 var (
 	claudeMu    sync.Mutex
 	claudeCache claudeQuota
@@ -68,7 +86,7 @@ func readClaudeToken() (token, plan string, err error) {
 func fetchClaudeQuota(force bool) claudeQuota {
 	claudeMu.Lock()
 	defer claudeMu.Unlock()
-	if !force && time.Since(claudeAt) < 60*time.Second && claudeCache.FetchedAt != "" {
+	if cacheServes(force, claudeAt, claudeCache.FetchedAt != "", claudeCache.OK, 60*time.Second) {
 		return claudeCache
 	}
 	q := claudeQuota{FetchedAt: time.Now().UTC().Format(time.RFC3339)}

@@ -463,16 +463,28 @@ func parseResponses(raw []byte, h map[string]string) (*core.ChatRequest, error) 
 		r.Messages = append(r.Messages, core.Message{Role: "user", Content: []core.Content{{Type: "text", Text: s}}})
 	} else {
 		var items []struct {
-			Type    string          `json:"type"`
-			Role    string          `json:"role"`
-			Content json.RawMessage `json:"content"`
-			CallID  string          `json:"call_id"`
-			Output  json.RawMessage `json:"output"`
+			Type      string          `json:"type"`
+			Role      string          `json:"role"`
+			Content   json.RawMessage `json:"content"`
+			CallID    string          `json:"call_id"`
+			Output    json.RawMessage `json:"output"`
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
 		}
 		if err := json.Unmarshal(req.Input, &items); err == nil {
 			for _, it := range items {
 				if it.Type == "function_call_output" {
 					r.Messages = append(r.Messages, core.Message{Role: "tool", ToolCallID: it.CallID, Content: []core.Content{{Type: "tool_result", ToolCallID: it.CallID, ToolResult: it.Output}}})
+					continue
+				}
+				if it.Type == "function_call" {
+					// Önceki asistan mesajına eklenir; yoksa yeni asistan mesajı açılır.
+					tc := core.ToolCall{ID: it.CallID, Name: it.Name, Arguments: it.Arguments}
+					if n := len(r.Messages); n > 0 && r.Messages[n-1].Role == "assistant" {
+						r.Messages[n-1].ToolCalls = append(r.Messages[n-1].ToolCalls, tc)
+					} else {
+						r.Messages = append(r.Messages, core.Message{Role: "assistant", ToolCalls: []core.ToolCall{tc}})
+					}
 					continue
 				}
 				m := core.Message{Role: it.Role}
@@ -572,6 +584,10 @@ func parseGemini(raw []byte, h map[string]string) (*core.ChatRequest, error) {
 	for _, p := range req.SystemInstruction.Parts {
 		r.System += p.Text
 	}
+	// Gemini işlev çağrılarında kimlik yoktur: çağrı sırasına göre benzersiz
+	// kimlik üretilir ve aynı adlı yanıtlar FIFO ile eşlenir.
+	pendingIDs := map[string][]string{}
+	callSeq := 0
 	for _, c := range req.Contents {
 		role := c.Role
 		if role == "model" {
@@ -587,9 +603,16 @@ func parseGemini(raw []byte, h map[string]string) (*core.ChatRequest, error) {
 			case p.FileData != nil:
 				m.Content = append(m.Content, core.Content{Type: "image", MediaType: p.FileData.MimeType, ImageURL: p.FileData.FileURI})
 			case p.FunctionCall != nil:
-				m.Content = append(m.Content, core.Content{Type: "tool_use", ToolName: p.FunctionCall.Name, ToolInput: p.FunctionCall.Args})
+				callSeq++
+				id := fmt.Sprintf("call_%s_%d", p.FunctionCall.Name, callSeq)
+				pendingIDs[p.FunctionCall.Name] = append(pendingIDs[p.FunctionCall.Name], id)
+				m.Content = append(m.Content, core.Content{Type: "tool_use", ToolCallID: id, ToolName: p.FunctionCall.Name, ToolInput: p.FunctionCall.Args})
 			case p.FunctionResponse != nil:
-				m.Content = append(m.Content, core.Content{Type: "tool_result", ToolName: p.FunctionResponse.Name, ToolResult: p.FunctionResponse.Response})
+				id := "call_" + p.FunctionResponse.Name
+				if q := pendingIDs[p.FunctionResponse.Name]; len(q) > 0 {
+					id, pendingIDs[p.FunctionResponse.Name] = q[0], q[1:]
+				}
+				m.Content = append(m.Content, core.Content{Type: "tool_result", ToolCallID: id, ToolName: p.FunctionResponse.Name, ToolResult: p.FunctionResponse.Response})
 			}
 		}
 		r.Messages = append(r.Messages, m)
