@@ -287,16 +287,20 @@ async function renderOverview() {
   // nereye yazacağını görsün.
   const netURL = urls.public_api || urls.lan_api || "";
   const peopleData = await api("/admin/api/people").catch(() => ({ people: [] }));
-  const appKeys = (peopleData.people || []).filter((p) => p.kind === "app" && !p.disabled);
+  const appKeys = (peopleData.people || []).filter((p) => p.kind === "app" && !p.disabled)
+    .sort((a, b) => (b.id === "master") - (a.id === "master"));
+  const hasMaster = appKeys.some((p) => p.id === "master");
   const usedNames = new Set(appKeys.map((p) => p.name));
   let nextNumber = 1;
   while (usedNames.has("API " + nextNumber)) nextNumber += 1;
   const nameInput = h("input", { value: "API " + nextNumber, placeholder: t("api_name_placeholder"), style: "max-width:260px" });
   const apiRows = appKeys.map((p) => h("tr", {},
-    h("td", { text: p.name }),
-    h("td", { class: "mono", text: p.key_prefix + "…" }),
+    h("td", {}, p.id === "master" ? h("span", {}, p.name + " ", tag(t("master_tag"), "info")) : h("span", { text: p.name })),
+    h("td", {}, keyEye(p.key_prefix, personKeyFetcher(p.id))),
     h("td", { text: p.last_used ? when(p.last_used) : "—" }),
-    h("td", {}, h("button", { class: "ghost small", style: "color:var(--bad)", text: t("delete"), onclick: () => deleteApiKey(p.id) }))));
+    h("td", {}, p.id === "master"
+      ? h("button", { class: "ghost small", text: t("reset_key"), onclick: () => resetMaster() })
+      : h("button", { class: "ghost small", style: "color:var(--bad)", text: t("delete"), onclick: () => deleteApiKey(p.id) }))));
   const apiTable = appKeys.length
     ? h("div", { class: "table-wrap", style: "margin-top:8px" }, h("table", {},
         h("thead", {}, h("tr", {}, [t("name"), t("key_prefix"), t("last_used"), ""].map((x) => h("th", { text: x })))),
@@ -321,9 +325,12 @@ async function renderOverview() {
         h("span", { class: "tag", text: t("model_list_then") }),
         h("span", { class: "mono", text: "anthropic/claude-sonnet-5-5" }))));
   const keysBody = h("div", {},
+    h("p", { class: "hint", text: t("master_hint") }),
     h("div", { class: "row" },
+      h("button", { text: hasMaster ? t("share_with_master") : t("create_master"), onclick: () => quickShare("", false) })),
+    h("div", { class: "row", style: "margin-top:10px" },
       nameInput,
-      h("button", { text: t("generate_api"), onclick: () => quickShare(nameInput.value) })),
+      h("button", { class: "ghost", text: t("generate_api"), onclick: () => quickShare(nameInput.value, true) })),
     h("p", { class: "hint", text: (ov.sharing && ov.sharing.mode !== "off") ? t("api_keys_hint") : t("quick_share_hint") }),
     apiTable);
   // Tek satırlık, açılır özetler: bağlantı bilgisi ve API anahtarları.
@@ -588,6 +595,29 @@ async function renderQuotaCard(host) {
   await load(false);
 }
 
+
+// Göz işareti: anahtarın tamamını gösterir/gizler. fetchKey() {api_key} döndürür.
+function keyEye(prefix, fetchKey) {
+  const txt = h("span", { class: "mono keytext", text: prefix + "…" });
+  let shown = false;
+  const btn = h("button", { class: "ghost small eye", type: "button", title: t("show_key"), "aria-label": t("show_key"), text: "👁" });
+  btn.onclick = async () => {
+    if (shown) { txt.textContent = prefix + "…"; shown = false; btn.textContent = "👁"; btn.title = t("show_key"); return; }
+    try {
+      const r = await fetchKey();
+      txt.textContent = r.api_key; shown = true; btn.textContent = "🙈"; btn.title = t("hide_key");
+    } catch (e) {
+      toast(/key_not_stored/.test(e.message || "") ? t("key_not_stored") : e.message, "bad");
+    }
+  };
+  const copy = h("button", { class: "ghost small", type: "button", text: t("copy"), onclick: async () => {
+    try { const r = await fetchKey(); await navigator.clipboard.writeText(r.api_key); toast(t("copied"), "ok"); }
+    catch (e) { toast(/key_not_stored/.test(e.message || "") ? t("key_not_stored") : e.message, "bad"); }
+  }});
+  return h("div", { class: "keyrow", style: "gap:6px;flex-wrap:wrap" }, txt, btn, copy);
+}
+const personKeyFetcher = (id) => () => api("/admin/api/people/" + encodeURIComponent(id) + "/reveal-key", "POST", {});
+
 async function deleteApiKey(id) {
   if (!confirm(t("confirm_delete_api"))) return;
   try {
@@ -597,17 +627,26 @@ async function deleteApiKey(id) {
   } catch (e) { toast(e.message, "bad"); }
 }
 
-async function quickShare(name) {
+async function resetMaster() {
+  if (!confirm(t("master_reset_confirm"))) return;
+  try {
+    const r = await api("/admin/api/master-key/reset", "POST", {});
+    openModal(t("master_key"), keyReveal(r.api_key));
+    await go("overview");
+  } catch (e) { toast(e.message, "bad"); }
+}
+
+async function quickShare(name, makeNew) {
   try {
     const clean = (name || "").trim();
-    const r = await api("/admin/api/quick-share", "POST", clean ? { name: clean } : {});
+    const r = await api("/admin/api/quick-share", "POST", makeNew ? { new: true, name: clean } : {});
     const copyRow = (text) => h("div", { class: "keyrow" },
       h("div", { class: "mono", style: "flex:1;word-break:break-all", text }),
       h("button", { class: "ghost small", text: t("copy"), onclick: async () => {
         try { await navigator.clipboard.writeText(text); toast(t("copied"), "ok"); } catch (_) {}
       }}));
     openModal(t("quick_share_title"), h("div", { class: "stack" },
-      h("p", { class: "hint", text: t("quick_share_note") }),
+      h("p", { class: "hint", text: r.master ? t("master_note") : t("quick_share_note") }),
       h("div", { class: "field" }, h("label", { text: "API URL" }), copyRow(r.base_url)),
       h("div", { class: "field" }, h("label", { text: t("api_key") }), copyRow(r.api_key)),
       h("pre", {
@@ -1921,7 +1960,7 @@ async function renderSharing() {
   const people = await api("/admin/api/people");
   state.people = people.people || [];
   const prow = state.people.map((p) => h("tr", {},
-    h("td", { text: p.name }), h("td", { text: p.kind }), h("td", { class: "mono", text: p.key_prefix + "…" }),
+    h("td", { text: p.name }), h("td", { text: p.kind }), h("td", {}, keyEye(p.key_prefix, personKeyFetcher(p.id))),
     h("td", { text: (p.allowed_models || []).join(", ") || "all" }),
     h("td", { text: num0(p.usage?.requests_day) + " / " + (p.daily_requests ? num(p.daily_requests) : "∞") }),
     h("td", { text: num0(p.usage?.tokens_day) + " / " + (p.daily_tokens ? num(p.daily_tokens) : "∞") }),

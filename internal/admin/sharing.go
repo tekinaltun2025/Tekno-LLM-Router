@@ -169,6 +169,7 @@ func (s *Server) createPerson(req personReq) (store.Person, string, error) {
 	if err := s.App.Store.CreatePerson(p, hashKey(plain)); err != nil {
 		return store.Person{}, "", err
 	}
+	s.rememberKey(p.ID, plain)
 	return p, plain, nil
 }
 
@@ -313,6 +314,7 @@ func (s *Server) resetPersonKey(w http.ResponseWriter, r *http.Request, sc sessi
 		WriteJSON(w, 500, map[string]any{"error": err.Error()})
 		return
 	}
+	s.rememberKey(id, plain)
 	s.App.Store.Audit("admin", "person_key_reset", "id="+id)
 	WriteJSON(w, 200, map[string]any{"api_key": plain, "note": "shown once"})
 }

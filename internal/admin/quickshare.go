@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tekinaltun/llm-router/internal/config"
+	"github.com/tekinaltun/llm-router/internal/store"
 )
 
 // quickShare, ana ekrandan tek tıkla "yerel ağa aç + API anahtarı üret" akışı.
@@ -15,6 +16,8 @@ import (
 func (s *Server) quickShare(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	var req struct {
 		Name string `json:"name"`
+		// New true ise yeni bir anahtar üretilir; aksi hâlde master anahtar kullanılır.
+		New bool `json:"new"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req) // gövde opsiyonel
 
@@ -24,16 +27,30 @@ func (s *Server) quickShare(w http.ResponseWriter, r *http.Request, sc sessionCt
 		return
 	}
 
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		name = "LAN API"
+	var (
+		p       store.Person
+		key     string
+		created bool // bu çağrıda yeni kişi oluşturuldu mu (hata olursa silinir)
+	)
+	if req.New {
+		name := strings.TrimSpace(req.Name)
+		if name == "" {
+			name = "LAN API"
+		}
+		p, key, err = s.createPerson(personReq{
+			Name:            name,
+			Kind:            "app",
+			RateLimitPerMin: 60,
+			MaxConcurrency:  4,
+		})
+		created = true
+	} else {
+		_, hadMaster, _ := s.App.Store.PersonByID(masterKeyID)
+		var pfx string
+		key, pfx, err = s.ensureMaster(false)
+		p = storePerson(masterKeyID, masterKeyName, "app", pfx)
+		created = !hadMaster
 	}
-	p, key, err := s.createPerson(personReq{
-		Name:            name,
-		Kind:            "app",
-		RateLimitPerMin: 60,
-		MaxConcurrency:  4,
-	})
 	if err != nil {
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
 		return
@@ -51,7 +68,9 @@ func (s *Server) quickShare(w http.ResponseWriter, r *http.Request, sc sessionCt
 	})
 	if err != nil {
 		// Paylaşım açılamadı: üretilen anahtar yetim kalmasın (silinir, kimseye gösterilmez).
-		_ = s.App.Store.DeletePerson(p.ID)
+		if created {
+			_ = s.App.Store.DeletePerson(p.ID)
+		}
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
@@ -70,6 +89,7 @@ func (s *Server) quickShare(w http.ResponseWriter, r *http.Request, sc sessionCt
 		"interface": iface,
 		"ip":        ip,
 		"person":    p.ID,
+		"master":    !req.New,
 		"note":      "This key is shown once. Store it now.",
 	})
 }
