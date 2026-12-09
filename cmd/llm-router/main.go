@@ -154,7 +154,10 @@ func printPassword(pw string, port int) {
 	fmt.Println()
 	fmt.Println("============================================================")
 	fmt.Println("  YÖNETİM PAROLASI — BİR KEZ GÖSTERİLİR, ŞİMDİ KAYDEDİN")
-	fmt.Println("  " + pw)
+	// Parola satır başında, tek başına: satırı seçip kopyalayınca boşluk gelmesin.
+	fmt.Println()
+	fmt.Println(pw)
+	fmt.Println()
 	fmt.Printf("  Yönetim: http://127.0.0.1:%d\n", port)
 	fmt.Println("  Parola yalnızca argon2id özeti olarak saklanır.")
 	fmt.Println("  Kaybederseniz: llm-router --reset-admin")

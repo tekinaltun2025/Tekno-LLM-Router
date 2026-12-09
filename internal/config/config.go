@@ -188,6 +188,7 @@ type Config struct {
 	Version   int          `json:"version"`
 	Language  string       `json:"language"` // tr|en
 	Theme     string       `json:"theme"`    // sinyal|sinyal-gece|prizma|klasik
+	UIMode    string       `json:"ui_mode"`  // basic|advanced (arayüz kipi)
 	APIHost   string       `json:"api_host"`
 	APIPort   int          `json:"api_port"`
 	AdminHost string       `json:"admin_host"`
@@ -214,11 +215,15 @@ func ValidTheme(id string) bool {
 	return id == "sinyal" || id == "sinyal-gece" || id == "prizma" || id == "klasik"
 }
 
+// ValidUIMode, arayüz kipi değeri geçerli mi (basic|advanced).
+func ValidUIMode(m string) bool { return m == "basic" || m == "advanced" }
+
 func Default() *Config {
 	c := &Config{
 		Version:   Version,
 		Language:  "tr",
 		Theme:     "prizma",
+		UIMode:    "basic",
 		APIHost:   "127.0.0.1",
 		APIPort:   8787,
 		AdminHost: "127.0.0.1",
@@ -553,6 +558,10 @@ func (c *Config) Normalize() {
 	}
 	if !ValidTheme(c.Theme) {
 		c.Theme = "prizma"
+	}
+	// Alanı olmayan eski yapılandırmalar sade (basic) kipte açılır.
+	if c.UIMode != "advanced" {
+		c.UIMode = "basic"
 	}
 	if c.APIHost == "" || c.APIHost == "0.0.0.0" || c.APIHost == "::" {
 		c.APIHost = "127.0.0.1"

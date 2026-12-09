@@ -55,8 +55,15 @@
           <button id="kill-share" class="danger small" data-i18n="kill_all">Herkesi şimdi kes</button>
         </div>
         <div class="topline">
-          <h2 id="section-title"></h2>
+          <div class="top-title">
+            <span class="top-brand" aria-hidden="true">Tekno LLM Router</span>
+            <h2 id="section-title"></h2>
+          </div>
           <div class="top-actions">
+            <div id="mode-switch" class="mode-switch b-seg" role="group" aria-label="Arayüz kipi">
+              <button type="button" data-mode="basic" aria-pressed="true" data-i18n="mode_basic">Basit</button>
+              <button type="button" data-mode="advanced" aria-pressed="false" data-i18n="mode_advanced">Gelişmiş</button>
+            </div>
             <span id="usage-pill" class="pill"></span>
             <button id="lang-toggle" class="ghost small">EN</button>
             <button id="logout" class="ghost small" data-i18n="logout">Çıkış</button>
@@ -69,6 +76,7 @@
 
   <div id="toast" class="toast" hidden></div>
   <script src="/i18n.js"></script>
+  <script src="/basic.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -109,7 +109,7 @@ func (s *Server) putLimits(w http.ResponseWriter, r *http.Request, sc sessionCtx
 			WriteJSON(w, 500, map[string]any{"error": err.Error()})
 			return
 		}
-		if !ok {
+		if !ok || person.Deleted {
 			WriteJSON(w, 404, map[string]any{"error": "person not found: " + p.ID})
 			return
 		}

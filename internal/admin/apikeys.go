@@ -75,8 +75,9 @@ func (s *Server) ensureMaster(rotate bool) (key, prefix string, err error) {
 			return "", "", err
 		}
 	} else {
-		if p.Disabled {
-			if err := s.App.Store.DisablePerson(masterKeyID, false); err != nil {
+		if p.Disabled || p.Deleted {
+			// 2.0.4'te master silinebiliyordu; geçiş onu deleted işaretlemiş olabilir.
+			if err := s.App.Store.RestorePerson(masterKeyID); err != nil {
 				return "", "", err
 			}
 		}
@@ -118,7 +119,7 @@ func (s *Server) revealPersonKey(w http.ResponseWriter, r *http.Request, sc sess
 		WriteJSON(w, 500, map[string]any{"error": err.Error()})
 		return
 	}
-	if !ok {
+	if !ok || p.Deleted {
 		WriteJSON(w, 404, map[string]any{"error": "person not found"})
 		return
 	}

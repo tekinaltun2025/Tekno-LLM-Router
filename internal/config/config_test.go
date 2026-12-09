@@ -244,3 +244,39 @@ func TestThemeDefaultAndNormalize(t *testing.T) {
 		t.Fatalf("legacy config theme = %q", loaded.Theme)
 	}
 }
+
+func TestUIModeDefaultAndNormalize(t *testing.T) {
+	if got := Default().UIMode; got != "basic" {
+		t.Fatalf("default ui_mode = %q", got)
+	}
+	for in, want := range map[string]string{"": "basic", "basic": "basic", "advanced": "advanced", "weird": "basic", "ADVANCED": "basic"} {
+		c := Default()
+		c.UIMode = in
+		c.Normalize()
+		if c.UIMode != want {
+			t.Fatalf("Normalize(%q) = %q, want %q", in, c.UIMode, want)
+		}
+	}
+	if !ValidUIMode("basic") || !ValidUIMode("advanced") || ValidUIMode("") || ValidUIMode("x") {
+		t.Fatal("ValidUIMode wrong")
+	}
+	// Alanı olmayan eski bir yapılandırma dosyası sade kipte açılır.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	if err := Default().Save(path); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	delete(m, "ui_mode")
+	b, _ = json.Marshal(m)
+	_ = os.WriteFile(path, b, 0o600)
+	c, _, err := Load(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.UIMode != "basic" {
+		t.Fatalf("legacy config ui_mode = %q", c.UIMode)
+	}
+}

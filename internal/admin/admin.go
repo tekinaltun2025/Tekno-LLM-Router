@@ -84,6 +84,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.index)
 	mux.HandleFunc("GET /app.js", s.asset("app.js", "application/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /basic.js", s.asset("basic.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /style.css", s.asset("style.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /i18n.js", s.asset("i18n.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /theme-sinyal.css", s.asset("theme-sinyal.css", "text/css; charset=utf-8"))
@@ -102,6 +103,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /admin/api/config/export", s.withAuth(s.exportConfig, false))
 	mux.HandleFunc("POST /admin/api/config/import", s.withAuth(s.importConfig, true))
 	mux.HandleFunc("PUT /admin/api/settings", s.withAuth(s.putSettings, true))
+	mux.HandleFunc("POST /admin/api/password", s.withAuth(s.changePassword, true))
 
 	mux.HandleFunc("GET /admin/api/providers", s.withAuth(s.getProviders, false))
 	mux.HandleFunc("PUT /admin/api/providers", s.withAuth(s.putProviders, true))
@@ -120,6 +122,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/api/pricing/research", s.withAuth(s.researchPricing, true))
 	mux.HandleFunc("GET /admin/api/routing", s.withAuth(s.getRouting, false))
 	mux.HandleFunc("PUT /admin/api/routing", s.withAuth(s.putRouting, true))
+	mux.HandleFunc("PUT /admin/api/routing/default-tier", s.withAuth(s.putDefaultTier, true))
 	mux.HandleFunc("POST /admin/api/routing/suggest", s.withAuth(s.suggestRouteModels, true))
 	mux.HandleFunc("GET /admin/api/limits", s.withAuth(s.getLimits, false))
 	mux.HandleFunc("GET /admin/api/quotas", s.withAuth(s.getQuotas, false))
@@ -129,12 +132,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /admin/api/sharing", s.withAuth(s.getSharing, false))
 	mux.HandleFunc("PUT /admin/api/sharing", s.withAuth(s.putSharing, true))
 	mux.HandleFunc("POST /admin/api/sharing/kill", s.withAuth(s.killSharing, true))
+	mux.HandleFunc("POST /admin/api/sharing/off", s.withAuth(s.sharingOff, true))
 	mux.HandleFunc("POST /admin/api/quick-share", s.withAuth(s.quickShare, true))
 
 	mux.HandleFunc("GET /admin/api/people", s.withAuth(s.getPeople, false))
 	mux.HandleFunc("POST /admin/api/people", s.withAuth(s.postPerson, true))
 	mux.HandleFunc("PUT /admin/api/people/{id}", s.withAuth(s.putPerson, true))
 	mux.HandleFunc("DELETE /admin/api/people/{id}", s.withAuth(s.deletePerson, true))
+	mux.HandleFunc("POST /admin/api/people/{id}/enabled", s.withAuth(s.setPersonEnabled, true))
 	mux.HandleFunc("POST /admin/api/people/{id}/reset-key", s.withAuth(s.resetPersonKey, true))
 	mux.HandleFunc("POST /admin/api/people/{id}/reveal-key", s.withAuth(s.revealPersonKey, true))
 	mux.HandleFunc("POST /admin/api/master-key", s.withAuth(s.masterKey, true))
@@ -251,6 +256,19 @@ func (s *Server) withAuth(fn func(http.ResponseWriter, *http.Request, sessionCtx
 	}
 }
 
+// verifyAdminPassword, parolayı önce yazıldığı gibi dener; tutmazsa baştaki ve
+// sondaki boşluklar atılmış hâlini dener. Terminalden kopyalanan parola çoğu
+// zaman satır başı boşluğu ya da satır sonuyla birlikte yapıştırılır.
+func verifyAdminPassword(hash, pw string) bool {
+	if secure.VerifyPassword(hash, pw) {
+		return true
+	}
+	if t := strings.TrimSpace(pw); t != "" && t != pw {
+		return secure.VerifyPassword(hash, t)
+	}
+	return false
+}
+
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	ip := remoteIP(r)
 	if banned, wait := s.App.Limiter.Banned("admin:" + ip); banned {
@@ -269,7 +287,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		WriteJSON(w, 500, map[string]any{"error": "admin account is not initialised"})
 		return
 	}
-	if !secure.VerifyPassword(hash, body.Password) {
+	if !verifyAdminPassword(hash, body.Password) {
 		s.App.Limiter.FailAuth("admin:" + ip)
 		s.App.Store.Audit("admin", "login_failure", "ip="+ip)
 		WriteJSON(w, 401, map[string]any{"error": "wrong password"})
@@ -310,7 +328,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 func (s *Server) me(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	cfg := s.App.Config()
 	WriteJSON(w, 200, map[string]any{"authenticated": true, "csrf": sc.CSRF, "version": s.App.Version,
-		"language": cfg.Language, "theme": cfg.Theme, "api_base": cfg.APIBaseURL(), "admin_base": cfg.AdminBaseURL(),
+		"language": cfg.Language, "theme": cfg.Theme, "ui_mode": cfg.UIMode, "api_base": cfg.APIBaseURL(), "admin_base": cfg.AdminBaseURL(),
 		"config_path": s.App.CfgPath, "data_dir": s.App.DataDir,
 		"consent_accepted": cfg.Consent.Accepted})
 }
@@ -332,13 +350,20 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request, sc sessionCtx)
 	recent, _ := s.App.Store.ListRequests(store.RequestFilter{Limit: 40})
 	health, _ := s.App.Store.ListHealth()
 	people, _ := s.App.Store.CountPeople(false)
+	allPeople, _ := s.App.Store.ListPeople()
+	paused := 0
+	for _, p := range allPeople {
+		if p.Disabled {
+			paused++
+		}
+	}
 	spend, _ := s.App.Store.DailySpend(30)
 	snap := s.App.Budget.Snapshot(budgetLimits(cfg))
 	WriteJSON(w, 200, map[string]any{
 		"version": s.App.Version, "started": s.App.Started, "language": cfg.Language,
 		"today": today, "month": monthTot, "cache_ratio": ratio, "cache_samples": total,
 		"by_provider": byProvider, "by_model": byModel, "by_task": byTask,
-		"recent": recent, "health": health, "people": people, "spend_series": spend,
+		"recent": recent, "health": health, "people": people, "people_total": len(allPeople), "people_paused": paused, "spend_series": spend,
 		"daily_series": daily, "monthly_series": monthly,
 		"providers_month": providerMonth, "models_month": modelMonth,
 		"urls":          s.connectionURLs(cfg),
