@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,23 @@ type execResult struct {
 	respText    string
 	headersSent bool
 	server      string
+	// clientMsg/clientCode doluysa istemciye errMsg yerine bunlar yazılır (errMsg
+	// gerçek hata olarak istek kaydında kalır).
+	clientMsg  string
+	clientCode string
+}
+
+// routeExhaustedMsg, sessiz geçiş modunda tüm adaylar tükenince istemciye dönen tek mesajdır.
+const routeExhaustedMsg = "Bu yönlendirmedeki modellerin hiçbiri yanıt veremedi. Ayrıntı router yönetim ekranındaki istek kaydında."
+
+// silentExhausted, sonucu istemciye genel 503 route_exhausted döndürecek şekilde işaretler;
+// gerçek hata (redactSecrets'ten geçmiş) errMsg'de, yani istek kaydında kalır.
+func (res *execResult) silentExhausted(errMsg string) {
+	res.status = "error"
+	res.httpStatus = http.StatusServiceUnavailable
+	res.errMsg = errMsg
+	res.clientMsg = routeExhaustedMsg
+	res.clientCode = "route_exhausted"
 }
 
 func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.ChatRequest,
@@ -53,6 +71,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 	var lastTarget provider.Target
 	result := execResult{httpStatus: 502, status: "error"}
 
+	silent := d.SilentFailover
 	reasoningTried := map[string]bool{}
 	for i := 0; i < len(d.Candidates); i++ {
 		cand := d.Candidates[i]
@@ -142,6 +161,11 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 			}
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
+		stopConn := func() {}
+		if silent {
+			// Yalnız bağlantı süresi sınırlanır; bağlandıktan sonraki yavaş yanıt kesilmez.
+			ctx, cancel, stopConn = withConnectLimit(ctx, cancel)
+		}
 		req, err := p.App.Registry.Build(ctx, target, parsed.Format, bodyUp, parsed.Stream)
 		if err != nil {
 			cancel()
@@ -154,6 +178,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 		}
 		attemptStart := time.Now()
 		resp, err := clientFor(allowPrivate).Do(req)
+		stopConn()
 		dur := time.Since(attemptStart).Milliseconds()
 		if err == nil && resp != nil {
 			if snap, ok := provider.SnapshotFromHeaders(resp.Header); ok {
@@ -161,6 +186,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 			}
 		}
 		if err != nil {
+			connTimedOut := silent && errors.Is(context.Cause(ctx), errConnectTimeout)
 			cancel()
 			releaseProv()
 			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
@@ -178,6 +204,10 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 			class := "transport"
 			if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout") {
 				class = "timeout"
+			}
+			if connTimedOut {
+				class = "timeout"
+				err = fmt.Errorf("no connection within %s", connectLimit)
 			}
 			p.markFailure(m.ID, class, err.Error())
 			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
@@ -217,11 +247,14 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 				HTTPStatus: resp.StatusCode, ErrorClass: class, Error: msg, DurationMS: dur})
 			lastStatus, lastBody, lastErr = resp.StatusCode, body, errors.New(msg)
 			lastModel, lastTarget = m, target
-			if retry && i < len(d.Candidates)-1 {
+			if (retry || silent) && i < len(d.Candidates)-1 {
 				continue
 			}
 			result.status = "error"
 			result.httpStatus, result.errMsg = clientError(resp.StatusCode, msg)
+			if silent {
+				result.silentExhausted(msg)
+			}
 			result.attempts = len(attempts)
 			p.finish(w, parsed, pr, d, m, reqID, started, source, result, attempts)
 			return
@@ -229,6 +262,40 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 
 		// Success at the HTTP level.
 		if parsed.Stream {
+			if silent {
+				// Başlıklar istemciye yazılmadan önce ilk SSE olayına bak: hata ise sessizce sıradakine geç.
+				oldBody := resp.Body
+				pk := peekFirstEvent(oldBody, peekLimit)
+				if pk.Bad {
+					_ = oldBody.Close()
+					cancel()
+					releaseProv()
+					p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
+					peekDur := time.Since(attemptStart).Milliseconds()
+					if r.Context().Err() != nil {
+						attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
+							Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "client_cancelled", Error: pk.Msg, DurationMS: peekDur})
+						result.status = "cancelled"
+						result.httpStatus = 499
+						result.errMsg = "client disconnected"
+						result.attempts = len(attempts)
+						p.finish(w, parsed, pr, d, m, reqID, started, source, result, attempts)
+						return
+					}
+					msg := redactSecrets(pk.Msg)
+					p.markFailure(m.ID, "upstream", msg)
+					attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
+						Provider: m.ProviderID, Model: m.ID, Server: resp.Header.Get("X-Provider"), OK: false,
+						HTTPStatus: resp.StatusCode, ErrorClass: "upstream", Error: msg, DurationMS: peekDur})
+					lastStatus, lastErr = http.StatusBadGateway, errors.New(msg)
+					lastModel, lastTarget = m, target
+					continue
+				}
+				resp.Body = struct {
+					io.Reader
+					io.Closer
+				}{io.MultiReader(bytes.NewReader(pk.Prefix), oldBody), oldBody}
+			}
 			p.streamSuccess(w, r, resp, cancel, parsed, pr, d, m, target, reqID, started, source, attemptStart, attempts)
 			releaseProv()
 			return
@@ -344,6 +411,9 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 	_ = lastTarget
 	result.status = "error"
 	result.httpStatus, result.errMsg = clientError(status, redactSecrets(msg))
+	if silent {
+		result.silentExhausted(redactSecrets(msg))
+	}
 	result.attempts = len(attempts)
 	p.finish(w, parsed, pr, d, lastModel, reqID, started, source, result, attempts)
 }
@@ -550,7 +620,7 @@ func (p *Proxy) finish(w http.ResponseWriter, parsed *core.ChatRequest, pr *Prin
 			retry = 30
 		}
 		p.setDecisionHeaders(w, d, m, res.cost.Total, true, res.attempts)
-		WriteError(w, parsed.Format, res.httpStatus, "upstream_error", res.errMsg, retry)
+		WriteError(w, parsed.Format, res.httpStatus, firstNonEmpty(res.clientCode, "upstream_error"), firstNonEmpty(res.clientMsg, res.errMsg), retry)
 	} else if res.status == "error" && res.httpStatus == 0 {
 		WriteError(w, parsed.Format, 502, "upstream_error", res.errMsg, 0)
 	}

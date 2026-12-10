@@ -398,6 +398,9 @@ type Decision struct {
 	Warnings []string `json:"warnings,omitempty"`
 	// CacheBreakRisk is set when this decision changes model mid-session.
 	CacheBreakRisk *CacheBreak `json:"cache_break_risk,omitempty"`
+	// SilentFailover: özel yönlendirmede "Hata olursa sonrakine geç" modu; her sağlayıcı
+	// hatası sessizce sıradaki modele geçer, istemci sağlayıcı hata metnini görmez.
+	SilentFailover bool `json:"silent_failover,omitempty"`
 }
 
 type Candidate struct {

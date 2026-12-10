@@ -82,16 +82,16 @@ function buildBasic() {
   B.hosts.quotas = quotaHead;
   B.root = h("div", { class: "b-root" },
     host("attn", "b-attn"),
-    h("div", { class: "b-strip" }, host("status", "card b-card b-status"), keysCard),
     h("section", { class: "b-usage", "aria-label": t("b_usage") },
       host("usagehead", "b-sec-head"),
-      host("tiles", "b-tiles"),
       h("div", { class: "b-cols b-charts" }, host("daily", "b-slot"), host("monthly", "b-slot")),
+      host("tiles", "b-tiles"),
       h("div", { class: "b-cols b-ranks" },
         host("rkModels", "card b-card"), host("rkProv", "card b-card"), host("rkKeys", "card b-card")),
       host("recent", "card b-card b-recent")),
     quotaHead,
     h("div", { class: "b-cols b-duo" }, host("providers", "card b-card"), buildSettings()),
+    h("div", { class: "b-strip" }, host("status", "card b-card b-status"), keysCard),
     h("div", { class: "b-footer" }, h("span", { class: "hint", text: t("b_footer") }),
       h("button", { class: "ghost small", type: "button", text: t("b_open_adv"), onclick: () => openInAdvanced("overview") })));
 }
