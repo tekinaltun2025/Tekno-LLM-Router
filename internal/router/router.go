@@ -282,6 +282,7 @@ func (e *Engine) decideCustomRoute(cfg *config.Config, in Input, p *core.ChatReq
 	reason := fmt.Sprintf("Yönlendirme %q (%s): seçilen model %s (%s).", route.Name, routeModeLabel(route.Mode), chosen.model.DisplayName, chosen.prov.Name)
 	d := buildDecision(cfg, chosen.model, chosen.prov, p.Format, task, tier, effort, "custom_route:"+route.Name, reason, "")
 	d.Candidates = chain
+	d.SilentFailover = route.Mode != "random" && route.Mode != "round_robin"
 	d.Estimate = e.estimate(chosen.model, p, now)
 	d.Estimate.ColdUSD = chosen.cost
 	d.Warnings = append(d.Warnings, p.Warnings...)

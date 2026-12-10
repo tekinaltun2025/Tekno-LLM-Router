@@ -1,5 +1,10 @@
 # Değişiklik Günlüğü
 
+## 3.0.2 — 2026-12-10
+
+- **Özel yönlendirmede sessiz geçiş** ("Hata olursa sonrakine geç" modu, boş mod dahil; `round_robin`/`random` değişmedi): sağlayıcıdan gelen her hata (400/413/422 dahil) sessizce sıradaki modele geçer, istemci sağlayıcı hata metnini görmez. Tüm adaylar tükenirse istemciye genel `503` + `route_exhausted` ("Bu yönlendirmedeki modellerin hiçbiri yanıt veremedi. …") döner; gerçek hata istek kaydında ve denemelerde kalır. Akışlı isteklerde 200 gelip ilk SSE olayı hata olan yanıt da başlıklar yazılmadan önce yakalanıp sıradakine geçilir. Sağlayıcıya 3 sn içinde bağlantı (DNS+TCP+TLS) kurulamazsa aday atlanır (`timeout`); bağlandıktan sonra yavaş yanıtlayan model kesilmez. 400 için soğuma eklenmedi.
+- **Basit pano sırası:** ekran artık grafiklerle başlar (günlük + aylık grafik, altında sekiz sayı kutusu); Durum ve API anahtarları kartları en alta, sağlayıcılar + temel ayarların altına taşındı.
+
 ## 3.0.0 — 2026-12-09
 
 - **Basit | Gelişmiş kip anahtarı** (üst çubuk, klavyeyle kullanılabilir). Gelişmiş, eski arayüzün aynısıdır. **Basit** kip yan menüyü gizleyip (en çok 1560 px genişliğe ölçeklenen) tek ekranlık bir "Pano" gösterir: üstte iki kompakt kart (Durum: adres + ağ paylaşımı anahtarı; API anahtarları: tek satırlık anahtarlar, "+ Yeni anahtar" penceresi), ardından **Kullanım** (sekiz kutu, 30 günlük İstek/Token/Hata grafiği, 12 aylık grafik, bu ay en çok kullanılan 6 model, sağlayıcılar ve anahtar başına bugünkü kullanım sıralamaları, son 8 istek tablosu; sıralamalar istek sayısına göre), dengeli ızgarada **Kotalar** (salt okunur; Command Code canlı verisinin en önemli 5 değeri etiketli, kalanı "Ayrıntı" açılırında; boş "kota girilmedi" kutuları gizli), yan yana sağlayıcılar (aç/kapat, "Anahtar ekle" penceresi: anahtarı kaydeder, sağlayıcıyı açar, bağlantıyı sınar) ve temel ayarlar (kalite kademesi, tema, yedek al, parola değiştir) ve dikkat satırları. Diğer her şey "Gelişmiş'te aç" bağlantılarıyla açılır. Basit ekran canlı yenilenir; açık anahtar, yazılan metin ve açık pencereler bozulmaz.
