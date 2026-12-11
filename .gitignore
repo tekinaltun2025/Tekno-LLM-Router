@@ -6,3 +6,5 @@
 *.db-shm
 *.db-wal
 /tmp/
+# Yedek dışa aktarımı (anahtarları düz metin içerir)
+tekno-llm-router-*.json

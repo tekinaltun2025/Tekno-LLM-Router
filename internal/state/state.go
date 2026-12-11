@@ -143,6 +143,10 @@ type App struct {
 	Started time.Time
 	Version string
 
+	// Yerel CLI için parolasız giriş jetonu (yalnız özeti bellekte).
+	localMu sync.Mutex
+	local   *localTok
+
 	// shareErr: son paylaşım denemesinin hata metni (arayüzde gösterilir).
 	shareErr atomic.Value
 

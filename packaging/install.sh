@@ -17,6 +17,8 @@ case "$ARCH" in
 esac
 
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# Paket sürümü: desktop | cli | desktop-cli (dosya yoksa tam sürüm sayılır).
+EDITION=$(cat "$DIR/EDITION" 2>/dev/null || echo desktop-cli)
 BIN_DIR=${TEKNO_BIN_DIR:-"$HOME/.local/bin"}
 WANT_SERVICE=0
 for arg in "$@"; do
@@ -39,7 +41,11 @@ if [ "$OS" = "Linux" ]; then
     cp "$DIR/share/icons/hicolor/256x256/apps/tekno-llm-router.png" "$ICON_DIR/tekno-llm-router.png"
   fi
   if [ -f "$DIR/tekno-llm-router.desktop" ]; then
-    sed "s|Exec=sh -c \"llm-router|Exec=sh -c \"$BIN_DIR/llm-router|" \
+    # İlk çağrı Exec=sh -c "llm-router ...; satırın geri kalanındaki ("cli" sürümünde
+    # birkaç) " llm-router " çağrıları da kurulu yola çevrilir (masaüstü oturumunun
+    # PATH'inde ~/.local/bin olmayabilir).
+    sed -e "s|Exec=sh -c \"llm-router|Exec=sh -c \"$BIN_DIR/llm-router|" \
+        -e "/^Exec=/s| llm-router | $BIN_DIR/llm-router |g" \
       "$DIR/tekno-llm-router.desktop" > "$APP_DIR/tekno-llm-router.desktop"
     chmod 644 "$APP_DIR/tekno-llm-router.desktop"
   fi
@@ -71,8 +77,21 @@ case ":$PATH:" in
      echo "  export PATH=\"$BIN_DIR:\$PATH\""
      echo ;;
 esac
-echo "Başlat:      llm-router            (ya da: Tekno LLM Router.sh)"
-echo "Yönetim:     http://127.0.0.1:8788 (parola bir kez gösterilir, kaydedin)"
+case "$EDITION" in
+  cli)
+    echo "Başlat:      llm-router            (sunucu)  sonra:  llm-router tui   (ya da: Tekno LLM Router.sh)"
+    echo "Yönetim:     llm-router tui        (tarayıcı arayüzü yok; bu makinede parola gerekmez)"
+    ;;
+  desktop)
+    echo "Başlat:      llm-router            (ya da: Tekno LLM Router.sh)"
+    echo "Yönetim:     http://127.0.0.1:8788 (parola bir kez gösterilir, kaydedin)"
+    ;;
+  *)
+    echo "Başlat:      llm-router            (ya da: Tekno LLM Router.sh)"
+    echo "Yönetim:     http://127.0.0.1:8788 (parola bir kez gösterilir, kaydedin)"
+    echo "Terminalde:  llm-router tui        (bu makinede parola gerekmez; ya da: Tekno LLM Router Terminal.sh)"
+    ;;
+esac
 echo "API:         http://127.0.0.1:8787/v1"
 echo "Parola sıfırla: llm-router --reset-admin"
 if [ "$OS" = "Darwin" ]; then

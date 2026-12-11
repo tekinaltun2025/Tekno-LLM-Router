@@ -4,7 +4,7 @@
 > yönetim ekranı, adlandırılmış yönlendirme grupları, gerçek maliyet takibi ve
 > katı limit denetimi.
 
-**English documentation: [README.md](README.md)** · **Sürüm: `3.0.2`**
+**English documentation: [README.md](README.md)** · **Sürüm: `4.0.0`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -23,6 +23,7 @@
 - [İstemciler `/v1/models` listesinde ne görür](#istemciler-v1models-listesinde-ne-görür)
 - [İstemci bağlantısı](#istemci-bağlantısı)
 - [Basit ve Gelişmiş kip](#basit-ve-gelişmiş-kip)
+- [Komut satırı ve metin arayüzü](#komut-satırı-ve-metin-arayüzü)
 - [Diğer bilgisayarlara paylaşım](#diğer-bilgisayarlara-paylaşım)
 - [Limitler](#limitler)
 - [Yedekleme: dışa ve içe aktarma](#yedekleme-dışa-ve-içe-aktarma)
@@ -81,6 +82,8 @@ router sizin tanımladığınız sağlayıcılara gider.
 
 Temiz bir demo örneğinden alınmış gerçek ekran görüntüleri (kişisel veri yok).
 
+**Tarayıcı arayüzü** (Masaüstü ve Masaüstü + CLI paketleri)
+
 ### Genel bakış — bağlantı bilgileri, tek tıkla API anahtarı, kullanım kartları
 ![Genel bakış](docs/screenshots/tr-overview.png)
 
@@ -98,6 +101,26 @@ Temiz bir demo örneğinden alınmış gerçek ekran görüntüleri (kişisel ve
 
 ### Mobil görünüm
 <img src="docs/screenshots/tr-mobile.png" width="320" alt="Mobil görünüm">
+
+**Komut satırı ve metin arayüzü** — `llm-router tui` ve `llm-router <komut>` (CLI ve Masaüstü + CLI paketleri). Uydurma veriyle doldurulmuş bir demo örneğinden alındı.
+
+### Metin arayüzü — günlük ve aylık grafikler, sayı kutuları, sıralamalar, canlı istekler
+![Metin arayüzü: pano](docs/screenshots/tr-tui-dashboard.png)
+
+### Metin arayüzü — anahtarlar, sağlayıcılar, yönlendirme ve istekler sekmeleri
+<table>
+<tr>
+<td><img src="docs/screenshots/tr-tui-keys.png" alt="Metin arayüzü: anahtarlar sekmesi"></td>
+<td><img src="docs/screenshots/tr-tui-providers.png" alt="Metin arayüzü: sağlayıcılar sekmesi"></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/tr-tui-routing.png" alt="Metin arayüzü: yönlendirme sekmesi"></td>
+<td><img src="docs/screenshots/tr-tui-requests.png" alt="Metin arayüzü: istekler sekmesi"></td>
+</tr>
+</table>
+
+### Komut satırı — `status`, `keys list`, `requests`
+![Komut satırı](docs/screenshots/tr-cli-commands.png)
 
 ---
 
@@ -117,32 +140,51 @@ Temiz bir demo örneğinden alınmış gerçek ekran görüntüleri (kişisel ve
 
 ## Hızlı başlangıç
 
+### Paket seçimi
+
+Her yayında aynı yönlendirici üç paket türüyle gelir. Aralarındaki tek fark hangi arayüzlerin pakette olduğudur (API, veri klasörü ve özellikler aynıdır):
+
+| Paket | İçerik | Ne zaman seçilir |
+|---|---|---|
+| **Masaüstü + CLI** (`desktop-cli`) — önerilen | sunucu + tarayıcı yönetim ekranı + terminal arayüzü (`llm-router tui` ve komutlar) | ikisini de istiyorsanız ya da emin değilseniz |
+| **Masaüstü** (`desktop`) | sunucu + tarayıcı yönetim ekranı; komut satırı yok | yalnız tarayıcı kullanacaksanız |
+| **CLI** (`cli`) | sunucu + terminal arayüzü; **tarayıcı arayüzü yok** (yönetim adresi düz metin bir açıklama verir) | ekransız makineler, SSH oturumları, asgari kurulum |
+
+Paket türü dosya adında yazar: `tekno-llm-router-<v>-<paket>-<os>-<arch>.zip` (Windows) ya da `.tar.gz` (Linux, macOS); örneğin `tekno-llm-router-<v>-desktop-cli-linux-amd64.tar.gz`. Paket türü; sunucu açılışında, `llm-router status` çıktısında, metin arayüzünde (Ayarlar → Hakkında) ve `llm-router help` başlığında görünür; `llm-router --version` yalnız sürüm numarasını yazar.
+
 ### Windows (taşınabilir, kurulum yok)
 
 1. [Releases](https://github.com/tekinaltun2025/Tekno-LLM-Router/releases)
-   sayfasından `tekno-llm-router-<v>-windows-amd64.zip` indirin.
+   sayfasından `tekno-llm-router-<v>-<paket>-windows-amd64.zip` indirin.
 2. Herhangi bir klasöre çıkarın.
 3. `TeknoLLMRouter\Tekno LLM Router.bat` dosyasına çift tıklayın.
-4. Tarayıcı `http://127.0.0.1:8788` adresinde açılır.
-5. **Yönetim parolası konsol penceresinde bir kez yazılır — kopyalayın.**
+4. **Masaüstü / Masaüstü + CLI:** tarayıcı `http://127.0.0.1:8788` adresinde açılır.
+   **CLI:** metin arayüzü aynı pencerede açılır (tarayıcı açılmaz).
+5. **Yönetim parolası sunucunun konsol penceresinde bir kez yazılır — kopyalayın.**
+   (CLI aynı makinede parola istemez; bkz. [Komut satırı](#komut-satırı-ve-metin-arayüzü).)
+
+Masaüstü + CLI paketinde ayrıca `Tekno LLM Router Terminal.bat` vardır: gerekirse sunucuyu başlatır ve metin arayüzünü açar.
 
 `Durdur.bat` ile kapatılır.
 
 ### Linux
 
 ```bash
-tar xzf tekno-llm-router-<v>-linux-amd64.tar.gz
-cd tekno-llm-router-<v>-linux-amd64
+tar xzf tekno-llm-router-<v>-<paket>-linux-amd64.tar.gz
+cd tekno-llm-router-<v>-<paket>-linux-amd64
 ./install.sh              # ~/.local/bin + masaüstü kısayolu
 ./install.sh --service    # ayrıca systemd kullanıcı servisi
 llm-router                # başlat (veya masaüstü simgesi)
+llm-router tui            # CLI / Masaüstü + CLI: metin arayüzü
 ```
+
+CLI paketinde masaüstü simgesi bir terminal penceresinde metin arayüzünü açar (sunucu çalışmıyorsa önce başlatır).
 
 ### macOS
 
 ```bash
-tar xzf tekno-llm-router-<v>-darwin-arm64.tar.gz
-cd tekno-llm-router-<v>-darwin-arm64
+tar xzf tekno-llm-router-<v>-<paket>-darwin-arm64.tar.gz
+cd tekno-llm-router-<v>-<paket>-darwin-arm64
 ./install.sh
 xattr -dr com.apple.quarantine ~/.local/bin/llm-router   # Gatekeeper engellerse
 llm-router
@@ -151,7 +193,8 @@ llm-router
 ### İlk çalıştırma çıktısı
 
 ```
-Tekno LLM Router 3.0.2
+Tekno LLM Router 4.0.0
+  Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
   Config : /home/kullanici/.config/llm-router/config.json
@@ -165,6 +208,8 @@ Tekno LLM Router 3.0.2
 ```
 
 Kaybettiyseniz: `llm-router --reset-admin`
+
+CLI paketinde kutu, tarayıcı adresi yerine `llm-router tui` komutunu gösterir.
 
 ---
 
@@ -403,6 +448,46 @@ Kip yalnız neyin gösterileceğini değiştirir; yapılandırmanızı asla değ
 
 API anahtarları **duraklatılabilir** (geri alınabilir, anahtar listede kalır) ya da **silinebilir** (kalıcı). Master anahtar yalnız yenilenir.
 
+## Komut satırı ve metin arayüzü
+
+*Bu bölüm **CLI** ve **Masaüstü + CLI** paketlerinde geçerlidir. **Masaüstü** paketinde `llm-router <komut>` tek satırlık bir açıklama yazıp 2 koduyla çıkar (sunucu başlatma, `--version` ve `--reset-admin` her zamanki gibi çalışır).*
+
+`llm-router`'ı komutla çalıştırmak (argümansız değil) **zaten çalışan** yönlendiriciyi terminalden yönetir. Yalnız yönetim API'siyle (`/admin/api/*`) konuşur, tarayıcının yaptığı gibi; `router.db`'yi açmaz, `config.json`'a yazmaz. Yani tarayıcı, komut satırı ve metin arayüzü hep aynı yönlendiriciyi gösterir ve değiştirir. Bkz. [ekran görüntüleri](#ekran-görüntüleri).
+
+```bash
+llm-router status                      # sürüm, çalışma süresi, adresler, bugün / bu ay, sağlık sorunları
+llm-router usage --metric tokens       # günlük ve aylık çubuk grafik, en çok kullanılan model / sağlayıcı / anahtar
+llm-router keys add uygulamam          # ayrıca: list pause resume delete show reset master
+llm-router providers set-key openai    # anahtarı (gizli) sorar; ayrıca: list test enable disable delete-key discover
+llm-router models disable bir-model    # ayrıca: list enable
+llm-router routes show "Hızlı Yol"     # ayrıca: list
+llm-router requests --errors           # ayrıca: requests show <kimlik>
+llm-router settings set language tr    # ayrıca: get; default-tier, ui-mode
+llm-router sharing off                 # ayrıca: status
+llm-router backup export yedek.json    # dosya izni 0600; anahtarlar düz metin içerir
+llm-router tui                         # tam ekran metin arayüzü
+llm-router help [komut]
+```
+
+Genel bayraklar komuttan önce ya da sonra verilir: `-config DOSYA`, `-data KLASÖR`, `--url ADRES`, `--lang tr|en`, `--json` (makine okur çıktı), `--yes` (onay sorma). Çıkış kodları: 0 tamam, 1 hata, 2 kullanım, 3 yönlendiriciye ulaşılamadı, 4 giriş başarısız.
+
+**Giriş.** Yönlendiricinin çalıştığı makinede parola gerekmez (CLI ve Masaüstü + CLI paketleri; Masaüstü paketi jetonu hiç üretmez): sunucu başlarken `<veri klasörü>/cli.token` dosyasına rastgele bir jeton yazar (izin 0600, çıkışta silinir) ve komut satırı onunla giriş yapar. Olmazsa sırayla `LLM_ROUTER_ADMIN_PASSWORD` ortam değişkeni, sonra terminalde gizli parola istemi denenir. `--url` (başka bir yönetim adresi) jeton dosyasını hiç kullanmaz. Oturum `<veri klasörü>/cli-session.json` dosyasında (0600) önbelleğe alınır ve sessizce yenilenir. **`providers set-key` anahtarı asla argüman olarak almaz** (kabuk geçmişine ve süreç listesine düşerdi): ekosuz sorar ya da standart girdiden okur.
+
+### Metin arayüzü (`llm-router tui`)
+
+Basit panodaki canlı verinin aynısını gösteren tam ekran bir arayüzdür; terminal ve SSH oturumları içindir (80×24 ve üstü; pencere daha küçükse uyarı gösterir). Sunucunun olay akışını izler: tarayıcıdan eklenen bir anahtar ya da başka bir istemcinin kapattığı model, hiçbir tuşa basmadan görünür.
+
+| Sekme | Ne yapar |
+| --- | --- |
+| 1 Pano | dikkat satırı, günlük grafik (`m` ile istek / token / hata) ve yanında 12 aylık grafik, sekiz sayı kutusu, bu ayın en çok kullanılan model / sağlayıcı / anahtarları, son istekler (`Enter` ayrıntıyı açar), durum şeridi |
+| 2 Anahtarlar | oluştur (`n`, tam anahtar bir kez gösterilir), duraklat / sürdür (`Space`), göster (`g`), yenile (`x`), sil (`d`), master anahtar (`M`) |
+| 3 Sağlayıcılar | aç / kapat (`Space`), anahtar gir (`k`, gizli giriş), anahtarı sil (`K`), bağlantı sına (`t`), model keşfi (`f`), model başına anahtarlar |
+| 4 Yönlendirme | varsayılan kalite (`t`), özel yönlendirmeler (`n e d o`), sıralı modeller (`Shift+↑/↓`, `a` ekle, `d` çıkar). Düzenlemeler taslakta kalır: `s` kaydeder, `u` atar; sekmeden ya da uygulamadan çıkarken önce sorulur |
+| 5 İstekler | canlı tablo, yalnız hatalar (`e`), süzgeç (`/`), denemeler ve sağlayıcının kendi hata metniyle ayrıntı |
+| 6 Ayarlar | dil, varsayılan kalite, paylaşımı kapatma, yönetim parolasını değiştirme, yedek dışa aktarma, sürüm / yollar / bu oturumun nasıl açıldığı |
+
+Her yerde geçerli tuşlar: `1`–`6` / `Tab` sekme değiştirir, ok tuşları ya da `j k` gezer, `Enter` açar, `Esc` geri döner, `r` yeniler, `?` görünen sekmenin tuşlarını listeler, `q` ya da `Ctrl+C` çıkar. Fare de çalışır (sekmeye ya da satıra tıklayın, tekerlek kaydırır). Renkler ölçülüdür ve terminalinizin paletine uyar; `NO_COLOR` dikkate alınır. Limitler ve bütçeler, davet ve eşleştirmeler, ücretsiz sağlayıcı taraması, deneme alanı, model kontrolü ve gelişmiş kural tablosu tarayıcıda kalır.
+
 ## Diğer bilgisayarlara paylaşım
 
 ### Yerel ağ (tek tık)
@@ -529,7 +614,10 @@ llm-router --version           # sürüm
 llm-router --reset-admin       # yeni yönetim parolası (bir kez yazılır)
 llm-router --config <yol>      # farklı yapılandırma dosyası
 llm-router --data <dizin>      # farklı veri dizini
+llm-router <komut> ...         # çalışan yönlendiriciyi yönet (status, keys, tui, ...)
 ```
+
+Komutlar ve metin arayüzü [Komut satırı ve metin arayüzü](#komut-satırı-ve-metin-arayüzü) bölümünde anlatılır.
 
 Paketteki diğer ikililer:
 
@@ -586,7 +674,15 @@ go mod verify
 make build        # llm-router, llm-router-connect, claude-bridge
 make test         # tüm test paketi
 make cross        # tüm platformlara çapraz derleme (dist/)
-./scripts/package.sh   # sürümlü Windows/Linux/macOS paketleri
+./scripts/package.sh   # sürümlü paketler: 3 paket türü x 6 platform
+```
+
+Paket türleri Go build etiketleridir. Etiketsiz varsayılan derleme **Masaüstü + CLI**'dır; `-tags nocli` **Masaüstü**'nü (komut satırı / metin arayüzü kodu bağlanmaz), `-tags noui` **CLI**'yı (tarayıcı varlıkları gömülmez) üretir. İki etiketi birlikte vermek bilerek derleme hatası verir.
+
+```bash
+go build ./cmd/llm-router                 # Masaüstü + CLI
+go build -tags nocli ./cmd/llm-router     # Masaüstü
+go build -tags noui ./cmd/llm-router      # CLI
 ```
 
 Sürüm `VERSION` dosyasındadır; `./scripts/bump-version.sh` yama numarasını artırır.
@@ -595,16 +691,19 @@ Sürüm `VERSION` dosyasındadır; `./scripts/bump-version.sh` yama numarasını
 
 ## Paketler
 
+Her yayın üç paket türüyle gelir (`<paket>` = `desktop-cli`, `desktop` ya da `cli`; bkz. [Paket seçimi](#paket-seçimi)): **Masaüstü + CLI** önerilen, **Masaüstü** yalnız tarayıcı, **CLI** yalnız terminal (tarayıcı arayüzü yok).
+
 | Dosya | Platform |
 |---|---|
-| `tekno-llm-router-<v>-windows-amd64.zip` | Windows 10/11 x64 |
-| `tekno-llm-router-<v>-windows-arm64.zip` | Windows ARM64 |
-| `tekno-llm-router-<v>-linux-amd64.tar.gz` | Linux x64 |
-| `tekno-llm-router-<v>-linux-arm64.tar.gz` | Linux ARM64 |
-| `tekno-llm-router-<v>-darwin-amd64.tar.gz` | macOS Intel |
-| `tekno-llm-router-<v>-darwin-arm64.tar.gz` | macOS Apple Silicon |
-| `tekno-llm-router-<v>-all-platforms.zip` | Hepsi |
-| `SHA256SUMS.txt` | Bütünlük özetleri |
+| `tekno-llm-router-<v>-<paket>-windows-amd64.zip` | Windows 10/11 x64 |
+| `tekno-llm-router-<v>-<paket>-windows-arm64.zip` | Windows ARM64 |
+| `tekno-llm-router-<v>-<paket>-linux-amd64.tar.gz` | Linux x64 |
+| `tekno-llm-router-<v>-<paket>-linux-arm64.tar.gz` | Linux ARM64 |
+| `tekno-llm-router-<v>-<paket>-darwin-amd64.tar.gz` | macOS Intel |
+| `tekno-llm-router-<v>-<paket>-darwin-arm64.tar.gz` | macOS Apple Silicon |
+| `tekno-llm-router-<v>-<paket>-all-platforms.zip` | O paket türünün altı platformu (+ README, CHANGELOG) |
+| `tekno-llm-router-<v>-source.tar.gz` | Kaynak |
+| `SHA256SUMS.txt` | Her arşivin bütünlük özeti |
 
 İkililer imzasızdır; Windows SmartScreen ve macOS Gatekeeper uyarabilir.
 

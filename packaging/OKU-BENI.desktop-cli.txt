@@ -1,0 +1,30 @@
+Tekno LLM Router (Masaustu + CLI) - Windows
+===========================================
+
+Kurulum gerekmez.
+
+Tarayicidan yonetim:
+  "Tekno LLM Router.bat" dosyasina cift tiklayin.
+  Tarayici 2 saniye icinde acilir: http://127.0.0.1:8788
+
+Terminalden yonetim:
+  "Tekno LLM Router Terminal.bat" dosyasina cift tiklayin.
+  Sunucu calismiyorsa baslatilir, ardindan ayni pencerede tam ekran metin
+  arayuzu acilir. Bu bilgisayarda parola sorulmaz.
+  Sunucu calisirken baska bir komut penceresinden de kullanabilirsiniz:
+    llm-router.exe tui
+    llm-router.exe status
+    llm-router.exe help
+
+Ilk calistirmada yonetim parolasi (tarayici girisi icin) bir kez gosterilir.
+Parolayi kaydedin. Kaybederseniz: llm-router.exe --reset-admin
+
+Durdurmak icin "Durdur.bat".
+Yapilandirma: %USERPROFILE%\.config\llm-router\config.json
+Veri:         %USERPROFILE%\.local\share\llm-router\
+
+Claude aboneligi kopru icin: claude-bridge.exe
+  - "claude" CLI kurulu ve giris yapilmis olmali
+  - claude-bridge.exe ayri pencerede calistirilir (127.0.0.1:8791)
+
+Windows Defender/SmartScreen imzasiz uygulama uyarisi verebilir.

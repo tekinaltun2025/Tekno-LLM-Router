@@ -4,7 +4,7 @@
 > admin screen, named route groups, real cost tracking and strict limit
 > enforcement.
 
-**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `3.0.2`**
+**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `4.0.0`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -24,6 +24,7 @@
 - [What clients see in `/v1/models`](#what-clients-see-in-v1models)
 - [Connecting clients](#connecting-clients)
 - [Basic and Advanced modes](#basic-and-advanced-modes)
+- [Command line and text interface](#command-line-and-text-interface)
 - [Sharing to other machines](#sharing-to-other-machines)
 - [Limits](#limits)
 - [Backup: export and import](#backup-export-and-import)
@@ -82,6 +83,8 @@ Key properties:
 
 Real screenshots from a clean demo instance (no personal data).
 
+**Browser interface** (Desktop and Desktop + CLI editions)
+
 ### Overview — connection info, one-click API key, usage cards
 ![Overview](docs/screenshots/en-overview.png)
 
@@ -99,6 +102,26 @@ Real screenshots from a clean demo instance (no personal data).
 
 ### Mobile layout
 <img src="docs/screenshots/en-mobile.png" width="320" alt="Mobile layout">
+
+**Command line and text interface** — `llm-router tui` and `llm-router <command>` (CLI and Desktop + CLI editions). Captured from a demo instance filled with made-up data.
+
+### Text interface — daily and monthly charts, number tiles, rankings, live requests
+![Text interface: dashboard](docs/screenshots/en-tui-dashboard.png)
+
+### Text interface — keys, providers, routing and requests tabs
+<table>
+<tr>
+<td><img src="docs/screenshots/en-tui-keys.png" alt="Text interface: keys tab"></td>
+<td><img src="docs/screenshots/en-tui-providers.png" alt="Text interface: providers tab"></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/en-tui-routing.png" alt="Text interface: routing tab"></td>
+<td><img src="docs/screenshots/en-tui-requests.png" alt="Text interface: requests tab"></td>
+</tr>
+</table>
+
+### Command line — `status`, `keys list`, `requests`
+![Command line](docs/screenshots/en-cli-commands.png)
 
 ---
 
@@ -118,32 +141,51 @@ Real screenshots from a clean demo instance (no personal data).
 
 ## Quick start
 
+### Pick an edition
+
+Every release ships the same router in three editions. They differ only in which interfaces are included (same API, same data folder, same features):
+
+| Edition | Contents | Pick it if |
+|---|---|---|
+| **Desktop + CLI** (`desktop-cli`) — recommended | server + browser admin screen + terminal interface (`llm-router tui` and the commands) | you want both, or you are not sure |
+| **Desktop** (`desktop`) | server + browser admin screen; no command line | you only ever use the browser |
+| **CLI** (`cli`) | server + terminal interface; **no browser interface** (the admin address answers with a plain-text notice) | headless machines, SSH sessions, minimal installs |
+
+The edition is part of the package name: `tekno-llm-router-<v>-<edition>-<os>-<arch>.zip` (Windows) or `.tar.gz` (Linux, macOS), for example `tekno-llm-router-<v>-desktop-cli-linux-amd64.tar.gz`. The edition is shown at server start, in `llm-router status`, in the text interface (Settings → About) and in `llm-router help`; `llm-router --version` prints only the version.
+
 ### Windows (portable, no installer)
 
-1. Download `tekno-llm-router-<v>-windows-amd64.zip` from
+1. Download `tekno-llm-router-<v>-<edition>-windows-amd64.zip` from
    [Releases](https://github.com/tekinaltun2025/Tekno-LLM-Router/releases).
 2. Unzip anywhere.
 3. Double-click `TeknoLLMRouter\Tekno LLM Router.bat`.
-4. Your browser opens `http://127.0.0.1:8788`.
-5. **The admin password is printed once in the console window — copy it.**
+4. **Desktop / Desktop + CLI:** your browser opens `http://127.0.0.1:8788`.
+   **CLI:** the text interface opens in the same window (no browser).
+5. **The admin password is printed once in the server's console window — copy it.**
+   (The CLI needs no password on the same machine; see [Command line](#command-line-and-text-interface).)
+
+Desktop + CLI also contains `Tekno LLM Router Terminal.bat`, which opens the text interface (starting the server first if needed).
 
 Stop with `Durdur.bat`.
 
 ### Linux
 
 ```bash
-tar xzf tekno-llm-router-<v>-linux-amd64.tar.gz
-cd tekno-llm-router-<v>-linux-amd64
+tar xzf tekno-llm-router-<v>-<edition>-linux-amd64.tar.gz
+cd tekno-llm-router-<v>-<edition>-linux-amd64
 ./install.sh              # installs to ~/.local/bin + desktop entry
 ./install.sh --service    # additionally installs a systemd user unit
 llm-router                # start (or use the desktop icon)
+llm-router tui            # CLI / Desktop + CLI: the text interface
 ```
+
+In the CLI edition the desktop icon opens a terminal window with the text interface (and starts the server if it is not running).
 
 ### macOS
 
 ```bash
-tar xzf tekno-llm-router-<v>-darwin-arm64.tar.gz
-cd tekno-llm-router-<v>-darwin-arm64
+tar xzf tekno-llm-router-<v>-<edition>-darwin-arm64.tar.gz
+cd tekno-llm-router-<v>-<edition>-darwin-arm64
 ./install.sh
 xattr -dr com.apple.quarantine ~/.local/bin/llm-router   # if Gatekeeper blocks
 llm-router
@@ -152,7 +194,8 @@ llm-router
 ### First run output
 
 ```
-Tekno LLM Router 3.0.2
+Tekno LLM Router 4.0.0
+  Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
   Config : /home/you/.config/llm-router/config.json
@@ -166,6 +209,8 @@ Tekno LLM Router 3.0.2
 ```
 
 Lost it? `llm-router --reset-admin`
+
+In the CLI edition the box points to `llm-router tui` instead of the browser address.
 
 ---
 
@@ -403,6 +448,46 @@ The mode only changes what is shown; it never changes or resets your configurati
 
 API keys can be **paused** (reversible, the key stays in the list) or **deleted** (permanent). The master key can only be reset.
 
+## Command line and text interface
+
+*Included in the **CLI** and **Desktop + CLI** editions. In the **Desktop** edition `llm-router <command>` prints a one-line notice and exits with code 2 (the server itself, `--version` and `--reset-admin` work as usual).*
+
+Running `llm-router` with a command (instead of no arguments) controls the **already running** router from a terminal. It only talks to the admin API (`/admin/api/*`), exactly like the browser does; it never opens `router.db` or writes `config.json`. So the browser, the CLI and the text interface always show and change the same router. See the [screenshots](#screenshots).
+
+```bash
+llm-router status                      # version, uptime, addresses, today / this month, health problems
+llm-router usage --metric tokens       # daily and monthly bar charts, top models / providers / keys
+llm-router keys add my-app             # also: list pause resume delete show reset master
+llm-router providers set-key openai    # asks for the key (hidden); also: list test enable disable delete-key discover
+llm-router models disable some-model   # also: list enable
+llm-router routes show "Fast route"    # also: list
+llm-router requests --errors           # also: requests show <id>
+llm-router settings set language en    # also: get; default-tier, ui-mode
+llm-router sharing off                 # also: status
+llm-router backup export backup.json   # file mode 0600; contains keys in plain text
+llm-router tui                         # full-screen text interface
+llm-router help [command]
+```
+
+Global flags work before or after the command: `-config FILE`, `-data DIR`, `--url ADDRESS`, `--lang tr|en`, `--json` (machine-readable output), `--yes` (skip confirmations). Exit codes: 0 ok, 1 error, 2 usage, 3 router not reachable, 4 login failed.
+
+**Login.** On the machine that runs the router no password is needed (CLI and Desktop + CLI editions; the Desktop edition never creates the token): at start the server writes a random token to `<data folder>/cli.token` (mode 0600, removed on exit) and the CLI signs in with it. Otherwise it falls back to the `LLM_ROUTER_ADMIN_PASSWORD` environment variable, then to a hidden password prompt in a terminal. `--url` (another admin address) never uses the token file. The session is cached in `<data folder>/cli-session.json` (0600) and renewed silently. **`providers set-key` never takes the key as an argument** (it would land in shell history and the process list): it prompts without echo, or reads standard input.
+
+### Text interface (`llm-router tui`)
+
+A full-screen interface with the same live data as the Basic dashboard, for terminals and SSH sessions (80×24 or larger; it shows a notice when the window is smaller). It follows the server's event stream: a key created in the browser or a model switched by another client appears without pressing anything.
+
+| Tab | What it does |
+| --- | --- |
+| 1 Dashboard | attention line, daily chart (`m` switches requests / tokens / errors) beside the 12-month chart, eight number tiles, this month's top models / providers / keys, latest requests (`Enter` opens the detail), status strip |
+| 2 Keys | create (`n`, the full key is shown once), pause / resume (`Space`), reveal (`g`), reset (`x`), delete (`d`), master key (`M`) |
+| 3 Providers | on / off (`Space`), set key (`k`, hidden input), delete key (`K`), connection test (`t`), discover models (`f`), per-model switches |
+| 4 Routing | default quality (`t`), custom routes (`n e d o`), ordered models (`Shift+↑/↓`, `a` add, `d` remove). Edits stay in a draft: `s` saves, `u` discards, and leaving the tab or quitting asks first |
+| 5 Requests | live table, errors only (`e`), filter (`/`), detail with the attempts and the provider's own error text |
+| 6 Settings | language, default quality, turn sharing off, change admin password, export a backup, version / paths / how this session logged in |
+
+Keys everywhere: `1`–`6` / `Tab` switch tabs, arrows or `j k` move, `Enter` opens, `Esc` goes back, `r` refreshes, `?` lists the keys of the current tab, `q` or `Ctrl+C` quits. The mouse works too (click a tab or a row, wheel scrolls). Colours are restrained and follow your terminal palette; `NO_COLOR` is respected. Limits and budgets, invites and pairings, the free-provider scan, the playground, the model check and the advanced rule table stay in the browser.
+
 ## Sharing to other machines
 
 ### Local network (one click)
@@ -529,7 +614,10 @@ llm-router --version           # print version
 llm-router --reset-admin       # new admin password (printed once)
 llm-router --config <path>     # alternate config file
 llm-router --data <dir>        # alternate data directory
+llm-router <command> ...       # control the running router (status, keys, tui, ...)
 ```
+
+Commands and the text interface are described in [Command line and text interface](#command-line-and-text-interface).
 
 Other binaries in the package:
 
@@ -587,7 +675,15 @@ go mod verify
 make build        # llm-router, llm-router-connect, claude-bridge
 make test         # full test suite
 make cross        # cross-compile all platforms into dist/
-./scripts/package.sh   # versioned Windows/Linux/macOS packages
+./scripts/package.sh   # versioned packages: 3 editions x 6 platforms
+```
+
+Editions are Go build tags. The default build (no tags) is **Desktop + CLI**; `-tags nocli` builds **Desktop** (no command-line / text-interface code linked); `-tags noui` builds **CLI** (browser assets not embedded). Using both tags fails to compile on purpose.
+
+```bash
+go build ./cmd/llm-router                 # Desktop + CLI
+go build -tags nocli ./cmd/llm-router     # Desktop
+go build -tags noui ./cmd/llm-router      # CLI
 ```
 
 Version lives in `VERSION`; `./scripts/bump-version.sh` raises the patch number.
@@ -596,16 +692,19 @@ Version lives in `VERSION`; `./scripts/bump-version.sh` raises the patch number.
 
 ## Packages
 
+Every package exists in three editions (`<edition>` = `desktop-cli`, `desktop` or `cli`; see [Pick an edition](#pick-an-edition)): **Desktop + CLI** is recommended, **Desktop** is the browser only, **CLI** is the terminal only (no browser interface).
+
 | File | Platform |
 |---|---|
-| `tekno-llm-router-<v>-windows-amd64.zip` | Windows 10/11 x64 |
-| `tekno-llm-router-<v>-windows-arm64.zip` | Windows ARM64 |
-| `tekno-llm-router-<v>-linux-amd64.tar.gz` | Linux x64 |
-| `tekno-llm-router-<v>-linux-arm64.tar.gz` | Linux ARM64 |
-| `tekno-llm-router-<v>-darwin-amd64.tar.gz` | macOS Intel |
-| `tekno-llm-router-<v>-darwin-arm64.tar.gz` | macOS Apple Silicon |
-| `tekno-llm-router-<v>-all-platforms.zip` | All of the above |
-| `SHA256SUMS.txt` | Checksums |
+| `tekno-llm-router-<v>-<edition>-windows-amd64.zip` | Windows 10/11 x64 |
+| `tekno-llm-router-<v>-<edition>-windows-arm64.zip` | Windows ARM64 |
+| `tekno-llm-router-<v>-<edition>-linux-amd64.tar.gz` | Linux x64 |
+| `tekno-llm-router-<v>-<edition>-linux-arm64.tar.gz` | Linux ARM64 |
+| `tekno-llm-router-<v>-<edition>-darwin-amd64.tar.gz` | macOS Intel |
+| `tekno-llm-router-<v>-<edition>-darwin-arm64.tar.gz` | macOS Apple Silicon |
+| `tekno-llm-router-<v>-<edition>-all-platforms.zip` | That edition for all six platforms (+ README, CHANGELOG) |
+| `tekno-llm-router-<v>-source.tar.gz` | Source |
+| `SHA256SUMS.txt` | Checksums of every archive |
 
 Binaries are unsigned: Windows SmartScreen and macOS Gatekeeper may warn.
 
