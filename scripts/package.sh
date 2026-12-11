@@ -126,6 +126,17 @@ start "" /min llm-router.exe
 timeout /t 2 >nul
 start "" http://127.0.0.1:8788
 BAT
+      # Parola sifirlama: sunucu calisirken de calisir (ayni veritabani; acik oturumlari kapatir).
+      cat > "$app/Yonetim parolasini sifirla.bat" <<'BAT'
+@echo off
+title Tekno LLM Router - Yonetim parolasini sifirla
+cd /d "%~dp0"
+echo Yonetim parolasi sifirlanir; yeni parola asagida BIR KEZ gosterilir, hemen kaydedin (acik oturumlar kapanir).
+echo.
+llm-router.exe --reset-admin
+echo.
+pause
+BAT
       ;;
   esac
   case "$ed" in
@@ -191,6 +202,24 @@ SH
   chmod 755 "$1"
 }
 
+# unix_reset_sh: yönetim parolasını sıfırlar (desktop ve desktop-cli). Sunucu çalışırken de
+# çalışır (aynı SQLite veritabanı; açık yönetim oturumlarını kapatır). Çift tıklanan terminal
+# kapanmasın diye sonunda Enter beklenir.
+unix_reset_sh() { # <dosya>
+  cat > "$1" <<'SH'
+#!/bin/sh
+# Tekno LLM Router — yönetim parolasını sıfırla
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+echo "Yönetim parolası sıfırlanıyor; yeni parola aşağıda BİR KEZ gösterilir, hemen kaydedin (açık oturumlar kapanır)."
+echo
+"$DIR/llm-router" --reset-admin
+echo
+printf 'Kapatmak için Enter tuşuna basın... '
+read -r _
+SH
+  chmod 755 "$1"
+}
+
 stage_unix() { # <os> <arch> <edition>
   os=$1; arch=$2; ed=$3
   label="$ed-$os-$arch"
@@ -231,6 +260,7 @@ else echo "Tarayıcıda açın: http://127.0.0.1:8788"; fi
 wait
 SH
       chmod 755 "$dir/Tekno LLM Router.sh"
+      unix_reset_sh "$dir/Tekno LLM Router - Parola sifirla.sh"
       ;;
   esac
   case "$ed" in

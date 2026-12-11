@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=@TERMINAL_NAME@
+Comment=Local LLM routing gateway (terminal UI)
+Comment[tr]=Yerel LLM yönlendirici (terminal arayüzü)
+Exec=sh -c "llm-router status >/dev/null 2>&1 || { nohup llm-router >/dev/null 2>&1 & sleep 2; }; exec llm-router tui"
+Icon=tekno-llm-router
+Terminal=true
+Categories=Development;Utility;
+Keywords=llm;router;api;ai;

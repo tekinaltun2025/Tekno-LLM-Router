@@ -1,6 +1,6 @@
 # Tekno LLM Router — Kod Haritası ve Devam Rehberi
 
-Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazıldı. Son tam inceleme: **2026-12-09** (sürüm 4.0.0). Satır numaraları zamanla kayar; **işlev/dosya adlarına** güvenin, satırı `grep -n` ile bulun.
+Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazıldı. Son tam inceleme: **2026-12-09** (sürüm 4.1.0). Satır numaraları zamanla kayar; **işlev/dosya adlarına** güvenin, satırı `grep -n` ile bulun.
 
 ## 1. Bir bakışta
 
@@ -93,7 +93,12 @@ Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazı
 
 - Test: `go test ./...` (bellek sınırlı makinede: `systemd-run --user --scope -p MemoryMax=6G -p MemorySwapMax=0 -- go test ./...`). Yarış denetimi: `go test -race ./...`. Biçim/vet: `gofmt -l .`, `go vet ./...`.
 - Uçtan uca testler: `internal/e2e/` (sahte upstream, `adminLogin/adminDo`, `newModelCheckFixture`).
-- Paket üretimi: `scripts/package.sh` → `dist/`; GitHub sürümü `gh release`. v2.0.0 etiketi önceki commit'lere taşınarak güncellendi (v1 dalı/etiketi V1'i saklar).
+- Paket üretimi: `scripts/package.sh` → `dist/`; GitHub sürümü `gh release`. v2.0.0 etiketi önceki commit'lere taşınarak güncellendi (v1 dalı/etiketi V1'i saklar). **Sıra:** önce commit (kaynak arşivi `git ls-files` ile kurulur; silinmiş ama commit edilmemiş dosyada betik durur), sonra etiket, sonra `package.sh`, sonra `installers.sh`.
+- **Kurulum dosyaları:** `scripts/installers.sh [windows|linux|macos]` → `scripts/installer-{windows,linux,macos}.sh`; girdi her zaman `dist/` içindeki o sürümün arşivleridir (kurulum, arşivdeki dosyaların aynısını taşır), sonunda `SHA256SUMS.txt` arşivler + kurulumlarla yeniden yazılır. Araçlar `PATH` → `$TEKNO_PKG_TOOLS` → `~/.local/opt/tekno-pkg-tools/bin` sırasıyla aranır (bu makinede `makensis`/`xar` Ubuntu paketlerinden sudo'suz açıldı, `mkbom`/`lsbom` bomutils kaynağından derlendi; stok `lsbom` burada çöküyor, `mkbom` sorunsuz).
+  - **Windows** (`packaging/windows/installer.nsi` + `strings.nsh`, ikisi de BOM'lu UTF-8; NSIS BOM'suz dosyayı ANSI okur): tek setup'ta altı küme (3 tür × amd64/arm64), `${IsNativeARM64}` → arm64, `${RunningX64}` → amd64, 32 bit → çıkış 3. Kullanıcı kurulumu (`RequestExecutionLevel user`, `$LOCALAPPDATA\Programs\TeknoLLMRouter`), kaldırma anahtarı `HKCU\…\Uninstall\TeknoLLMRouter` (`Edition` değeri dahil). PATH yalnız CLI'li türlerde; `NSIS_MAX_STRLEN=1024` olduğundan PATH 900 karakter ve üstüyse dokunulmaz, not `%TEMP%\TeknoLLMRouter-setup.log`'a yazılır. Kaldırıcı yalnız betiğin ürettiği dosya listesini siler (kullanıcının seçtiği klasörü toptan silmez). Sessiz: `/S /EDITION=… /D=…` (geçersiz tür → çıkış 2). Wine ile denenir: ayrı `WINEPREFIX`, `xvfb-run`, sunucu başlatılmaz.
+  - **Linux** (`packaging/linux/`): `tekno-llm-router-{desktop-cli,desktop,cli}` paketleri; deb'de `Provides: tekno-llm-router` + diğer iki gerçek adla `Conflicts`/`Replaces` (sanal adla Conflicts `dpkg -i`'yi kilitliyordu), rpm'de diğer iki adla `Conflicts` (Obsoletes yok; Fedora'da tür değiştirme `--allowerasing`). rpm 6 varsayılanı v6 biçimi olduğu için `_rpmformat 4` zorlanır. systemd kullanıcı birimleri kurulur ama etkinleştirilmez.
+  - **macOS** (`packaging/macos/`): `llvm-lipo` ile universal ikililer (Go'nun arm64 ad-hoc imzası dilimde korunur), düz pkg Linux'ta `cpio odc` + `mkbom -u 0 -g 80` + `xar` ile kurulur. Paket türü seçimi Distribution JavaScript'iyle tek seçenekli tutulur (node ile sınanır). Go 1.27 ikilileri `minos 13.0` taşıdığı için en düşük macOS 13. `preinstall` her tür bileşeninde çalışır (kurulum sırası garanti değil). Kaldırma: `/usr/local/lib/tekno-llm-router/uninstall.sh`. Mac'te gerçek deneme yapılmadı.
+  - **İlk parola:** kısayollar sunucu çıktısını gösterdiğinden/attığından ilk parola görünmez; tarayıcılı türlerde "Yönetim parolasını sıfırla" kısayolu `llm-router --reset-admin` çalıştırır (çalışan sunucuda da hemen geçerli: hash her girişte DB'den okunur, oturumlar silinir). Giriş ekranında `login_forgot` satırı bunu anlatır.
 
 ## 6. 2026-12-09 incelemesi — özet
 

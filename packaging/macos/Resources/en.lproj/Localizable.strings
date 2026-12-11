@@ -1,0 +1,8 @@
+"CHOICE_BASE_TITLE" = "Tools";
+"CHOICE_BASE_DESC" = "Helper tools (llm-router-connect, claude-bridge), documentation and the uninstaller.";
+"CHOICE_DESKTOP_CLI_TITLE" = "Desktop + CLI (recommended)";
+"CHOICE_DESKTOP_CLI_DESC" = "Browser admin UI plus terminal UI and commands. This is the default. To install only one of the other editions, tick Desktop or CLI below; this choice then clears itself.";
+"CHOICE_DESKTOP_TITLE" = "Desktop";
+"CHOICE_DESKTOP_DESC" = "Browser admin UI only (app: Tekno LLM Router). No terminal UI. Untick it to go back to Desktop + CLI.";
+"CHOICE_CLI_TITLE" = "CLI";
+"CHOICE_CLI_DESC" = "Terminal UI and commands only (app: Tekno LLM Router Terminal). No browser admin UI. Untick it to go back to Desktop + CLI.";

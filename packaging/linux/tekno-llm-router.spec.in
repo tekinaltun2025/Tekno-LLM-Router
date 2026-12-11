@@ -1,0 +1,71 @@
+# Tekno LLM Router — rpm şablonu (scripts/installer-linux.sh doldurur).
+# Hazır derlenmiş Go ikilileri paketlenir: derleme, strip ve brp betiği yok.
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+%define _build_id_links none
+%define _binary_payload w9.gzdio
+
+Name:           tekno-llm-router-@EDITION@
+Version:        @RPMVERSION@
+Release:        1
+Summary:        Local LLM routing gateway (@EDITION_LABEL@ edition)
+License:        MIT
+URL:            https://github.com/tekinaltun2025/Tekno-LLM-Router
+Packager:       tekinaltun2025 <tekinaltun2025@users.noreply.github.com>
+AutoReqProv:    no
+Provides:       tekno-llm-router
+@CONFLICTS@@RECOMMENDS@
+%description
+@LONG_DESC@
+
+%install
+mkdir -p %{buildroot}
+cp -a "%{srcroot}/." %{buildroot}/
+
+%post
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || :
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d /usr/share/icons/hicolor ]; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || :
+fi
+if [ "$1" -eq 1 ]; then
+cat <<'MSG'
+Tekno LLM Router @VERSION@ (@EDITION_LABEL@) installed.
+@START_HINT@
+@RESET_HINT@To start it at every login: systemctl --user enable --now llm-router
+MSG
+fi
+exit 0
+
+%postun
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || :
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d /usr/share/icons/hicolor ]; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || :
+fi
+exit 0
+
+%files
+%defattr(0644,root,root,0755)
+%attr(0755,root,root) /usr/bin/llm-router
+%attr(0755,root,root) /usr/bin/llm-router-connect
+%attr(0755,root,root) /usr/bin/claude-bridge
+/usr/share/applications/tekno-llm-router.desktop
+@TERMINAL_FILE@@RESET_FILES@/usr/share/icons/hicolor/64x64/apps/tekno-llm-router.png
+/usr/share/icons/hicolor/256x256/apps/tekno-llm-router.png
+/usr/share/icons/hicolor/512x512/apps/tekno-llm-router.png
+/usr/lib/systemd/user/llm-router.service
+/usr/lib/systemd/user/llm-router-claude-bridge.service
+%dir /usr/share/doc/tekno-llm-router-@EDITION@
+%doc /usr/share/doc/tekno-llm-router-@EDITION@/README.md
+%doc /usr/share/doc/tekno-llm-router-@EDITION@/CHANGELOG.md
+%doc /usr/share/doc/tekno-llm-router-@EDITION@/FIRST-RUN.txt
+%doc /usr/share/doc/tekno-llm-router-@EDITION@/docs
+%dir /usr/share/licenses/tekno-llm-router-@EDITION@
+%license /usr/share/licenses/tekno-llm-router-@EDITION@/LICENSE
+
+%changelog
+* @RPMDATE@ tekinaltun2025 <tekinaltun2025@users.noreply.github.com> - @RPMVERSION@-1
+- Tekno LLM Router @VERSION@ (@EDITION_LABEL@ edition) packaged from the release binaries.

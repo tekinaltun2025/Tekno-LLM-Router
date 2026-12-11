@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Tekno LLM Router
+Comment=Local LLM routing gateway
+Comment[tr]=Yerel LLM yönlendirici
+Exec=sh -c "llm-router >/dev/null 2>&1 & sleep 1; xdg-open http://127.0.0.1:8788"
+Icon=tekno-llm-router
+Terminal=false
+Categories=Development;Utility;
+Keywords=llm;router;api;ai;

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>Tekno LLM Router</title>
+    <organization>io.github.tekinaltun2025</organization>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <options customize="always" require-scripts="false" hostArchitectures="x86_64,arm64"/>
+    <allowed-os-versions>
+        <os-version min="@MINOS@"/>
+    </allowed-os-versions>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <license file="LICENSE" mime-type="text/plain"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+
+    <!--
+      Paket türü seçimi: tam olarak biri kurulur.
+        - ed_desktop_cli  yalnız ed_desktop ve ed_cli seçili DEĞİLKEN seçilidir (türetilir).
+          Varsayılan budur: Masaüstü + CLI.
+        - ed_desktop / ed_cli  başlangıçta seçili değildir; biri seçilince öteki devre dışı kalır.
+      Hiçbiri / ikisi birden seçilemez; kullanıcı türü değiştirmek için seçileni kaldırır.
+    -->
+    <script>
+    <![CDATA[
+    function chosen(id) {
+        return my.choices[id] !== undefined && my.choices[id].selected === true;
+    }
+    function desktopCliSelected() { return !chosen('ed_desktop') && !chosen('ed_cli'); }
+    function desktopEnabled()     { return !chosen('ed_cli'); }
+    function cliEnabled()         { return !chosen('ed_desktop'); }
+    ]]>
+    </script>
+
+    <choices-outline>
+        <line choice="base"/>
+        <line choice="ed_desktop_cli"/>
+        <line choice="ed_desktop"/>
+        <line choice="ed_cli"/>
+    </choices-outline>
+
+    <choice id="base" title="CHOICE_BASE_TITLE" description="CHOICE_BASE_DESC" visible="false" start_selected="true" enabled="false">
+        <pkg-ref id="@PREFIX@.base"/>
+    </choice>
+    <choice id="ed_desktop_cli" title="CHOICE_DESKTOP_CLI_TITLE" description="CHOICE_DESKTOP_CLI_DESC" start_selected="true" selected="desktopCliSelected()">
+        <pkg-ref id="@PREFIX@.desktop-cli"/>
+    </choice>
+    <choice id="ed_desktop" title="CHOICE_DESKTOP_TITLE" description="CHOICE_DESKTOP_DESC" start_selected="false" enabled="desktopEnabled()">
+        <pkg-ref id="@PREFIX@.desktop"/>
+    </choice>
+    <choice id="ed_cli" title="CHOICE_CLI_TITLE" description="CHOICE_CLI_DESC" start_selected="false" enabled="cliEnabled()">
+        <pkg-ref id="@PREFIX@.cli"/>
+    </choice>
+
+    <pkg-ref id="@PREFIX@.base" version="@VERSION@" installKBytes="@KB_BASE@" auth="root">#base.pkg</pkg-ref>
+    <pkg-ref id="@PREFIX@.desktop-cli" version="@VERSION@" installKBytes="@KB_DESKTOP_CLI@" auth="root">#desktop-cli.pkg</pkg-ref>
+    <pkg-ref id="@PREFIX@.desktop" version="@VERSION@" installKBytes="@KB_DESKTOP@" auth="root">#desktop.pkg</pkg-ref>
+    <pkg-ref id="@PREFIX@.cli" version="@VERSION@" installKBytes="@KB_CLI@" auth="root">#cli.pkg</pkg-ref>
+</installer-gui-script>
