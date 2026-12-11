@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<pkg-info overwrite-permissions="false" relocatable="false" identifier="@ID@" postinstall-action="none" version="@VERSION@" format-version="2" install-location="/" auth="root">
+    <payload numberOfFiles="@FILES@" installKBytes="@KBYTES@"/>
+@SCRIPTS@</pkg-info>

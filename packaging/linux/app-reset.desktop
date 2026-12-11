@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Tekno LLM Router: reset admin password
+Name[tr]=Tekno LLM Router: yönetim parolasını sıfırla
+Comment=Generate a new admin password for the browser admin UI
+Comment[tr]=Tarayıcı yönetim ekranı için yeni yönetim parolası üretir
+Exec=/usr/share/tekno-llm-router/reset-admin.sh
+Icon=tekno-llm-router
+Terminal=true
+Categories=Development;Utility;
+Keywords=llm;router;password;reset;

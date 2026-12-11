@@ -8,7 +8,8 @@ Bu pakette komut satiri / terminal arayuzu yoktur. Terminalden yonetmek
 isterseniz "CLI" ya da "Masaustu + CLI" paketini indirin.
 
 Ilk calistirmada yonetim parolasi bir kez gosterilir.
-Parolayi kaydedin. Kaybederseniz: llm-router.exe --reset-admin
+Parolayi kaydedin. Kaybederseniz: "Yonetim parolasini sifirla.bat" dosyasina cift
+tiklayin (ya da: llm-router.exe --reset-admin). Yonlendirici calisirken de olur.
 
 Durdurmak icin "Durdur.bat".
 Yapilandirma: %USERPROFILE%\.config\llm-router\config.json

@@ -4,7 +4,7 @@
 > yönetim ekranı, adlandırılmış yönlendirme grupları, gerçek maliyet takibi ve
 > katı limit denetimi.
 
-**English documentation: [README.md](README.md)** · **Sürüm: `4.0.0`**
+**English documentation: [README.md](README.md)** · **Sürüm: `4.1.0`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -152,6 +152,21 @@ Her yayında aynı yönlendirici üç paket türüyle gelir. Aralarındaki tek f
 
 Paket türü dosya adında yazar: `tekno-llm-router-<v>-<paket>-<os>-<arch>.zip` (Windows) ya da `.tar.gz` (Linux, macOS); örneğin `tekno-llm-router-<v>-desktop-cli-linux-amd64.tar.gz`. Paket türü; sunucu açılışında, `llm-router status` çıktısında, metin arayüzünde (Ayarlar → Hakkında) ve `llm-router help` başlığında görünür; `llm-router --version` yalnız sürüm numarasını yazar.
 
+### Kurulum dosyaları (en kolayı)
+
+| Sistem | Dosya | Paket türü seçimi |
+|---|---|---|
+| Windows 10/11 (x64 ve ARM64) | `tekno-llm-router-<v>-windows-setup.exe` | kurulumdaki **Paket türü** sayfasında |
+| macOS 13 ve sonrası (Intel ve Apple Silicon) | `tekno-llm-router-<v>-macos.pkg` | kurulumdaki **Özelleştir** adımında |
+| Debian / Ubuntu | `tekno-llm-router-<paket>_<v>_<amd64\|arm64>.deb` | her paket türü ayrı dosya |
+| Fedora / RHEL / openSUSE | `tekno-llm-router-<paket>-<v>-1.<x86_64\|aarch64>.rpm` | her paket türü ayrı dosya |
+
+- **Windows:** yalnız geçerli kullanıcıya, yönetici izni istemeden `%LOCALAPPDATA%\Programs\TeknoLLMRouter` klasörüne kurar; Başlat menüsü kısayolları ve kaldırıcı ekler (Ayarlar → Uygulamalar). CLI içeren paket türleri klasörü kullanıcı PATH'ine ekler. Sessiz kurulum: `setup.exe /S /EDITION=desktop|cli|desktop-cli`. Paket türünü değiştirmek için kurulumu yeniden çalıştırın. Kurulum dosyası imzasızdır: SmartScreen "Windows bilgisayarınızı korudu" derse **Ek bilgi → Yine de çalıştır**'a basın.
+- **macOS:** `llm-router`'ı `/usr/local/bin` altına, uygulamaları `/Applications` altına kurar (parolanızı sorar). Paket imzasızdır: macOS engellerse **Sistem Ayarları → Gizlilik ve Güvenlik** bölümünde **Yine de Aç**'a basın. Kaldırma: `sudo /usr/local/lib/tekno-llm-router/uninstall.sh`.
+- **Linux:** `sudo apt install ./tekno-llm-router-desktop-cli_<v>_amd64.deb` ya da `sudo dnf install ./tekno-llm-router-desktop-cli-<v>-1.x86_64.rpm`. `/usr/bin` altına kurar; menü girdileri ve etkinleştirilmemiş bir systemd kullanıcı birimi ekler (`systemctl --user enable --now llm-router`). Başka bir paket türünü kurmak mevcut olanın yerini alır (Fedora'da `dnf install --allowerasing` kullanın).
+- Kaldırma ayarlarınızı ve verilerinizi silmez (`~/.config/llm-router`, `~/.local/share/llm-router`; Windows'ta `%USERPROFILE%` altında).
+- **Yönetim parolası:** kısayollar sunucuyu arka planda başlattığı için ilk açılışta yazılan parolayı görmezsiniz. **Yönetim parolasını sıfırla** kısayolunu (Başlat menüsü, uygulama menüsü ya da macOS'ta `Tekno LLM Router Reset Password` uygulaması) kullanın ya da terminalde `llm-router --reset-admin` yazın; yeni parola router çalışırken bile hemen geçerli olur. CLI içeren paket türleri aynı makinede parola istemez.
+
 ### Windows (taşınabilir, kurulum yok)
 
 1. [Releases](https://github.com/tekinaltun2025/Tekno-LLM-Router/releases)
@@ -193,7 +208,7 @@ llm-router
 ### İlk çalıştırma çıktısı
 
 ```
-Tekno LLM Router 4.0.0
+Tekno LLM Router 4.1.0
   Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
@@ -675,7 +690,10 @@ make build        # llm-router, llm-router-connect, claude-bridge
 make test         # tüm test paketi
 make cross        # tüm platformlara çapraz derleme (dist/)
 ./scripts/package.sh   # sürümlü paketler: 3 paket türü x 6 platform
+./scripts/installers.sh  # bu paketlerden kurulum dosyaları: Windows setup.exe, .deb, .rpm, macOS .pkg
 ```
+
+`installers.sh` için `makensis` (NSIS 3), `dpkg-deb`, `rpmbuild`, `xar`, `mkbom` (bomutils), `cpio` ve `llvm-lipo` gerekir; önce `PATH`'te, sonra `$TEKNO_PKG_TOOLS`'ta, sonra `~/.local/opt/tekno-pkg-tools/bin` altında aranır. `./scripts/installers.sh windows` (ya da `linux`, `macos`) yalnız bir hedefi üretir.
 
 Paket türleri Go build etiketleridir. Etiketsiz varsayılan derleme **Masaüstü + CLI**'dır; `-tags nocli` **Masaüstü**'nü (komut satırı / metin arayüzü kodu bağlanmaz), `-tags noui` **CLI**'yı (tarayıcı varlıkları gömülmez) üretir. İki etiketi birlikte vermek bilerek derleme hatası verir.
 
@@ -703,9 +721,13 @@ Her yayın üç paket türüyle gelir (`<paket>` = `desktop-cli`, `desktop` ya d
 | `tekno-llm-router-<v>-<paket>-darwin-arm64.tar.gz` | macOS Apple Silicon |
 | `tekno-llm-router-<v>-<paket>-all-platforms.zip` | O paket türünün altı platformu (+ README, CHANGELOG) |
 | `tekno-llm-router-<v>-source.tar.gz` | Kaynak |
-| `SHA256SUMS.txt` | Her arşivin bütünlük özeti |
+| `tekno-llm-router-<v>-windows-setup.exe` | Windows kurulumu (x64 + ARM64, paket türü kurulumda seçilir) |
+| `tekno-llm-router-<v>-macos.pkg` | macOS kurulumu (Intel + Apple Silicon, paket türü kurulumda seçilir) |
+| `tekno-llm-router-<paket>_<v>_<arch>.deb` | Debian / Ubuntu paketi (amd64, arm64) |
+| `tekno-llm-router-<paket>-<v>-1.<arch>.rpm` | Fedora / RHEL / openSUSE paketi (x86_64, aarch64) |
+| `SHA256SUMS.txt` | Her arşivin ve kurulum dosyasının bütünlük özeti |
 
-İkililer imzasızdır; Windows SmartScreen ve macOS Gatekeeper uyarabilir.
+İkililer ve kurulum dosyaları imzasızdır; Windows SmartScreen ve macOS Gatekeeper uyarabilir.
 
 ---
 

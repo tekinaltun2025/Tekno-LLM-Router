@@ -1,0 +1,23 @@
+#!/bin/sh
+# Tekno LLM Router — kurulum öncesi (@EDITION@ paketi).
+# Önceki kurulumdan HERHANGİ bir paket türünün bıraktığını siler: uygulamalar (parola sıfırlama dahil),
+# llm-router ikilisi, EDITION, FIRST-RUN.txt ve yalnız bizim dizine işaret eden
+# /usr/local/bin/llm-router bağı. Böylece tür değiştirince eski tür kalmaz.
+# Kullanıcı verisine (~/.config/llm-router, ~/.local/share/llm-router) dokunulmaz.
+LIB=/usr/local/lib/tekno-llm-router
+BIN=/usr/local/bin
+PREFIX=io.github.tekinaltun2025.tekno-llm-router
+
+rm -rf "/Applications/Tekno LLM Router.app" "/Applications/Tekno LLM Router Terminal.app" \
+  "/Applications/Tekno LLM Router Reset Password.app"
+rm -f "$LIB/llm-router" "$LIB/EDITION" "$LIB/FIRST-RUN.txt"
+if [ -L "$BIN/llm-router" ]; then
+  case "$(/usr/bin/readlink "$BIN/llm-router")" in
+    *tekno-llm-router/llm-router|"$LIB"/*) rm -f "$BIN/llm-router" ;;
+  esac
+fi
+# Bu paket dışındaki türlerin makbuzlarını unut (kendi makbuzu kurulumdan sonra yazılır).
+for ed in desktop-cli desktop cli; do
+  [ "$ed" = "@EDITION@" ] || /usr/sbin/pkgutil --forget "$PREFIX.$ed" >/dev/null 2>&1 || true
+done
+exit 0

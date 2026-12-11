@@ -23,7 +23,10 @@ Terminalden yonetim
 
 Ilk acilista YONETIM PAROLASI bir kez gosterilir (tarayici girisi icin).
 Parolayi hemen kaydedin. Kaybederseniz:
-  llm-router --reset-admin
+  - Windows     : "Yonetim parolasini sifirla.bat" dosyasina cift tiklayin
+  - Linux/macOS : "Tekno LLM Router - Parola sifirla.sh" dosyasini calistirin
+  - ya da terminalden: llm-router --reset-admin
+  Yonlendirici calisirken de olur; yeni parola bir kez gosterilir, acik oturumlar kapanir.
 
 Adresler
   Yonetim ekrani : http://127.0.0.1:8788

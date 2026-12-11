@@ -1,0 +1,8 @@
+"CHOICE_BASE_TITLE" = "Araçlar";
+"CHOICE_BASE_DESC" = "Yardımcı araçlar (llm-router-connect, claude-bridge), belgeler ve kaldırma betiği.";
+"CHOICE_DESKTOP_CLI_TITLE" = "Masaüstü + CLI (önerilen)";
+"CHOICE_DESKTOP_CLI_DESC" = "Tarayıcı yönetim ekranı ile terminal arayüzü ve komutlar. Varsayılan budur. Diğer türlerden yalnız birini kurmak için aşağıdan Masaüstü ya da CLI'yi işaretleyin; bu seçim kendiliğinden kalkar.";
+"CHOICE_DESKTOP_TITLE" = "Masaüstü";
+"CHOICE_DESKTOP_DESC" = "Yalnız tarayıcı yönetim ekranı (uygulama: Tekno LLM Router). Terminal arayüzü yok. Masaüstü + CLI'ye dönmek için işareti kaldırın.";
+"CHOICE_CLI_TITLE" = "CLI";
+"CHOICE_CLI_DESC" = "Yalnız terminal arayüzü ve komutlar (uygulama: Tekno LLM Router Terminal). Tarayıcı yönetim ekranı yok. Masaüstü + CLI'ye dönmek için işareti kaldırın.";

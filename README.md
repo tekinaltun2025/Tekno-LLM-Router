@@ -4,7 +4,7 @@
 > admin screen, named route groups, real cost tracking and strict limit
 > enforcement.
 
-**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `4.0.0`**
+**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `4.1.0`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -153,6 +153,21 @@ Every release ships the same router in three editions. They differ only in which
 
 The edition is part of the package name: `tekno-llm-router-<v>-<edition>-<os>-<arch>.zip` (Windows) or `.tar.gz` (Linux, macOS), for example `tekno-llm-router-<v>-desktop-cli-linux-amd64.tar.gz`. The edition is shown at server start, in `llm-router status`, in the text interface (Settings → About) and in `llm-router help`; `llm-router --version` prints only the version.
 
+### Installers (easiest)
+
+| System | File | Edition choice |
+|---|---|---|
+| Windows 10/11 (x64 and ARM64) | `tekno-llm-router-<v>-windows-setup.exe` | on the installer's **Edition** page |
+| macOS 13 or later (Intel and Apple Silicon) | `tekno-llm-router-<v>-macos.pkg` | on the installer's **Customize** step |
+| Debian / Ubuntu | `tekno-llm-router-<edition>_<v>_<amd64\|arm64>.deb` | one package per edition |
+| Fedora / RHEL / openSUSE | `tekno-llm-router-<edition>-<v>-1.<x86_64\|aarch64>.rpm` | one package per edition |
+
+- **Windows:** installs for the current user only (no admin rights) into `%LOCALAPPDATA%\Programs\TeknoLLMRouter`, with Start Menu shortcuts and an uninstaller (Settings → Apps). The CLI editions add the folder to your user PATH. Silent install: `setup.exe /S /EDITION=desktop|cli|desktop-cli`. Run the installer again to switch editions. The installer is not code-signed: if SmartScreen shows "Windows protected your PC", click **More info → Run anyway**.
+- **macOS:** installs `llm-router` into `/usr/local/bin` and the apps into `/Applications` (asks for your password). The package is not signed: if macOS blocks it, open **System Settings → Privacy & Security** and click **Open Anyway**. Uninstall: `sudo /usr/local/lib/tekno-llm-router/uninstall.sh`.
+- **Linux:** `sudo apt install ./tekno-llm-router-desktop-cli_<v>_amd64.deb` or `sudo dnf install ./tekno-llm-router-desktop-cli-<v>-1.x86_64.rpm`. Installs into `/usr/bin` with menu entries and a systemd user unit that is not enabled (`systemctl --user enable --now llm-router`). Installing another edition replaces the current one (on Fedora use `dnf install --allowerasing`).
+- Uninstalling never deletes your settings and data (`~/.config/llm-router`, `~/.local/share/llm-router`; on Windows under `%USERPROFILE%`).
+- **Admin password:** the shortcuts start the server in the background, so you do not see the one-time password it prints. Use the **Reset admin password** shortcut (Start Menu, app menu, or the `Tekno LLM Router Reset Password` app on macOS) or run `llm-router --reset-admin` in a terminal; the new password works at once, even while the router runs. The CLI editions need no password on the same machine.
+
 ### Windows (portable, no installer)
 
 1. Download `tekno-llm-router-<v>-<edition>-windows-amd64.zip` from
@@ -194,7 +209,7 @@ llm-router
 ### First run output
 
 ```
-Tekno LLM Router 4.0.0
+Tekno LLM Router 4.1.0
   Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
@@ -676,7 +691,10 @@ make build        # llm-router, llm-router-connect, claude-bridge
 make test         # full test suite
 make cross        # cross-compile all platforms into dist/
 ./scripts/package.sh   # versioned packages: 3 editions x 6 platforms
+./scripts/installers.sh  # installers from those packages: Windows setup.exe, .deb, .rpm, macOS .pkg
 ```
+
+`installers.sh` needs `makensis` (NSIS 3), `dpkg-deb`, `rpmbuild`, `xar`, `mkbom` (bomutils), `cpio` and `llvm-lipo`; it looks for them in `PATH`, then in `$TEKNO_PKG_TOOLS`, then in `~/.local/opt/tekno-pkg-tools/bin`. `./scripts/installers.sh windows` (or `linux`, `macos`) builds one target.
 
 Editions are Go build tags. The default build (no tags) is **Desktop + CLI**; `-tags nocli` builds **Desktop** (no command-line / text-interface code linked); `-tags noui` builds **CLI** (browser assets not embedded). Using both tags fails to compile on purpose.
 
@@ -704,9 +722,13 @@ Every package exists in three editions (`<edition>` = `desktop-cli`, `desktop` o
 | `tekno-llm-router-<v>-<edition>-darwin-arm64.tar.gz` | macOS Apple Silicon |
 | `tekno-llm-router-<v>-<edition>-all-platforms.zip` | That edition for all six platforms (+ README, CHANGELOG) |
 | `tekno-llm-router-<v>-source.tar.gz` | Source |
-| `SHA256SUMS.txt` | Checksums of every archive |
+| `tekno-llm-router-<v>-windows-setup.exe` | Windows installer (x64 + ARM64, edition chosen during setup) |
+| `tekno-llm-router-<v>-macos.pkg` | macOS installer (Intel + Apple Silicon, edition chosen during setup) |
+| `tekno-llm-router-<edition>_<v>_<arch>.deb` | Debian / Ubuntu package (amd64, arm64) |
+| `tekno-llm-router-<edition>-<v>-1.<arch>.rpm` | Fedora / RHEL / openSUSE package (x86_64, aarch64) |
+| `SHA256SUMS.txt` | Checksums of every archive and installer |
 
-Binaries are unsigned: Windows SmartScreen and macOS Gatekeeper may warn.
+Binaries and installers are unsigned: Windows SmartScreen and macOS Gatekeeper may warn.
 
 ---
 

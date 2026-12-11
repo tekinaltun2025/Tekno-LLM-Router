@@ -1,0 +1,13 @@
+Package: tekno-llm-router-@EDITION@
+Version: @DEBVERSION@
+Architecture: @DEBARCH@
+Maintainer: tekinaltun2025 <tekinaltun2025@users.noreply.github.com>
+Installed-Size: @SIZE@
+Section: net
+Priority: optional
+Homepage: https://github.com/tekinaltun2025/Tekno-LLM-Router
+Provides: tekno-llm-router
+Conflicts: @OTHERS@
+Replaces: @OTHERS@
+@RECOMMENDS@Description: Local LLM routing gateway (@EDITION_LABEL@ edition)
+@LONG_DESC@

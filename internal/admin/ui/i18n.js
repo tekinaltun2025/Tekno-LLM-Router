@@ -2,6 +2,7 @@ window.I18N = {
   tr: {
     app_title: "Tekno LLM Router",
     login_hint: "Yönetim ekranı yalnız bu makinede açılır.",
+    login_forgot: "Parolayı bilmiyor musunuz? “Yönetim parolasını sıfırla” kısayolunu çalıştırın ya da terminalde “llm-router --reset-admin” yazın.",
     password: "Yönetim parolası",
     login: "Giriş",
     logout: "Çıkış",
@@ -648,6 +649,7 @@ window.I18N = {
   en: {
     app_title: "Tekno LLM Router",
     login_hint: "The admin screen is available on this machine only.",
+    login_forgot: "Don't know the password? Run the “Reset admin password” shortcut, or type “llm-router --reset-admin” in a terminal.",
     password: "Admin password",
     login: "Sign in",
     logout: "Sign out",
