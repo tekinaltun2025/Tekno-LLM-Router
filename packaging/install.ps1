@@ -5,6 +5,10 @@ $dest = Join-Path $env:LOCALAPPDATA "LLM Router\bin"
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+# Package edition: desktop | cli | desktop-cli (full build if the file is missing).
+$edition = "desktop-cli"
+$edFile = Join-Path $here "EDITION"
+if (Test-Path $edFile) { $edition = (Get-Content $edFile -Raw).Trim() }
 Copy-Item (Join-Path $here "llm-router.exe") (Join-Path $dest "llm-router.exe") -Force
 Copy-Item (Join-Path $here "llm-router-connect.exe") (Join-Path $dest "llm-router-connect.exe") -Force
 
@@ -20,7 +24,14 @@ if ($parts -notcontains $dest) {
 Write-Host ""
 Write-Host "Installed to $dest"
 Write-Host "Start:      llm-router"
-Write-Host "Admin:      http://127.0.0.1:8788   (password is printed once, save it)"
+if ($edition -eq "cli") {
+    Write-Host "Manage:     llm-router tui   (no browser interface in this edition; no password needed on this machine)"
+} else {
+    Write-Host "Admin:      http://127.0.0.1:8788   (password is printed once, save it)"
+}
+if ($edition -eq "desktop-cli") {
+    Write-Host "Terminal:   llm-router tui   (no password needed on this machine)"
+}
 Write-Host "API:        http://127.0.0.1:8787/v1"
 Write-Host "Reset pass: llm-router --reset-admin"
 Write-Host ""

@@ -1,0 +1,48 @@
+Tekno LLM Router (CLI) - Ilk Calistirma
+=======================================
+
+Bu paket tasinabilir (portable) bir uygulamadir. Yonetim TERMINALDEN yapilir
+(tam ekran metin arayuzu ve komutlar); bu pakette tarayici arayuzu YOKTUR.
+Tarayicidan yonetmek isterseniz "Masaustu" ya da "Masaustu + CLI" paketini indirin.
+
+  - Windows     : "Tekno LLM Router.bat" dosyasina cift tiklayin
+  - Linux/macOS : "Tekno LLM Router.sh" dosyasini calistirin
+                  veya: ./install.sh   (sonra: llm-router tui)
+
+Bu baslatici sunucu calismiyorsa arka planda baslatir, ardindan ayni terminal
+penceresinde tam ekran metin arayuzunu (llm-router tui) acar. Arayuz kapaninca
+yonlendirici calismaya devam eder.
+
+Komutlar (sunucu calisirken, ayni terminalden)
+  llm-router tui            tam ekran arayuz
+  llm-router status         ozet
+  llm-router keys list      API anahtarlari
+  llm-router help           butun komutlar
+
+Parola
+  Ayni bilgisayarda CLI parola SORMAZ (sunucu veri klasorune bir yerel jeton
+  yazar). Yonetim parolasi yalnizca baska bir adrese baglanirken (--url)
+  gerekir. Ilk acilista parola bir kez gosterilir; kaydetmediyseniz ya da
+  kaybettiyseniz yeni bir tane uretin:
+    llm-router --reset-admin
+
+Adresler
+  API (istemciler): http://127.0.0.1:8787/v1
+  (Yonetim adresi 127.0.0.1:8788 yalnizca CLI icindir; tarayicida ekran yoktur.)
+
+Dosya konumlari
+  Yapilandirma : ~/.config/llm-router/config.json
+  Veri         : ~/.local/share/llm-router/
+  Windows'ta   : %USERPROFILE%\.config\llm-router\  ve  %USERPROFILE%\.local\share\llm-router\
+
+Yedekleme
+  llm-router backup export yedek.json   (dosyada anahtarlar duz metindir!)
+
+Claude aboneligi (istege bagli)
+  claude CLI kurulu ve giris yapilmis olmali.
+  claude-bridge 127.0.0.1:8791 uzerinde calisir; saglayicilar listesinde
+  "Claude Code (abonelik)" olarak gorunur.
+
+Notlar
+  - Ikili dosyalar imzasizdir; Windows SmartScreen / macOS Gatekeeper uyarabilir.
+  - Uygulama yalnizca bu makinede dinler; internete acilmaz.

@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -23,14 +22,12 @@ import (
 	"time"
 
 	"github.com/tekinaltun/llm-router/internal/config"
+	"github.com/tekinaltun/llm-router/internal/edition"
 	"github.com/tekinaltun/llm-router/internal/guard"
 	"github.com/tekinaltun/llm-router/internal/secure"
 	"github.com/tekinaltun/llm-router/internal/state"
 	"github.com/tekinaltun/llm-router/internal/store"
 )
-
-//go:embed ui/*
-var uiFS embed.FS
 
 type Server struct {
 	App *state.App
@@ -197,8 +194,46 @@ func (s *Server) Handler() http.Handler {
 		if strings.HasPrefix(r.URL.Path, "/admin/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && peoplePath(r.URL.Path) {
+			// Anahtar/kişi değişiklikleri yapılandırmaya yazılmaz (SQLite) ve "config"
+			// olayı üretmez; başarılı olunca "people" olayı yayımlanır (TUI canlı yenilenir).
+			sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+			mux.ServeHTTP(sw, r)
+			if sw.status < 400 {
+				s.App.Bus.Publish("people", map[string]string{"path": r.URL.Path})
+			}
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// peoplePath: kişi/anahtar durumunu değiştirebilen yönetim yolları.
+func peoplePath(p string) bool {
+	for _, pre := range []string{"/admin/api/people", "/admin/api/master-key", "/admin/api/pairings",
+		"/admin/api/invites", "/admin/api/quick-share", "/admin/api/sharing", "/admin/api/config/import"} {
+		if strings.HasPrefix(p, pre) {
+			return true
+		}
+	}
+	return false
+}
+
+// statusWriter, yanıt durum kodunu yakalar.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 func (s *Server) asset(name, ct string) http.HandlerFunc {
@@ -217,6 +252,13 @@ func (s *Server) asset(name, ct string) http.HandlerFunc {
 func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
+		return
+	}
+	if !edition.HasUI {
+		// CLI sürümü: tarayıcı arayüzü gömülü değil; yönetim API'si çalışır.
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = io.WriteString(w, noUINotice)
 		return
 	}
 	b, err := fs.ReadFile(uiFS, "ui/index.html")
@@ -276,22 +318,36 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Password string `json:"password"`
+		Password   string `json:"password"`
+		LocalToken string `json:"local_token"`
 	}
-	if err := decodeLimit(r, &body, 64<<10); err != nil || body.Password == "" {
+	if err := decodeLimit(r, &body, 64<<10); err != nil || (body.Password == "" && body.LocalToken == "") {
 		WriteJSON(w, 400, map[string]any{"error": "password required"})
 		return
 	}
-	hash, ok, err := s.App.Store.AdminHash()
-	if err != nil || !ok {
-		WriteJSON(w, 500, map[string]any{"error": "admin account is not initialised"})
-		return
-	}
-	if !verifyAdminPassword(hash, body.Password) {
-		s.App.Limiter.FailAuth("admin:" + ip)
-		s.App.Store.Audit("admin", "login_failure", "ip="+ip)
-		WriteJSON(w, 401, map[string]any{"error": "wrong password"})
-		return
+	method := "password"
+	if body.LocalToken != "" {
+		// Yerel CLI jetonu (veri klasöründeki cli.token). Yanlış jeton sınırlayıcıyı
+		// SAYMAZ: eskimiş bir jeton dosyası tarayıcı girişini kilitlememeli; jeton
+		// 256 bit rastgele olduğundan kısıtlamanın ek bir faydası yok.
+		method = "local_token"
+		if !s.App.CheckLocalToken(body.LocalToken) {
+			s.App.Store.Audit("admin", "login_failure", "ip="+ip+" method="+method)
+			WriteJSON(w, 401, map[string]any{"error": "invalid local token"})
+			return
+		}
+	} else {
+		hash, ok, err := s.App.Store.AdminHash()
+		if err != nil || !ok {
+			WriteJSON(w, 500, map[string]any{"error": "admin account is not initialised"})
+			return
+		}
+		if !verifyAdminPassword(hash, body.Password) {
+			s.App.Limiter.FailAuth("admin:" + ip)
+			s.App.Store.Audit("admin", "login_failure", "ip="+ip+" method="+method)
+			WriteJSON(w, 401, map[string]any{"error": "wrong password"})
+			return
+		}
 	}
 	token, err := secure.RandomToken(32)
 	if err != nil {
@@ -306,7 +362,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, &http.Cookie{Name: "llmr_admin", Value: token, Path: "/", HttpOnly: true,
 		Secure: isSecureRequest(r), SameSite: http.SameSiteStrictMode, Expires: expires, MaxAge: 12 * 3600})
-	s.App.Store.Audit("admin", "login_success", "ip="+ip)
+	s.App.Store.Audit("admin", "login_success", "ip="+ip+" method="+method)
 	WriteJSON(w, 200, map[string]any{"ok": true, "csrf": csrf, "expires_at": expires})
 }
 
@@ -330,7 +386,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	WriteJSON(w, 200, map[string]any{"authenticated": true, "csrf": sc.CSRF, "version": s.App.Version,
 		"language": cfg.Language, "theme": cfg.Theme, "ui_mode": cfg.UIMode, "api_base": cfg.APIBaseURL(), "admin_base": cfg.AdminBaseURL(),
 		"config_path": s.App.CfgPath, "data_dir": s.App.DataDir,
-		"consent_accepted": cfg.Consent.Accepted})
+		"consent_accepted": cfg.Consent.Accepted, "edition": edition.Name})
 }
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
@@ -347,6 +403,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request, sc sessionCtx)
 	monthly, _ := s.App.Store.MonthlySeries(12)
 	providerMonth, _ := s.App.Store.Stats("provider", monthStart())
 	modelMonth, _ := s.App.Store.Stats("model", monthStart())
+	personMonth, _ := s.App.Store.Stats("person", monthStart())
 	recent, _ := s.App.Store.ListRequests(store.RequestFilter{Limit: 40})
 	health, _ := s.App.Store.ListHealth()
 	people, _ := s.App.Store.CountPeople(false)
@@ -365,7 +422,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request, sc sessionCtx)
 		"by_provider": byProvider, "by_model": byModel, "by_task": byTask,
 		"recent": recent, "health": health, "people": people, "people_total": len(allPeople), "people_paused": paused, "spend_series": spend,
 		"daily_series": daily, "monthly_series": monthly,
-		"providers_month": providerMonth, "models_month": modelMonth,
+		"providers_month": providerMonth, "models_month": modelMonth, "persons_month": personMonth,
 		"urls":          s.connectionURLs(cfg),
 		"sharing_error": s.App.ShareErr(),
 		"budget":        snap, "sharing": map[string]any{"mode": cfg.Sharing.Mode, "open": s.App.Share.Open(),

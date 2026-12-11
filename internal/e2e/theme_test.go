@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/tekinaltun/llm-router/internal/edition"
 )
 
 // Tema kimliği: dört geçerli değer kabul edilir, bilinmeyen 400 döner,
@@ -67,6 +69,9 @@ func TestThemeSettingAndMe(t *testing.T) {
 
 // Yeni varlıklar doğru içerik türüyle, oturum açmadan sunulur.
 func TestThemeAssetsServed(t *testing.T) {
+	if !edition.HasUI {
+		t.Skip("noui: tarayıcı arayüzü gömülü değil (bkz. edition_noui_test.go)")
+	}
 	h := newHarness(t, opts{})
 	ad, _, _ := adminLogin(t, h, "pw-theme-123")
 	cases := []struct{ path, ct, marker string }{

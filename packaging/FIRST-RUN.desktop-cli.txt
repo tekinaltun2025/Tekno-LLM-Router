@@ -1,0 +1,53 @@
+Tekno LLM Router (Masaustu + CLI) - Ilk Calistirma
+==================================================
+
+Bu paket tasinabilir (portable) bir uygulamadir. Tarayici arayuzu ve
+terminal (CLI/TUI) arayuzu birlikte gelir; ikisi de ayni yonlendiriciyi yonetir.
+
+Tarayicidan yonetim
+  - Windows     : "Tekno LLM Router.bat" dosyasina cift tiklayin
+  - Linux/macOS : "Tekno LLM Router.sh" dosyasini calistirin
+                  veya: ./install.sh
+  Ardindan tarayici acilir:  http://127.0.0.1:8788
+
+Terminalden yonetim
+  - Windows     : "Tekno LLM Router Terminal.bat" dosyasina cift tiklayin
+  - Linux/macOS : "Tekno LLM Router Terminal.sh" dosyasini calistirin
+  Sunucu calismiyorsa baslatilir, ardindan tam ekran metin arayuzu acilir.
+  Sunucu zaten calisiyorsa ayni terminalden de baglanabilirsiniz:
+    llm-router tui            tam ekran arayuz
+    llm-router status         ozet
+    llm-router help           butun komutlar
+  Ayni bilgisayarda CLI parola SORMAZ (sunucu veri klasorune bir yerel jeton
+  yazar). Baska bir adrese baglanirken (--url) yonetim parolasi gerekir.
+
+Ilk acilista YONETIM PAROLASI bir kez gosterilir (tarayici girisi icin).
+Parolayi hemen kaydedin. Kaybederseniz:
+  llm-router --reset-admin
+
+Adresler
+  Yonetim ekrani : http://127.0.0.1:8788
+  API (istemciler): http://127.0.0.1:8787/v1
+
+Yerel aga acmak icin
+  Genel bakis -> "API anahtari uret ve yerel aga ac"
+  Ayni Wi-Fi'daki diger bilgisayarlar bu adres ve anahtarla baglanir.
+
+Dosya konumlari
+  Yapilandirma : ~/.config/llm-router/config.json
+  Veri         : ~/.local/share/llm-router/
+  Windows'ta   : %USERPROFILE%\.config\llm-router\  ve  %USERPROFILE%\.local\share\llm-router\
+
+Yedekleme
+  Ayarlar -> Yedekleme -> "Yapilandirmayi disa aktar"
+  Ayni yerden ice aktarilabilir (birlestir / tamamen degistir).
+  Terminalden: llm-router backup export yedek.json
+
+Claude aboneligi (istege bagli)
+  claude CLI kurulu ve giris yapilmis olmali.
+  claude-bridge 127.0.0.1:8791 uzerinde calisir; saglayicilar listesinde
+  "Claude Code (abonelik)" olarak gorunur.
+
+Notlar
+  - Ikili dosyalar imzasizdir; Windows SmartScreen / macOS Gatekeeper uyarabilir.
+  - Uygulama yalnizca bu makinede dinler; internete acilmaz.

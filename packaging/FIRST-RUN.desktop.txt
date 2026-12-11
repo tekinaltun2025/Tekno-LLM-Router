@@ -1,8 +1,11 @@
-Tekno LLM Router — Ilk Calistirma
-=================================
+Tekno LLM Router (Masaustu) - Ilk Calistirma
+============================================
 
-Bu paket tasinabilir (portable) bir uygulamadir.
-  - Windows : "Tekno LLM Router.bat" dosyasina cift tiklayin
+Bu paket tasinabilir (portable) bir uygulamadir. Yonetim tarayicidan yapilir;
+bu pakette komut satiri / terminal arayuzu YOKTUR. Terminalden yonetmek
+isterseniz "CLI" ya da "Masaustu + CLI" paketini indirin.
+
+  - Windows     : "Tekno LLM Router.bat" dosyasina cift tiklayin
   - Linux/macOS : "Tekno LLM Router.sh" dosyasini calistirin
                   veya: ./install.sh
 

@@ -2625,10 +2625,14 @@ function connectEvents() {
     if (eventSource) { eventSource.close(); eventSource = null; }
     const es = new EventSource("/admin/api/events");
     eventSource = es;
-    es.addEventListener("request", () => {
+    const later = () => {
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => quietRefresh(), 800);
-    });
+    };
+    es.addEventListener("request", later);
+    // Başka istemcinin (CLI / metin arayüzü, ikinci sekme) yaptığı değişiklikler.
+    es.addEventListener("config", later);
+    es.addEventListener("people", later);
     es.addEventListener("health", () => {
       if (state.section === "overview" || state.section === "basic") quietRefresh();
     });

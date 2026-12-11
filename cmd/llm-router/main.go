@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tekinaltun/llm-router/internal/config"
+	"github.com/tekinaltun/llm-router/internal/edition"
 	"github.com/tekinaltun/llm-router/internal/runtime"
 	"github.com/tekinaltun/llm-router/internal/secure"
 	"github.com/tekinaltun/llm-router/internal/state"
@@ -21,11 +22,22 @@ import (
 var Version = "0.1.0-dev"
 
 func main() {
+	// Komut verilmişse (örn. `llm-router keys list`) sunucu değil CLI çalışır;
+	// komutsuz çağrı eskisi gibi sunucuyu başlatır. "nocli" sürümünde komut
+	// yerine tek satırlık bir açıklama basılır (cli_off.go).
+	if code, handled := runCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	log.SetFlags(log.LstdFlags | log.LUTC)
 	cfgPath := flag.String("config", "", "config file (default ~/.config/llm-router/config.json)")
 	dataDir := flag.String("data", "", "data directory (default ~/.local/share/llm-router)")
 	reset := flag.Bool("reset-admin", false, "reset the admin password and print a new one")
 	version := flag.Bool("version", false, "print version")
+	flag.Usage = func() {
+		fmt.Fprintf(flag.CommandLine.Output(), "Tekno LLM Router %s (%s)\n\nUsage: llm-router [flags]          start the server\n%s\nServer flags:\n",
+			Version, edition.ThisLabel("en"), usageCommandLine)
+		flag.PrintDefaults()
+	}
 	flag.Parse()
 
 	if *version {
@@ -91,6 +103,11 @@ func main() {
 		log.Fatalf("start: %v", err)
 	}
 	defer rt.Close()
+	// Yerel CLI için parolasız giriş jetonu (<veri>/cli.token, 0600); kapanışta silinir.
+	// Dinleyiciler açıldıktan SONRA yazılır: aynı veri klasörüyle ikinci kez
+	// başlatılıp port çakışmasıyla düşen süreç, çalışan sunucunun jetonunu ezmesin.
+	// CLI'siz sürümde (nocli) jeton üretilmez: kullanacak istemci yok.
+	defer startLocalToken(app)()
 
 	printBanner(cfg, *cfgPath, *dataDir, firstRun)
 	if firstRun && password != "" {
@@ -99,7 +116,13 @@ func main() {
 	if !cfg.Consent.Accepted {
 		fmt.Println("  İlk açılış notu: fatura ve sorumluluk size aittir;")
 		fmt.Println("  ücret almak yeniden satış sayılabilir; misafir trafiğinde içeriğin")
-		fmt.Println("  nereye gittiği kullanıcıya bildirilmelidir. Yönetim ekranında onaylayın.")
+		if edition.HasUI {
+			fmt.Println("  nereye gittiği kullanıcıya bildirilmelidir. Yönetim ekranında onaylayın.")
+		} else {
+			// CLI sürümünde tarayıcı ekranı yok; onay yönetim API'siyle verilir.
+			fmt.Println("  nereye gittiği kullanıcıya bildirilmelidir. Onaylamak için:")
+			fmt.Println(`    llm-router api PUT settings --data '{"consent":true}'`)
+		}
 		fmt.Println()
 	}
 	if cfg.Sharing.Mode == "internet" && cfg.Sharing.Tunnel.Provider == "tailscale" {
@@ -158,7 +181,13 @@ func printPassword(pw string, port int) {
 	fmt.Println()
 	fmt.Println(pw)
 	fmt.Println()
-	fmt.Printf("  Yönetim: http://127.0.0.1:%d\n", port)
+	if edition.HasUI {
+		fmt.Printf("  Yönetim: http://127.0.0.1:%d\n", port)
+	} else {
+		// CLI sürümünde tarayıcı arayüzü yok; aynı makinede parola da gerekmez.
+		fmt.Println("  Yönetim: llm-router tui   (bu makinede parola sormaz)")
+		fmt.Printf("  Başka bir adresten bağlanırken (--url http://...:%d) bu parola gerekir.\n", port)
+	}
 	fmt.Println("  Parola yalnızca argon2id özeti olarak saklanır.")
 	fmt.Println("  Kaybederseniz: llm-router --reset-admin")
 	fmt.Println("============================================================")
@@ -168,8 +197,14 @@ func printPassword(pw string, port int) {
 func printBanner(cfg *config.Config, cfgPath, dataDir string, firstRun bool) {
 	fmt.Println()
 	fmt.Println("Tekno LLM Router", Version)
+	fmt.Printf("  Edition: %s\n", edition.ThisLabel("en"))
 	fmt.Printf("  API    : %s/v1\n", cfg.APIBaseURL())
-	fmt.Printf("  Admin  : %s\n", cfg.AdminBaseURL())
+	if edition.HasUI {
+		fmt.Printf("  Admin  : %s\n", cfg.AdminBaseURL())
+	} else {
+		// Tarayıcı arayüzü yok; adres yalnızca CLI'nin kullandığı yönetim API'sidir.
+		fmt.Printf("  Admin  : %s (API only; manage with: llm-router tui)\n", cfg.AdminBaseURL())
+	}
 	fmt.Printf("  Config : %s\n", cfgPath)
 	fmt.Printf("  Data   : %s\n", dataDir)
 	fmt.Printf("  Sharing: %s\n", cfg.Sharing.Mode)
