@@ -1,5 +1,9 @@
 # Değişiklik Günlüğü
 
+## 4.1.1 — 2026-12-12
+
+- **Düzeltme — sağlayıcı anahtarı sınamadan önce kaydedilir:** Gelişmiş kipte sağlayıcı kartında anahtar kutuya yazılıp "Anahtarı kaydet"e basılmadan "Bağlantıyı test et", "Etkin" ya da "Kaydet"e basılınca sınama anahtarsız gidiyordu; anahtar isteyen sunucular (örneğin ağdaki başka bir makinede çalışan Magnitude: `http://<adres>:10100/inference/v1`) 401 döndürüyor, sağlayıcı eklenemiyordu. Artık üç düğme de kutudaki anahtarı önce kaydeder, sonra sınar; kutu yalnız işlem başarıyla bitince boşalır.
+
 ## 4.1.0 — 2026-12-11
 
 - **Kurulum dosyaları:** Windows için tek `tekno-llm-router-<v>-windows-setup.exe` (x64 + ARM64; paket türü kurulumda seçilir; yalnız geçerli kullanıcıya, yönetici izni istemeden `%LOCALAPPDATA%\Programs\TeknoLLMRouter`; Başlat menüsü kısayolları, kaldırıcı, CLI içeren türlerde kullanıcı PATH'i; sessiz kurulum `/S /EDITION=…`), macOS için tek `tekno-llm-router-<v>-macos.pkg` (Intel + Apple Silicon, paket türü "Özelleştir" adımında seçilir, macOS 13+), Linux için her paket türüne ayrı `.deb` ve `.rpm` (amd64/arm64; birbirinin yerine geçer). Kaldırma ayarları ve verileri silmez. Kurulum dosyaları imzasızdır (SmartScreen / Gatekeeper uyarır).

@@ -4,7 +4,7 @@
 > yönetim ekranı, adlandırılmış yönlendirme grupları, gerçek maliyet takibi ve
 > katı limit denetimi.
 
-**English documentation: [README.md](README.md)** · **Sürüm: `4.1.0`**
+**English documentation: [README.md](README.md)** · **Sürüm: `4.1.1`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -208,7 +208,7 @@ llm-router
 ### İlk çalıştırma çıktısı
 
 ```
-Tekno LLM Router 4.1.0
+Tekno LLM Router 4.1.1
   Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788

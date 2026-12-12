@@ -1197,16 +1197,27 @@ function providerCard(pv, idx, showDelete) {
     p.allow_private = privateBox.checked;
     await api("/admin/api/providers", "PUT", { providers: state.providers.map((x) => x.provider) });
   };
+  // Kutuya yazılıp "Anahtar kaydet"e basılmamış anahtar, sınamadan ÖNCE kaydedilir: yoksa
+  // sınama anahtarsız gider ve anahtar isteyen sunucu (ör. ağdaki Magnitude) 401 döner.
+  // Kutu yalnız işlem başarıyla bitince boşaltılır (yeniden denemede aynı anahtar yine gider).
+  const saveTypedKey = async () => {
+    const k = keyInput.value.trim();
+    if (noKey || !k) return;
+    await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/key", "POST", { api_key: k });
+    keyLine.className = "tag ok"; keyLine.textContent = t("key_saved");
+  };
   // Etkin kutusu yalnız "enabled" alanını yazar; düzenlenmemiş adres/anahtar alanlarını sunucuya göndermez.
   enabled.addEventListener("change", async () => {
     const was = p.enabled;
     try {
+      if (enabled.checked) await saveTypedKey();
       // Özel sağlayıcıyı açarken adres onayı gerekir: önce kayıtlı adresi sına.
       if (enabled.checked && p.kind === "custom") {
         await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/test", "POST", { base_url: p.base_url, allow_private: p.allow_private });
       }
       p.enabled = enabled.checked;
       await api("/admin/api/providers", "PUT", { providers: state.providers.map((x) => x.provider) });
+      keyInput.value = "";
       toast(t("ok"), "ok"); if (state.refreshCheck) state.refreshCheck();
     } catch (e) { p.enabled = was; enabled.checked = was; toast(e.message, "bad"); }
   });
@@ -1215,14 +1226,12 @@ function providerCard(pv, idx, showDelete) {
     try {
       // Özel sağlayıcıda yeni adres önce sınanıp onaylanmalı; Kaydet bunu kendisi yapar.
       const nb = baseInput.value.trim();
+      await saveTypedKey();
       if (p.kind === "custom" && enabled.checked && nb.replace(/\/+$/, "") !== (origBase || "").replace(/\/+$/, "")) {
         await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/test", "POST", { base_url: nb, allow_private: privateBox.checked });
       }
       await persist();
-      if (p.auth_style !== "none" && keyInput.value.trim()) {
-        await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/key", "POST", { api_key: keyInput.value.trim() });
-        keyInput.value = "";
-      }
+      keyInput.value = "";
       state.providerOpen[p.id] = true;
       toast(t("ok"), "ok"); await renderProviders();
     }
@@ -1231,8 +1240,10 @@ function providerCard(pv, idx, showDelete) {
   const testBtn = h("button", { class: "ghost small", text: t("test"), onclick: async () => {
     status.textContent = "…"; status.className = "hint";
     try {
+      await saveTypedKey();
       const r = await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/test", "POST",
         { base_url: baseInput.value.trim(), allow_private: privateBox.checked });
+      keyInput.value = "";
       const changed = baseInput.value.trim().replace(/\/+$/, "") !== (origBase || "").replace(/\/+$/, "");
       status.textContent = t("test_result") + ": OK · " + r.latency_ms + "ms" +
         (r.models_added ? " · " + r.models_added + " " + t("models_added") : "") +
