@@ -1,6 +1,6 @@
 # Tekno LLM Router — Kod Haritası ve Devam Rehberi
 
-Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazıldı. Son tam inceleme: **2026-12-09** (sürüm 4.1.0). Satır numaraları zamanla kayar; **işlev/dosya adlarına** güvenin, satırı `grep -n` ile bulun.
+Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazıldı. Son tam inceleme: **2026-12-09** (sürüm 4.1.1). Satır numaraları zamanla kayar; **işlev/dosya adlarına** güvenin, satırı `grep -n` ile bulun.
 
 ## 1. Bir bakışta
 
@@ -47,7 +47,7 @@ Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazı
 
 ### Arayüz (internal/admin/ui)
 - Dosyalar: `index.html`, `basic.js` (3.0: Basit kip), `app.js` (~2500 satır), `i18n.js` (TR/EN sözlük; her iki sözlüğe aynı anahtar eklenmeli), `theme.js`, temalar `style.css` (Klasik), `theme-sinyal.css`, `theme-prizma.css` (varsayılan), `theme-picker.css`, `overview.css` (ortak: kat/grafik/kota/yönlendirme düzenleyici/model kontrolü stilleri).
-- `app.js` bölümleri (işlev adlarıyla): durum `state`, `h()/t()/api()`, `boot`, `setupNav`, `go(section, {silent})` + `setContentFor(seq, …)` (eski render koruması), `renderOverview`, kota (`meter`, `quotaForm`, `renderQuotaCard`), `renderProviders` (+ `providerCard`, model kontrolü kartı `paintCheck/pollCheck`), `renderRouting` (taslak: `routeDraft`, `persistRoutes/saveRoutes/discardRoutes`; sürükleme `startDrag`; `sortRoute`; toplu seçim; istemle doldurma `promptBox`; model ağacı; gelişmiş kural tablosu), `renderRequests/openRequest`, `renderLimits`, `renderSharing`, `renderFreebies`, `renderPlayground`, `renderThemes`, `renderSettings`, `openModal`, `connectEvents` (tek EventSource, `quietRefresh`).
+- `app.js` bölümleri (işlev adlarıyla): durum `state`, `h()/t()/api()`, `boot`, `setupNav`, `go(section, {silent})` + `setContentFor(seq, …)` (eski render koruması), `renderOverview`, kota (`meter`, `quotaForm`, `renderQuotaCard`), `renderProviders` (+ `providerCard`: kutuya yazılmış anahtar `saveTypedKey` ile Test/Etkin/Kaydet'ten ÖNCE kaydedilir — sınama kayıtlı anahtarı kullanır; model kontrolü kartı `paintCheck/pollCheck`), `renderRouting` (taslak: `routeDraft`, `persistRoutes/saveRoutes/discardRoutes`; sürükleme `startDrag`; `sortRoute`; toplu seçim; istemle doldurma `promptBox`; model ağacı; gelişmiş kural tablosu), `renderRequests/openRequest`, `renderLimits`, `renderSharing`, `renderFreebies`, `renderPlayground`, `renderThemes`, `renderSettings`, `openModal`, `connectEvents` (tek EventSource, `quietRefresh`).
 
 ### Arayüz 3.0: Basit | Gelişmiş kip (`ui/basic.js`)
 - **Yükleme:** `index.html` `basic.js`'i `app.js`'ten ÖNCE yükler (yalnız işlev bildirimleri + kendi durumu `B`; app.js globallerine çalışma anında erişir). Yeni statik dosya = `admin.go`'da `s.asset(...)` rotası + `index.html` etiketi (CSP `script-src 'self'`, satır içi betik yok). Ortak stiller `overview.css` sonunda ("3.0" bloğu): `.b-seg` (iki/üç bölmeli seçici), `.b-switch` (gerçek `<input type=checkbox role=switch>` + `.b-track`), `.b-*` pano sınıfları.
