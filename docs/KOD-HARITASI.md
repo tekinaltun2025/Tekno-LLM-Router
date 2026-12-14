@@ -1,11 +1,11 @@
 # Tekno LLM Router — Kod Haritası ve Devam Rehberi
 
-Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazıldı. Son tam inceleme: **2026-12-09** (sürüm 4.1.1). Satır numaraları zamanla kayar; **işlev/dosya adlarına** güvenin, satırı `grep -n` ile bulun.
+Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazıldı. Son tam inceleme: **2026-12-09** (sürüm 4.1.2). Satır numaraları zamanla kayar; **işlev/dosya adlarına** güvenin, satırı `grep -n` ile bulun.
 
 ## 1. Bir bakışta
 
 - Go (modül `github.com/tekinaltun/llm-router`), tek ikili `llm-router`; yönetim arayüzü `internal/admin/ui/` altında gömülü (`go:embed`), vanilla JS (`h()` DOM kurucusu, CSP `script-src 'self'`).
-- Yardımcı ikililer: `cmd/claude-bridge` (yerel `claude -p` abonelik köprüsü, OpenAI uyumlu, 127.0.0.1:8791), `cmd/llm-router-connect` (istemci eşleştirme/imzalı köprü).
+- Yardımcı ikililer: `cmd/claude-bridge` (yerel `claude -p` abonelik köprüsü, OpenAI uyumlu, 127.0.0.1:8791), `cmd/llm-router-connect` (istemci eşleştirme/imzalı köprü), `cmd/llm-router-launch` (yalnız Windows, `-H windowsgui`: pencere açmadan sunucuyu başlatır; paketlerde `Tekno LLM Router.exe` ya da cli'de `llm-router-launch.exe`; `--no-browser`; yönetim adresi 127.0.0.1:8788 sabit, günlük `data\llm-router.log` yalnız stderr — stdout/ilk parola atılır; cmd GUI exe'yi beklemez, `.bat` içinde `start /wait` şart).
 - Depolama: yapılandırma `config.json` (JSON), SQLite `router.db` (WAL, tek bağlantı), şifreleme anahtarı `master.key` (sağlayıcı sırları AES-GCM).
 - Portlar: API 8787, yönetim 8788 (yalnız loopback), claude-bridge 8791.
 - Sürüm dosyası `VERSION`, değişiklikler `CHANGELOG.md`.

@@ -436,10 +436,11 @@ Section "-Main" SecMain
   ; Baslat menusu
   CreateDirectory "$SMPROGRAMS\${SM_FOLDER}"
   SetOutPath "$INSTDIR"
+  ; cli: metin arayuzu (.bat, konsol gorunur). Tarayicili turler: pencere acmayan baslatici exe.
   ${If} $Edition == "cli"
     CreateShortCut "$SMPROGRAMS\${SM_FOLDER}\${APPNAME}.lnk" "$INSTDIR\Tekno LLM Router.bat" "" "$INSTDIR\icon.ico" 0 SW_SHOWNORMAL
   ${Else}
-    CreateShortCut "$SMPROGRAMS\${SM_FOLDER}\${APPNAME}.lnk" "$INSTDIR\Tekno LLM Router.bat" "" "$INSTDIR\icon.ico" 0 SW_SHOWMINIMIZED
+    CreateShortCut "$SMPROGRAMS\${SM_FOLDER}\${APPNAME}.lnk" "$INSTDIR\Tekno LLM Router.exe" "" "$INSTDIR\icon.ico" 0 SW_SHOWNORMAL
   ${EndIf}
   ${If} $Edition == "desktop-cli"
     CreateShortCut "$SMPROGRAMS\${SM_FOLDER}\${APPNAME} Terminal.lnk" "$INSTDIR\Tekno LLM Router Terminal.bat" "" "$INSTDIR\icon.ico" 0 SW_SHOWNORMAL
@@ -623,13 +624,13 @@ Function FinishShow
   ${EndIf}
 FunctionEnd
 
-; Ana baslatici: desktop* = "Tekno LLM Router.bat" (tarayici), cli = metin arayuzu.
+; Ana baslatici: desktop* = "Tekno LLM Router.exe" (pencere acmaz, tarayici), cli = metin arayuzu (.bat).
 Function LaunchRouter
   SetOutPath "$INSTDIR"
   ${If} $Edition == "cli"
     ExecShell "open" "$INSTDIR\Tekno LLM Router.bat" "" SW_SHOWNORMAL
   ${Else}
-    ExecShell "open" "$INSTDIR\Tekno LLM Router.bat" "" SW_SHOWMINNOACTIVE
+    ExecShell "open" "$INSTDIR\Tekno LLM Router.exe" "" SW_SHOWNORMAL
   ${EndIf}
 FunctionEnd
 

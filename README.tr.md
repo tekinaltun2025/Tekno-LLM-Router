@@ -4,7 +4,7 @@
 > yönetim ekranı, adlandırılmış yönlendirme grupları, gerçek maliyet takibi ve
 > katı limit denetimi.
 
-**English documentation: [README.md](README.md)** · **Sürüm: `4.1.1`**
+**English documentation: [README.md](README.md)** · **Sürüm: `4.1.2`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -172,13 +172,12 @@ Paket türü dosya adında yazar: `tekno-llm-router-<v>-<paket>-<os>-<arch>.zip`
 1. [Releases](https://github.com/tekinaltun2025/Tekno-LLM-Router/releases)
    sayfasından `tekno-llm-router-<v>-<paket>-windows-amd64.zip` indirin.
 2. Herhangi bir klasöre çıkarın.
-3. `TeknoLLMRouter\Tekno LLM Router.bat` dosyasına çift tıklayın.
-4. **Masaüstü / Masaüstü + CLI:** tarayıcı `http://127.0.0.1:8788` adresinde açılır.
-   **CLI:** metin arayüzü aynı pencerede açılır (tarayıcı açılmaz).
-5. **Yönetim parolası sunucunun konsol penceresinde bir kez yazılır — kopyalayın.**
+3. **Masaüstü / Masaüstü + CLI:** `TeknoLLMRouter\Tekno LLM Router.exe` dosyasına çift tıklayın. Hiçbir pencere açılmaz: yönlendirici arka planda başlar (günlük: `data\llm-router.log`), tarayıcı `http://127.0.0.1:8788` adresinde açılır.
+   **CLI:** `TeknoLLMRouter\Tekno LLM Router.bat` dosyasına çift tıklayın; metin arayüzü aynı pencerede açılır (tarayıcı açılmaz).
+4. **Arka planda çalışırken yönetim parolası görünmez.** Yeni parola için `Yonetim parolasini sifirla.bat` dosyasına çift tıklayın (Masaüstü / Masaüstü + CLI); parola bir kez gösterilir, kopyalayın.
    (CLI aynı makinede parola istemez; bkz. [Komut satırı](#komut-satırı-ve-metin-arayüzü).)
 
-Masaüstü + CLI paketinde ayrıca `Tekno LLM Router Terminal.bat` vardır: gerekirse sunucuyu başlatır ve metin arayüzünü açar.
+Masaüstü + CLI paketinde ayrıca `Tekno LLM Router Terminal.bat` vardır: gerekirse sunucuyu arka planda başlatır ve metin arayüzünü açar.
 
 `Durdur.bat` ile kapatılır.
 
@@ -208,7 +207,7 @@ llm-router
 ### İlk çalıştırma çıktısı
 
 ```
-Tekno LLM Router 4.1.1
+Tekno LLM Router 4.1.2
   Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788

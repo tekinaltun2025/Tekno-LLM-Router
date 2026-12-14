@@ -5,7 +5,8 @@ Bu paket tasinabilir (portable) bir uygulamadir. Tarayici arayuzu ve
 terminal (CLI/TUI) arayuzu birlikte gelir; ikisi de ayni yonlendiriciyi yonetir.
 
 Tarayicidan yonetim
-  - Windows     : "Tekno LLM Router.bat" dosyasina cift tiklayin
+  - Windows     : "Tekno LLM Router.exe" dosyasina cift tiklayin (pencere acmaz,
+                  yonlendirici arka planda calisir; gunluk: data\llm-router.log)
   - Linux/macOS : "Tekno LLM Router.sh" dosyasini calistirin
                   veya: ./install.sh
   Ardindan tarayici acilir:  http://127.0.0.1:8788
@@ -21,7 +22,9 @@ Terminalden yonetim
   Ayni bilgisayarda CLI parola SORMAZ (sunucu veri klasorune bir yerel jeton
   yazar). Baska bir adrese baglanirken (--url) yonetim parolasi gerekir.
 
-Ilk acilista YONETIM PAROLASI bir kez gosterilir (tarayici girisi icin).
+Ilk acilista YONETIM PAROLASI bir kez gosterilir (tarayici girisi icin). (Windows'ta
+yonlendirici arka planda calistigi icin gorunmez: asagidaki sifirlama kisayoluyla
+yeni parola alin.)
 Parolayi hemen kaydedin. Kaybederseniz:
   - Windows     : "Yonetim parolasini sifirla.bat" dosyasina cift tiklayin
   - Linux/macOS : "Tekno LLM Router - Parola sifirla.sh" dosyasini calistirin

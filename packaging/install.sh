@@ -8,7 +8,7 @@ ARCH=$(uname -m)
 case "$OS" in
   Linux) ;;
   Darwin) ;;
-  *) echo "Bu kurulum Linux/macOS içindir. Windows'ta 'Tekno LLM Router.bat' kullanın." >&2; exit 1 ;;
+  *) echo "Bu kurulum Linux/macOS içindir. Windows'ta 'Tekno LLM Router.exe' (CLI paketinde '.bat') kullanın." >&2; exit 1 ;;
 esac
 case "$ARCH" in
   x86_64|amd64) ;;

@@ -4,7 +4,7 @@
 > admin screen, named route groups, real cost tracking and strict limit
 > enforcement.
 
-**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `4.1.1`**
+**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `4.1.2`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -173,13 +173,12 @@ The edition is part of the package name: `tekno-llm-router-<v>-<edition>-<os>-<a
 1. Download `tekno-llm-router-<v>-<edition>-windows-amd64.zip` from
    [Releases](https://github.com/tekinaltun2025/Tekno-LLM-Router/releases).
 2. Unzip anywhere.
-3. Double-click `TeknoLLMRouter\Tekno LLM Router.bat`.
-4. **Desktop / Desktop + CLI:** your browser opens `http://127.0.0.1:8788`.
-   **CLI:** the text interface opens in the same window (no browser).
-5. **The admin password is printed once in the server's console window — copy it.**
+3. **Desktop / Desktop + CLI:** double-click `TeknoLLMRouter\Tekno LLM Router.exe`. No window opens: the router starts in the background (log: `data\llm-router.log`) and your browser opens `http://127.0.0.1:8788`.
+   **CLI:** double-click `TeknoLLMRouter\Tekno LLM Router.bat`; the text interface opens in the same window (no browser).
+4. **The admin password is not shown while the router runs in the background.** Double-click `Yonetim parolasini sifirla.bat` (Desktop / Desktop + CLI) to get a new one — it is shown once, copy it.
    (The CLI needs no password on the same machine; see [Command line](#command-line-and-text-interface).)
 
-Desktop + CLI also contains `Tekno LLM Router Terminal.bat`, which opens the text interface (starting the server first if needed).
+Desktop + CLI also contains `Tekno LLM Router Terminal.bat`, which opens the text interface (starting the server in the background first if needed).
 
 Stop with `Durdur.bat`.
 
@@ -209,7 +208,7 @@ llm-router
 ### First run output
 
 ```
-Tekno LLM Router 4.1.1
+Tekno LLM Router 4.1.2
   Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788

@@ -4,23 +4,25 @@ Tekno LLM Router (Masaustu + CLI) - Windows
 Kurulum gerekmez.
 
 Tarayicidan yonetim:
-  "Tekno LLM Router.bat" dosyasina cift tiklayin.
-  Tarayici 2 saniye icinde acilir: http://127.0.0.1:8788
+  "Tekno LLM Router.exe" dosyasina cift tiklayin.
+  Hicbir pencere acilmaz: yonlendirici arka planda baslar, tarayici acilir:
+  http://127.0.0.1:8788
 
 Terminalden yonetim:
   "Tekno LLM Router Terminal.bat" dosyasina cift tiklayin.
-  Sunucu calismiyorsa baslatilir, ardindan ayni pencerede tam ekran metin
-  arayuzu acilir. Bu bilgisayarda parola sorulmaz.
+  Sunucu calismiyorsa arka planda (pencere acmadan) baslatilir, ardindan ayni
+  pencerede tam ekran metin arayuzu acilir. Bu bilgisayarda parola sorulmaz.
   Sunucu calisirken baska bir komut penceresinden de kullanabilirsiniz:
     llm-router.exe tui
     llm-router.exe status
     llm-router.exe help
 
-Ilk calistirmada yonetim parolasi (tarayici girisi icin) bir kez gosterilir.
-Parolayi kaydedin. Kaybederseniz: "Yonetim parolasini sifirla.bat" dosyasina cift
-tiklayin (ya da: llm-router.exe --reset-admin). Yonlendirici calisirken de olur.
+Yonetim parolasi (tarayici girisi icin) arka planda calisirken gorunmez. Almak ya da
+yenisini uretmek icin "Yonetim parolasini sifirla.bat" dosyasina cift tiklayin
+(ya da: llm-router.exe --reset-admin); yeni parola bir kez gosterilir, kaydedin.
+Yonlendirici calisirken de olur.
 
-Durdurmak icin "Durdur.bat".
+Durdurmak icin "Durdur.bat". Sunucu gunlugu: data\llm-router.log
 Yapilandirma: %USERPROFILE%\.config\llm-router\config.json
 Veri:         %USERPROFILE%\.local\share\llm-router\
 

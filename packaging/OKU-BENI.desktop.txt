@@ -1,17 +1,19 @@
 Tekno LLM Router (Masaustu) - Windows
 =====================================
 
-Kurulum gerekmez. "Tekno LLM Router.bat" dosyasina cift tiklayin.
-Tarayici 2 saniye icinde acilir: http://127.0.0.1:8788
+Kurulum gerekmez. "Tekno LLM Router.exe" dosyasina cift tiklayin.
+Hicbir pencere acilmaz: yonlendirici arka planda baslar, tarayici acilir:
+http://127.0.0.1:8788
 
 Bu pakette komut satiri / terminal arayuzu yoktur. Terminalden yonetmek
 isterseniz "CLI" ya da "Masaustu + CLI" paketini indirin.
 
-Ilk calistirmada yonetim parolasi bir kez gosterilir.
-Parolayi kaydedin. Kaybederseniz: "Yonetim parolasini sifirla.bat" dosyasina cift
-tiklayin (ya da: llm-router.exe --reset-admin). Yonlendirici calisirken de olur.
+Yonetim parolasi arka planda calisirken gorunmez. Parolayi almak ya da
+kaybettiyseniz yenisini uretmek icin "Yonetim parolasini sifirla.bat" dosyasina
+cift tiklayin (ya da: llm-router.exe --reset-admin); yeni parola bir kez gosterilir,
+kaydedin. Yonlendirici calisirken de olur.
 
-Durdurmak icin "Durdur.bat".
+Durdurmak icin "Durdur.bat". Sunucu gunlugu: data\llm-router.log
 Yapilandirma: %USERPROFILE%\.config\llm-router\config.json
 Veri:         %USERPROFILE%\.local\share\llm-router\
 

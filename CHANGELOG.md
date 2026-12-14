@@ -1,5 +1,9 @@
 # Değişiklik Günlüğü
 
+## 4.1.2 — 2026-12-14
+
+- **Windows: pencere açmadan arka planda çalışma.** Tarayıcılı paket türlerinde (`desktop`, `desktop-cli`) `Tekno LLM Router.bat` yerine `Tekno LLM Router.exe` gelir: sunucuyu görünür ya da simge durumunda bir konsol açmadan başlatır ve tarayıcıyı açar (yeni `cmd/llm-router-launch`, pencere alt sistemli). Başlat menüsü kısayolu ve kurulum sonu "başlat" seçeneği bunu kullanır. Metin arayüzü `.bat`'ları (`cli`, `desktop-cli`) sunucuyu artık aynı başlatıcıyla gizli başlatır; metin arayüzü konsolu görünür kalır. Sunucu günlüğü `data\llm-router.log` dosyasına yazılır (stderr; 5 MB üstünde sıfırlanır). **Dikkat:** ilk yönetim parolası stdout'a basıldığı için gizli çalışırken görünmez ve diske de yazılmaz; yeni parola için `Yonetim parolasini sifirla.bat` / Başlat menüsündeki sıfırlama kısayolu kullanılır. Yönetim adresi başlatıcıda 127.0.0.1:8788 olarak sabit (eski `.bat` ile aynı).
+
 ## 4.1.1 — 2026-12-12
 
 - **Düzeltme — sağlayıcı anahtarı sınamadan önce kaydedilir:** Gelişmiş kipte sağlayıcı kartında anahtar kutuya yazılıp "Anahtarı kaydet"e basılmadan "Bağlantıyı test et", "Etkin" ya da "Kaydet"e basılınca sınama anahtarsız gidiyordu; anahtar isteyen sunucular (örneğin ağdaki başka bir makinede çalışan Magnitude: `http://<adres>:10100/inference/v1`) 401 döndürüyor, sağlayıcı eklenemiyordu. Artık üç düğme de kutudaki anahtarı önce kaydeder, sonra sınar; kutu yalnız işlem başarıyla bitince boşalır.
