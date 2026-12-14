@@ -375,14 +375,48 @@ func joinContentText(parts []core.Content) string {
 	return sb.String()
 }
 
+// MediaKind, içerik parçasının türünden gereken girdi yeteneğini döndürür
+// (audio, video, pdf); görsel, metin ve bilinmeyen türler için "".
+func MediaKind(contentType string) string {
+	switch contentType {
+	case "audio", "input_audio":
+		return core.CapAudio
+	case "video", "video_url", "input_video":
+		return core.CapVideo
+	case "document", "file", "input_file":
+		return core.CapPDF
+	}
+	return ""
+}
+
+// geminiMediaType, Gemini inlineData/fileData MIME türünden içerik türünü
+// seçer: audio/*, video/*, application/pdf ayrı; geri kalanı (boş dahil) görsel.
+func geminiMediaType(mime string) string {
+	m := strings.ToLower(mime)
+	switch {
+	case strings.HasPrefix(m, "audio/"):
+		return "audio"
+	case strings.HasPrefix(m, "video/"):
+		return "video"
+	case m == "application/pdf":
+		return "document"
+	}
+	return "image"
+}
+
 func deriveNeeds(r *core.ChatRequest) {
 	if r.ToolCount > 0 {
 		r.Needs = append(r.Needs, core.CapTools)
 	}
+	seen := map[string]bool{}
 	for _, m := range r.Messages {
 		for _, c := range m.Content {
 			if c.Type == "image" {
 				r.ImageCount++
+			}
+			if k := MediaKind(c.Type); k != "" && !seen[k] {
+				seen[k] = true
+				r.Needs = append(r.Needs, k)
 			}
 		}
 	}
@@ -599,9 +633,9 @@ func parseGemini(raw []byte, h map[string]string) (*core.ChatRequest, error) {
 			case p.Text != "":
 				m.Content = append(m.Content, core.Content{Type: "text", Text: p.Text})
 			case p.InlineData != nil:
-				m.Content = append(m.Content, core.Content{Type: "image", MediaType: p.InlineData.MimeType, ImageB64: p.InlineData.Data})
+				m.Content = append(m.Content, core.Content{Type: geminiMediaType(p.InlineData.MimeType), MediaType: p.InlineData.MimeType, ImageB64: p.InlineData.Data})
 			case p.FileData != nil:
-				m.Content = append(m.Content, core.Content{Type: "image", MediaType: p.FileData.MimeType, ImageURL: p.FileData.FileURI})
+				m.Content = append(m.Content, core.Content{Type: geminiMediaType(p.FileData.MimeType), MediaType: p.FileData.MimeType, ImageURL: p.FileData.FileURI})
 			case p.FunctionCall != nil:
 				callSeq++
 				id := fmt.Sprintf("call_%s_%d", p.FunctionCall.Name, callSeq)

@@ -1,5 +1,14 @@
 # Değişiklik Günlüğü
 
+## 4.2.0 — 2026-12-14
+
+- **Ses, video ve PDF yetenekleri:** modellere `audio`, `video` ve `pdf` yetenekleri eklendi (görsel için `vision` zaten vardı). Router bu parçaları OpenAI (`input_audio`, `video_url`, `file`), Anthropic (`document`), Responses (`input_file`) ve Gemini (`inlineData`/`fileData`, MIME türüne göre) isteklerinde tanır; Gemini ses ve videosu artık "görsel" sayılmaz. Bu parçaları içeren istek yalnız ilgili yeteneği olan modellere gider; uygun model yoksa `503 no_route` döner ve elenme nedeni mesajda yazar (`yetenek uyumsuz (audio gerekli)`). Elle seçilen modelde de neden görünür.
+- **Düşen parça uyarısı:** istek ile sağlayıcı farklı biçimdeyse ses, video ve PDF çeviride taşınamaz ve gövdeden çıkar; bu artık sessiz değil, yanıt başlığındaki uyarıda (`X-LLM-Warning-B64`) yazar. Aynı biçimde parçalar olduğu gibi geçer.
+- **Keşfedilen modellere görsel yeteneği:** sağlayıcıdan keşfedilen modeller yalnız metin ve araç yeteneği alıyordu; yerel bir görsel model (ör. Qwen-VL) görselli istekte "yetenek uyumsuz" diye eleniyordu. Yetenekler artık model adından tahmin edilir (`vl`, `vision`, `llava`, `pixtral`, `omni`, `gemini`, `claude`, `gpt-4o/5/6`...); konuşma üreten (TTS) modeller ses girdisi sayılmaz, Claude Code köprüsü modellerine hiçbir şey eklenmez.
+- **Yapılandırma sürümü 2:** açılışta eski (sürüm 1) yapılandırmadaki tüm modellere tahmini yetenekler bir kez eklenir ve kalıcılaşır; sonradan elle kaldırılan yetenek geri gelmez. Yeni varsayılan katalogda Gemini modelleri ses, video ve PDF; Claude ve GPT modelleri PDF yeteneği taşır.
+- **Arayüz:** Yönlendirme tablosu → "Gelişmiş: eski 5×3 tablo ve model bilgileri" bölümündeki model tablosuna düzenlenebilir **Yetenekler** sütunu eklendi (virgülle: `text, tools, thinking, caching, vision, audio, video, pdf`). Tahmin yanlışsa buradan düzeltilir.
+- **Sınırlar:** gerçek sağlayıcılara ses, video ya da PDF gönderilerek denenmedi; ad tahmini bir sezgidir. İstek ve sağlayıcı biçimi farklıysa ses, video ve PDF yine düşer (yalnız uyarı çıkar).
+
 ## 4.1.2 — 2026-12-14
 
 - **Windows: pencere açmadan arka planda çalışma.** Tarayıcılı paket türlerinde (`desktop`, `desktop-cli`) `Tekno LLM Router.bat` yerine `Tekno LLM Router.exe` gelir: sunucuyu görünür ya da simge durumunda bir konsol açmadan başlatır ve tarayıcıyı açar (yeni `cmd/llm-router-launch`, pencere alt sistemli). Başlat menüsü kısayolu ve kurulum sonu "başlat" seçeneği bunu kullanır. Metin arayüzü `.bat`'ları (`cli`, `desktop-cli`) sunucuyu artık aynı başlatıcıyla gizli başlatır; metin arayüzü konsolu görünür kalır. Sunucu günlüğü `data\llm-router.log` dosyasına yazılır (stderr; 5 MB üstünde sıfırlanır). **Dikkat:** ilk yönetim parolası stdout'a basıldığı için gizli çalışırken görünmez ve diske de yazılmaz; yeni parola için `Yonetim parolasini sifirla.bat` / Başlat menüsündeki sıfırlama kısayolu kullanılır. Yönetim adresi başlatıcıda 127.0.0.1:8788 olarak sabit (eski `.bat` ile aynı).

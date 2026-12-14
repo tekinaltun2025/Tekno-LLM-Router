@@ -418,6 +418,7 @@ func (s *Server) discoverModels(ctx context.Context, p config.Provider) (discove
 				p.Kind == "dashscope" || p.Kind == "openrouter" {
 				caps = append(caps, core.CapTools, core.CapThinking, core.CapCaching)
 			}
+			caps = config.UnionCaps(caps, config.InferMediaCaps(dm.ID+" "+name)...)
 			c.Models = append(c.Models, core.Model{
 				ID: c.UniqueModelID(p.ID, dm.ID), ProviderID: p.ID, UpstreamID: dm.ID,
 				DisplayName: name, ContextWindow: ctxWindow, MaxOutput: maxOut,
