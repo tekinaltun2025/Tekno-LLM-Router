@@ -14,7 +14,7 @@ import (
 	"github.com/tekinaltun/llm-router/internal/core"
 )
 
-const Version = 1
+const Version = 2 // 2: modellere ses/video/pdf yetenekleri tahmini eklendi
 
 // Official source URLs. Every seeded price row carries the URL and the date it
 // was checked. Prices are never taken from memory: see docs/PRICES.md.
@@ -425,6 +425,7 @@ func defaultModels() []core.Model {
 	}
 	// Haiku 5.5 long-context tier: 0.5 / 2.5 / 0.625 / 0.05 above 100k tokens.
 	for i := range m {
+		m[i].Capabilities = UnionCaps(m[i].Capabilities, inferModelCaps(m[i])...)
 		if m[i].ID == "anthropic/claude-haiku-5-5" {
 			m[i].Price.Tiers = []core.PriceTier{{
 				UpTo: 100_000, InputPerMTok: 0.10, OutputPerMTok: 0.50,
@@ -550,6 +551,7 @@ func (c *Config) Save(path string) error {
 }
 
 func (c *Config) Normalize() {
+	needMediaCaps := c.Version < 2
 	if c.Version == 0 {
 		c.Version = Version
 	}
@@ -627,6 +629,11 @@ func (c *Config) Normalize() {
 	c.migrateLocalProvider()
 	c.ensureClaudeCode()
 	c.ensureToolCaps()
+	if needMediaCaps {
+		c.ensureMediaCaps()
+		c.Version = Version
+		c.classified = true
+	}
 	c.NormalizeModelIDs()
 	c.pruneDanglingRouteModels()
 	for i := range c.Quotas {

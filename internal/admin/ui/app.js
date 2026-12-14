@@ -1838,10 +1838,11 @@ async function renderRouting() {
     const src = h("input", { value: m.source_url || "", style: "min-width:260px" });
     const ver = h("input", { value: m.verified_at || "", style: "width:110px" });
     const en = h("input", { type: "checkbox", checked: m.enabled });
-    [src, ver, en].forEach((x) => { x.dataset.model = m.id; });
-    src.dataset.f = "src"; ver.dataset.f = "ver"; en.dataset.f = "en";
+    const caps = h("input", { value: (m.capabilities || []).join(", "), style: "min-width:220px" });
+    [src, ver, en, caps].forEach((x) => { x.dataset.model = m.id; });
+    src.dataset.f = "src"; ver.dataset.f = "ver"; en.dataset.f = "en"; caps.dataset.f = "caps";
     return h("tr", {}, h("td", { class: "mono", text: m.id }), h("td", { text: m.quality }),
-      h("td", { text: m.context_window }), h("td", {}, src), h("td", {}, ver),
+      h("td", { text: m.context_window }), h("td", {}, caps), h("td", {}, src), h("td", {}, ver),
       h("td", {}, m.stale ? tag(t("stale"), "warn") : tag("OK", "ok")), h("td", {}, en));
   });
   const saveModels = h("button", { text: t("save_models"), onclick: async () => {
@@ -1850,6 +1851,7 @@ async function renderRouting() {
       m.source_url = get("src").value.trim();
       m.verified_at = get("ver").value.trim();
       m.enabled = get("en").checked;
+      m.capabilities = get("caps").value.toLowerCase().split(/[\s,]+/).filter(Boolean);
       return m;
     });
     try { await api("/admin/api/models", "PUT", { models: next }); toast(t("ok"), "ok"); await renderRouting(); }
@@ -1874,7 +1876,7 @@ async function renderRouting() {
       h("div", { class: "row between" }, h("h3", { text: t("nav_providers") + " / " + t("model") }), saveModels),
       h("p", { class: "hint", text: t("models_note") }),
       h("div", { class: "table-wrap", style: "margin-top:10px" },
-        h("table", {}, h("thead", {}, h("tr", {}, [t("model"), t("quality"), t("context"), t("source"), t("verified_at"), t("stale"), t("enabled")].map((x) => h("th", { text: x })))),
+        h("table", {}, h("thead", {}, h("tr", {}, [t("model"), t("quality"), t("context"), t("capabilities"), t("source"), t("verified_at"), t("stale"), t("enabled")].map((x) => h("th", { text: x })))),
           h("tbody", {}, mrows)))));
 
   setContentFor(__seq, 

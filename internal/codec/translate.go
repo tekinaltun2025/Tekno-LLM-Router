@@ -154,6 +154,28 @@ func skipValue(b []byte, i int) int {
 // When formats match, the original body is returned with only the model name
 // replaced. Unsupported parameters produce warnings, never silent drops.
 func ToUpstream(r *core.ChatRequest, upstreamFormat, upstreamModel string) ([]byte, []string, error) {
+	out, warns, err := toUpstream(r, upstreamFormat, upstreamModel)
+	if err == nil && r.Format != upstreamFormat {
+		warns = append(warns, droppedMediaWarnings(r, upstreamFormat)...)
+	}
+	return out, warns, err
+}
+
+// droppedMediaWarnings: biçimler arası çeviri ses, video ve belge (PDF)
+// parçalarını taşımaz; bu parçalar gövdeden çıkar. Sessiz kalmak yerine
+// her tür için bir uyarı üretir.
+func droppedMediaWarnings(r *core.ChatRequest, upstreamFormat string) []string {
+	var out []string
+	for _, n := range r.Needs {
+		switch n {
+		case core.CapAudio, core.CapVideo, core.CapPDF:
+			out = append(out, fmt.Sprintf("%s content was dropped: the %s to %s translation cannot carry it; send it in the provider's native format", n, r.Format, upstreamFormat))
+		}
+	}
+	return out
+}
+
+func toUpstream(r *core.ChatRequest, upstreamFormat, upstreamModel string) ([]byte, []string, error) {
 	if r.Format == upstreamFormat {
 		out, err := RewriteModel(r.Raw, upstreamModel)
 		return out, nil, err

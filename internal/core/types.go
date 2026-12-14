@@ -239,7 +239,14 @@ const (
 	CapCaching  = "caching"
 	CapJSON     = "json"
 	CapLong     = "long_context"
+	// Girdi ortamı yetenekleri: model bu türde içeriği okuyabiliyor.
+	CapAudio = "audio"
+	CapVideo = "video"
+	CapPDF   = "pdf" // belge/PDF girdisi ("document", "file", "input_file" parçaları)
 )
+
+// MediaCaps, görsel dışındaki girdi ortamı yeteneklerinin listesidir.
+var MediaCaps = []string{CapAudio, CapVideo, CapPDF}
 
 // Model is one routable model, including its price row and provenance.
 type Model struct {

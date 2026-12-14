@@ -1,6 +1,6 @@
 # Tekno LLM Router — Kod Haritası ve Devam Rehberi
 
-Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazıldı. Son tam inceleme: **2026-12-09** (sürüm 4.1.2). Satır numaraları zamanla kayar; **işlev/dosya adlarına** güvenin, satırı `grep -n` ile bulun.
+Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazıldı. Son tam inceleme: **2026-12-09** (sürüm 4.2.0). Satır numaraları zamanla kayar; **işlev/dosya adlarına** güvenin, satırı `grep -n` ile bulun.
 
 ## 1. Bir bakışta
 
@@ -22,7 +22,7 @@ Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazı
 
 ### İstek yolu (çekirdek)
 - **internal/proxy** — HTTP giriş yüzeyi. `proxy.go`: `APIHandler` (rotalar), `handle` (parse→plan→önbellek→execute), `plan` (CheckPerson + `Engine.Decide`), `handleGemini`, `models`, `usageMe`. `execute.go`: `execute` (aday döngüsü: ücretsiz kota → Resolve → CheckProvider → Acquire → ToUpstream → Build → Do → durum sınıflama → yedeğe geçiş), `streamSuccess`, `finish` (kayıt, iade, olay), `classifyStatus`, `markFailure` (üstel soğuma), `heartbeatWriter`. `auth.go`: `authenticate` (anahtar→kişi, yasak, hız sınırı, cihaz imzası), `extractKey`. `errors.go`: biçime göre hata yazımı. `pair.go`: cihaz eşleştirme.
-- **internal/codec** — biçim ayrıştırma/dönüştürme. `parse.go` (`Parse`, `parseOpenAI/Anthropic/Responses/Gemini`, `Estimate`, `deriveNeeds`), `translate.go` (`ToUpstream`, `RewriteModel`, `anthropicToOpenAI`, `openAIToAnthropic`, `responsesToOpenAI`, `geminiToOpenAI`, `TranslateResponse`, `AddEmptyReasoningContent`), `sse.go` (`RelayStream`, `relaySame`, `relayOpenAIToAnthropic`, `relayAnthropicToOpenAI`), `usage.go`, `cache.go` (Anthropic önbellek işareti).
+- **internal/codec** — biçim ayrıştırma/dönüştürme. `parse.go` (`Parse`, `parseOpenAI/Anthropic/Responses/Gemini`, `Estimate`, `deriveNeeds`, `MediaKind`, `geminiMediaType`), `translate.go` (`ToUpstream`, `RewriteModel`, `anthropicToOpenAI`, `openAIToAnthropic`, `responsesToOpenAI`, `geminiToOpenAI`, `TranslateResponse`, `AddEmptyReasoningContent`), `sse.go` (`RelayStream`, `relaySame`, `relayOpenAIToAnthropic`, `relayAnthropicToOpenAI`), `usage.go`, `cache.go` (Anthropic önbellek işareti).
 - **internal/router** — model seçimi. `Decide` (özel rota → manuel → oturum pin → kural hücresi + filtre + en ucuz sıralama + yedek zinciri), `decideCustomRoute` (sıralı / random / round_robin), `filterCandidates`, `routeCandidates`, `decideManual`, `detectTask`, `RebindAfterFailover`, `healthOK`, `isLocal`, `capsOK`.
 - **internal/core/types.go** — ortak tipler: `ChatRequest/Message/Content`, `Usage`, `Price` (+`RatesFor`, `ComputeCost`), `Model` (`Quality`, `Speed`, `Enabled`, `AutoDisabled`), `Decision/Candidate`, `RequestRecord`.
 - **internal/provider/provider.go** — sağlayıcı anahtarı/URL çözümü ve upstream isteği. `Secret` (env > anahtarlık > vault), `Resolve`, `Build`, `Client` (SSRF korumalı), `TestConnection(With)`, `DiscoverModels`, **`ProbeModel`** (gerçek soru "7+5?" + yanıt okuma; model kontrolünün sınama adımı), **`Complete`** (yönetim işleri için düz metin çağrısı).
@@ -34,7 +34,7 @@ Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazı
 - **internal/runtime** — dinleyici yaşam döngüsü: `desired` (admin / api-loopback / api-lan / api-tunnel), `Apply` (yeniden yapılandırma + geri alma), `startLocked`.
 - **internal/state** — `App` (Config işaretçisi, `Update`: klonla→doğrula→kaydet→hook→hata olursa geri al), olay veriyolu, `ShareGate`.
 - **internal/store/store.go** — SQLite katmanı (şema, requests/attempts, istatistik, oturumlar, kişiler/davetler/eşleştirmeler, admin oturumları, denetim, rezervasyon, sırlar, sağlık, kota, yanıt önbelleği, kural sürümleri, aday modeller, `Meta` anahtar-değer).
-- **internal/config/config.go** — tipler, `Default`, `Load/Save`, `Normalize` (migrasyon, `NormalizeModelIDs`, `ensureClaudeCode`, `ensureToolCaps`, `migrateLocalProvider`), `Validate`, `Provider.ResolveBase`. `CustomRoute{Name, Models, Mode, Prompt}`.
+- **internal/config/config.go** — tipler, `Default`, `Load/Save`, `Normalize` (migrasyon, `NormalizeModelIDs`, `ensureClaudeCode`, `ensureToolCaps`, `ensureMediaCaps` (Version<2 tek seferlik), `mediacaps.go` (`InferMediaCaps`, `UnionCaps`), `migrateLocalProvider`), `Validate`, `Provider.ResolveBase`. `CustomRoute{Name, Models, Mode, Prompt}`.
 - **internal/connect, devicesig** — istemci eşleştirme/imza (Ed25519), yerel köprü.
 - **internal/freebie** — ücretsiz sağlayıcı keşfi (`Scan`, `Search`, `Add`, resmî katalog).
 

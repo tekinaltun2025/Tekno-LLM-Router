@@ -331,7 +331,7 @@ func (e *Engine) filterCandidates(cfg *config.Config, in Input, p *core.ChatRequ
 			continue
 		}
 		if !capsOK(m, p) {
-			rejected = append(rejected, m.ID+": capability mismatch")
+			rejected = append(rejected, m.ID+": capability mismatch (needs "+missingCap(m, p)+")")
 			continue
 		}
 		if m.ContextWindow > 0 && p.EstTokens+int64(cfg.Routing.OutputReserveTokens) > m.ContextWindow {
@@ -445,7 +445,7 @@ func (e *Engine) routeCandidates(cfg *config.Config, in Input, p *core.ChatReque
 			continue
 		}
 		if !capsOK(m, p) {
-			rejected = append(rejected, m.ID+": yetenek uyumsuz")
+			rejected = append(rejected, m.ID+": yetenek uyumsuz ("+missingCap(m, p)+" gerekli)")
 			continue
 		}
 		if m.ContextWindow > 0 && p.EstTokens+int64(cfg.Routing.OutputReserveTokens) > m.ContextWindow {
@@ -503,7 +503,7 @@ func (e *Engine) decideManual(cfg *config.Config, in Input, p *core.ChatRequest,
 		return nil, fmt.Errorf("manual model %s is globally denied", m.ID)
 	}
 	if !capsOK(m, p) {
-		return nil, fmt.Errorf("manual model %s lacks a required capability", m.ID)
+		return nil, fmt.Errorf("manual model %s lacks a required capability (%s)", m.ID, missingCap(m, p))
 	}
 	if e.isSensitive(in) && !isLocal(prov) {
 		return nil, fmt.Errorf("sensitive request: %s is not local", m.ID)
@@ -653,18 +653,27 @@ func isLocalURL(raw string) bool {
 }
 
 func capsOK(m core.Model, p *core.ChatRequest) bool {
+	return missingCap(m, p) == ""
+}
+
+// missingCap, isteğin gerektirdiği ama modelde olmayan ilk yeteneği döndürür;
+// hepsi varsa "". Elenme mesajlarında nedeni göstermek için kullanılır.
+func missingCap(m core.Model, p *core.ChatRequest) string {
 	if p.ImageCount > 0 && !m.HasCap(core.CapVision) {
-		return false
+		return core.CapVision
 	}
 	if len(p.Tools) > 0 && !m.HasCap(core.CapTools) {
-		return false
+		return core.CapTools
 	}
 	for _, n := range p.Needs {
-		if n == core.CapThinking && !m.HasCap(core.CapThinking) {
-			return false
+		switch n {
+		case core.CapThinking, core.CapAudio, core.CapVideo, core.CapPDF:
+			if !m.HasCap(n) {
+				return n
+			}
 		}
 	}
-	return true
+	return ""
 }
 
 func contains(xs []string, v string) bool {
