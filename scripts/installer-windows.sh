@@ -74,8 +74,11 @@ for ed in $EDITIONS; do
     unzip -q "$z" -d "$x"
     app="$x/$NAME-$VERSION-$ed-windows-$arch/TeknoLLMRouter"
     [ -d "$app" ] || { echo "HATA: $z içinde TeknoLLMRouter/ yok" >&2; exit 1; }
+    # Ana baslatici: tarayicili turlerde pencere acmayan exe, cli'de metin arayuzu .bat + yardimci exe.
+    main1="Tekno LLM Router.exe"; main2=""
+    if [ "$ed" = cli ]; then main1="Tekno LLM Router.bat"; main2="llm-router-launch.exe"; fi
     for f in llm-router.exe llm-router-connect.exe claude-bridge.exe icon.ico EDITION \
-             "Tekno LLM Router.bat" Durdur.bat; do
+             Durdur.bat "$main1" $main2; do
       [ -f "$app/$f" ] || { echo "HATA: $z içinde $f yok" >&2; exit 1; }
     done
     if [ "$(tr -d '[:space:]' < "$app/EDITION")" != "$ed" ]; then

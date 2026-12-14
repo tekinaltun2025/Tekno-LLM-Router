@@ -72,6 +72,11 @@ build() { # <os> <arch> <fmt>
     -o "$out/llm-router-connect$fmt" ./cmd/llm-router-connect
   CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$LDFLAGS" \
     -o "$out/claude-bridge$fmt" ./cmd/claude-bridge
+  # Windows: pencere açmayan (GUI alt sistemli) başlatıcı; .bat yerine çift tıklanır.
+  if [ "$os" = windows ]; then
+    CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -H windowsgui" \
+      -o "$out/llm-router-launch.exe" ./cmd/llm-router-launch
+  fi
 }
 
 echo "==> Derleniyor (windows/linux amd64+arm64, darwin amd64+arm64; sürümler: $EDITIONS)"
@@ -83,19 +88,17 @@ build darwin amd64 ""
 build darwin arm64 ""
 
 # ---------------------------------------------------------------- Windows
-# win_tui_bat: sunucuyu (çalışmıyorsa) başlatıp aynı konsolda TUI açan .bat (yalnız ASCII).
-# Etiket/goto kullanılmaz (LF satır sonlu .bat dosyalarında etiketler sorun çıkarabilir).
-win_tui_bat() { # <dosya>
-  cat > "$1" <<'BAT'
+# win_tui_bat: sunucuyu (çalışmıyorsa) gizli başlatıp aynı konsolda TUI açan .bat (yalnız ASCII).
+# $2 = başlatıcı exe adı. Başlatıcı pencere alt sistemli olduğundan cmd onu beklemez:
+# "start /wait" şart. Etiket/goto kullanılmaz (LF satır sonlu .bat dosyalarında etiketler sorun çıkarabilir).
+win_tui_bat() { # <dosya> <baslatici.exe>
+  { cat <<'BAT'
 @echo off
 title Tekno LLM Router
 cd /d "%~dp0"
-tasklist /FI "IMAGENAME eq llm-router.exe" 2>nul | find /I "llm-router.exe" >nul
-if errorlevel 1 (
-  echo Tekno LLM Router baslatiliyor...
-  start "" /min llm-router.exe
-  timeout /t 3 >nul
-)
+BAT
+    printf 'start "" /wait "%%~dp0%s" --no-browser\n' "$2"
+    cat <<'BAT'
 llm-router.exe tui
 echo.
 echo Metin arayuzu kapandi. Yonlendirici arka planda calismaya devam ediyor.
@@ -104,6 +107,7 @@ echo   Durdurmak icin             : Durdur.bat
 echo.
 pause
 BAT
+  } > "$1"
 }
 
 stage_windows() { # <arch> <edition>
@@ -117,15 +121,8 @@ stage_windows() { # <arch> <edition>
   cp packaging/icons/icon.ico "$app/icon.ico"
   case "$ed" in
     desktop|desktop-cli)
-      cat > "$app/Tekno LLM Router.bat" <<'BAT'
-@echo off
-title Tekno LLM Router
-cd /d "%~dp0"
-echo Tekno LLM Router baslatiliyor...
-start "" /min llm-router.exe
-timeout /t 2 >nul
-start "" http://127.0.0.1:8788
-BAT
+      # Pencere acmaz: sunucuyu gizli baslatir, tarayiciyi acar (gunluk: data\llm-router.log).
+      cp "$BUILD/windows-$arch/llm-router-launch.exe" "$app/Tekno LLM Router.exe"
       # Parola sifirlama: sunucu calisirken de calisir (ayni veritabani; acik oturumlari kapatir).
       cat > "$app/Yonetim parolasini sifirla.bat" <<'BAT'
 @echo off
@@ -140,8 +137,10 @@ BAT
       ;;
   esac
   case "$ed" in
-    cli) win_tui_bat "$app/Tekno LLM Router.bat" ;;
-    desktop-cli) win_tui_bat "$app/Tekno LLM Router Terminal.bat" ;;
+    cli)
+      cp "$BUILD/windows-$arch/llm-router-launch.exe" "$app/llm-router-launch.exe"
+      win_tui_bat "$app/Tekno LLM Router.bat" llm-router-launch.exe ;;
+    desktop-cli) win_tui_bat "$app/Tekno LLM Router Terminal.bat" "Tekno LLM Router.exe" ;;
   esac
   cat > "$app/Durdur.bat" <<'BAT'
 @echo off
