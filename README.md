@@ -4,7 +4,7 @@
 > admin screen, named route groups, real cost tracking and strict limit
 > enforcement.
 
-**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `4.2.0`**
+**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `4.2.1`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -162,7 +162,7 @@ The edition is part of the package name: `tekno-llm-router-<v>-<edition>-<os>-<a
 | Debian / Ubuntu | `tekno-llm-router-<edition>_<v>_<amd64\|arm64>.deb` | one package per edition |
 | Fedora / RHEL / openSUSE | `tekno-llm-router-<edition>-<v>-1.<x86_64\|aarch64>.rpm` | one package per edition |
 
-- **Windows:** installs for the current user only (no admin rights) into `%LOCALAPPDATA%\Programs\TeknoLLMRouter`, with Start Menu shortcuts and an uninstaller (Settings → Apps). The CLI editions add the folder to your user PATH. Silent install: `setup.exe /S /EDITION=desktop|cli|desktop-cli`. Run the installer again to switch editions. The installer is not code-signed: if SmartScreen shows "Windows protected your PC", click **More info → Run anyway**.
+- **Windows:** installs for the current user only (no admin rights) into `%LOCALAPPDATA%\Programs\TeknoLLMRouter`, with Start Menu shortcuts and an uninstaller (Settings → Apps). The CLI editions add the folder to your user PATH. The installer has a **Start in the background when Windows starts** checkbox (on by default; it adds a `Run` entry that starts only the server, with no window or browser) and starts the router right after installing; silent install: `setup.exe /S /EDITION=desktop|cli|desktop-cli`, add `/AUTOSTART=0` to skip the startup entry. Run the installer again to switch editions. The installer is not code-signed: if SmartScreen shows "Windows protected your PC", click **More info → Run anyway**.
 - **macOS:** installs `llm-router` into `/usr/local/bin` and the apps into `/Applications` (asks for your password). The package is not signed: if macOS blocks it, open **System Settings → Privacy & Security** and click **Open Anyway**. Uninstall: `sudo /usr/local/lib/tekno-llm-router/uninstall.sh`.
 - **Linux:** `sudo apt install ./tekno-llm-router-desktop-cli_<v>_amd64.deb` or `sudo dnf install ./tekno-llm-router-desktop-cli-<v>-1.x86_64.rpm`. Installs into `/usr/bin` with menu entries and a systemd user unit that is not enabled (`systemctl --user enable --now llm-router`). Installing another edition replaces the current one (on Fedora use `dnf install --allowerasing`).
 - Uninstalling never deletes your settings and data (`~/.config/llm-router`, `~/.local/share/llm-router`; on Windows under `%USERPROFILE%`).
@@ -208,7 +208,7 @@ llm-router
 ### First run output
 
 ```
-Tekno LLM Router 4.2.0
+Tekno LLM Router 4.2.1
   Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788

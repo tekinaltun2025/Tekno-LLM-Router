@@ -124,6 +124,28 @@ func (r *Registry) Resolve(m core.Model, inboundFormat string) (Target, error) {
 	return Target{Provider: p, Model: m, BaseURL: strings.TrimRight(base, "/"), Format: format, Server: server}, nil
 }
 
+// hasVersionSuffix, adresin son parçası bir sürüm numarasıysa (v1, v3, v4,
+// v1beta) doğru döner. Bu adresler kendi sürümünü taşır (Z.AI /v4, Volcengine
+// /v3); router üstüne ikinci bir /v1 eklememeli.
+func hasVersionSuffix(base string) bool {
+	seg := base[strings.LastIndex(base, "/")+1:]
+	if len(seg) < 2 || seg[0] != 'v' {
+		return false
+	}
+	i := 1
+	for i < len(seg) && seg[i] >= '0' && seg[i] <= '9' {
+		i++
+	}
+	if i == 1 {
+		return false
+	}
+	switch seg[i:] {
+	case "", "beta", "alpha":
+		return true
+	}
+	return false
+}
+
 func (t Target) Endpoint(path string) string {
 	base := t.BaseURL
 	switch path {
@@ -131,8 +153,7 @@ func (t Target) Endpoint(path string) string {
 		if strings.HasSuffix(base, "/chat/completions") {
 			return base
 		}
-		if strings.HasSuffix(base, "/v1") || strings.HasSuffix(base, "/v1beta") ||
-			strings.Contains(base, "/compatible-mode/") || strings.HasSuffix(base, "/openai") {
+		if hasVersionSuffix(base) || strings.Contains(base, "/compatible-mode/") || strings.HasSuffix(base, "/openai") {
 			return base + "/chat/completions"
 		}
 		return base + "/v1/chat/completions"
@@ -145,7 +166,7 @@ func (t Target) Endpoint(path string) string {
 		}
 		return base + "/v1/messages"
 	case "models":
-		if strings.HasSuffix(base, "/v1") || strings.Contains(base, "/compatible-mode/") || strings.HasSuffix(base, "/openai") {
+		if hasVersionSuffix(base) || strings.Contains(base, "/compatible-mode/") || strings.HasSuffix(base, "/openai") {
 			return base + "/models"
 		}
 		return base + "/v1/models"

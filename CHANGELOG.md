@@ -1,5 +1,11 @@
 # Değişiklik Günlüğü
 
+## 4.2.1 — 2026-12-16
+
+- **Sürüm numaralı adresler:** `/v4` (Z.AI), `/v3` (Volcengine) gibi sürümü adreste taşıyan sağlayıcılara router fazladan `/v1` ekliyordu (`…/v4/v1/chat/completions`); bağlantı testi ve istekler bu yüzden "HTTP 401 token expired or incorrect" gibi hatalarla bozuluyordu. Adres `v1`, `v3`, `v4`, `v1beta` gibi bir sürümle bitiyorsa artık ikinci bir `/v1` eklenmez; `/v1` eklenen adresler aynen kaldı. `/v1beta` adresinde model listesi de doğru yola gider.
+- **Windows otomatik başlatma:** kurulumda yeni **Windows açılınca arka planda otomatik başlat** kutusu (varsayılan açık) `HKCU\…\Run` altına pencere ve tarayıcı açmayan bir başlatma kaydı yazar. Kurulum, çalışan router'ı yükseltme için durdurduysa ya da kutu açıksa bitişte sunucuyu hemen başlatır; sessiz kurulumda `/AUTOSTART=0` kaydı kapatır. Kaldırıcı kaydı siler. Önceden yeniden kurulumdan sonra router kendiliğinden açılmıyordu.
+- **Sınırlar:** Windows oturum açılışında başlama gerçek Windows'ta denenmedi (Wine'da kurma, yeniden kurma, kaldırma denendi); gerçek Z.AI'ye anahtarla istek atılmadı, yalnız adres oluşturma test edildi. Kurulum dosyası imzasızdır.
+
 ## 4.2.0 — 2026-12-14
 
 - **Ses, video ve PDF yetenekleri:** modellere `audio`, `video` ve `pdf` yetenekleri eklendi (görsel için `vision` zaten vardı). Router bu parçaları OpenAI (`input_audio`, `video_url`, `file`), Anthropic (`document`), Responses (`input_file`) ve Gemini (`inlineData`/`fileData`, MIME türüne göre) isteklerinde tanır; Gemini ses ve videosu artık "görsel" sayılmaz. Bu parçaları içeren istek yalnız ilgili yeteneği olan modellere gider; uygun model yoksa `503 no_route` döner ve elenme nedeni mesajda yazar (`yetenek uyumsuz (audio gerekli)`). Elle seçilen modelde de neden görünür.

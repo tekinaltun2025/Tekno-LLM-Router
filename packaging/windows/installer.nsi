@@ -42,6 +42,8 @@ SetCompressorDictSize 64
 !define APPNAME "Tekno LLM Router"
 !define SM_FOLDER "Tekno LLM Router"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\TeknoLLMRouter"
+!define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
+!define RUN_VALUE "TeknoLLMRouter"
 !define URL_ABOUT "https://github.com/tekinaltun2025/Tekno-LLM-Router"
 !define SETUP_LOG "$TEMP\TeknoLLMRouter-setup.log"
 
@@ -75,6 +77,9 @@ Var Dialog
 Var RadioDesktop
 Var RadioCli
 Var RadioBoth
+Var ChkAutoStart
+Var AutoStart
+Var WasRunning
 
 ; ---------------------------------------------------------------- Arayuz
 !define MUI_ICON "${ROOTDIR}/packaging/icons/icon.ico"
@@ -206,6 +211,7 @@ Function ${un}StopRouterIfRunning
     ${EndIf}
     stop_go:
     DetailPrint "$(STR_STOPPING)"
+    StrCpy $WasRunning 1
     nsExec::Exec 'taskkill /IM llm-router.exe /F'
     Pop $0
     nsExec::Exec 'taskkill /IM claude-bridge.exe /F'
@@ -479,6 +485,28 @@ Section "-Main" SecMain
   WriteRegStr HKCU "${UNINST_KEY}" "URLInfoAbout" "${URL_ABOUT}"
   WriteRegStr HKCU "${UNINST_KEY}" "Edition" "$Edition"
   WriteRegStr HKCU "${UNINST_KEY}" "InstallerLanguage" "$LANGUAGE"
+
+  ; Windows oturum acilisinda arka planda baslat (pencere ve tarayici acmaz)
+  ${If} $AutoStart == 1
+    ${If} $Edition == "cli"
+      WriteRegStr HKCU "${RUN_KEY}" "${RUN_VALUE}" '"$INSTDIR\llm-router-launch.exe" --no-browser'
+    ${Else}
+      WriteRegStr HKCU "${RUN_KEY}" "${RUN_VALUE}" '"$INSTDIR\Tekno LLM Router.exe" --no-browser'
+    ${EndIf}
+  ${Else}
+    DeleteRegValue HKCU "${RUN_KEY}" "${RUN_VALUE}"
+  ${EndIf}
+
+  ; Kurulum router'i durdurduysa ya da otomatik baslatma aciksa sunucuyu simdi gizli baslat
+  ${If} $AutoStart == 1
+  ${OrIf} $WasRunning == 1
+    SetOutPath "$INSTDIR"
+    ${If} $Edition == "cli"
+      Exec '"$INSTDIR\llm-router-launch.exe" --no-browser'
+    ${Else}
+      Exec '"$INSTDIR\Tekno LLM Router.exe" --no-browser'
+    ${EndIf}
+  ${EndIf}
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
@@ -530,6 +558,17 @@ Function .onInit
       MessageBox MB_OK|MB_ICONSTOP "$(STR_ED_BAD)" /SD IDOK
       SetErrorLevel 2
       Quit
+    ${EndIf}
+  ${EndIf}
+
+  ; Windows ile birlikte baslat: varsayilan acik; /AUTOSTART=0 kapatir, /AUTOSTART=1 acar
+  StrCpy $AutoStart 1
+  StrCpy $WasRunning 0
+  ClearErrors
+  ${GetOptions} $0 "/AUTOSTART=" $1
+  ${IfNot} ${Errors}
+    ${If} $1 == "0"
+      StrCpy $AutoStart 0
     ${EndIf}
   ${EndIf}
 
@@ -591,12 +630,24 @@ Function EditionPageCreate
     ${NSD_Check} $RadioBoth
   ${EndIf}
 
+  ${NSD_CreateCheckbox} 8u 116u 96% 10u "$(STR_ED_AUTOSTART)"
+  Pop $ChkAutoStart
+  ${If} $AutoStart == 1
+    ${NSD_Check} $ChkAutoStart
+  ${EndIf}
+
   nsDialogs::Show
 FunctionEnd
 
 Function EditionPageLeave
   ${NSD_GetState} $RadioDesktop $0
   ${NSD_GetState} $RadioCli $1
+  ${NSD_GetState} $ChkAutoStart $2
+  ${If} $2 == ${BST_CHECKED}
+    StrCpy $AutoStart 1
+  ${Else}
+    StrCpy $AutoStart 0
+  ${EndIf}
   ${If} $0 == ${BST_CHECKED}
     StrCpy $Edition "desktop"
   ${ElseIf} $1 == ${BST_CHECKED}
@@ -697,5 +748,6 @@ Section "Uninstall"
   Push "remove"
   Call un.PathEdit
 
+  DeleteRegValue HKCU "${RUN_KEY}" "${RUN_VALUE}"
   DeleteRegKey HKCU "${UNINST_KEY}"
 SectionEnd
