@@ -21,6 +21,8 @@ LangString STR_ED_BOTH ${LANG_TURKISH} "Masaüstü + CLI (önerilen)"
 LangString STR_ED_BOTH ${LANG_ENGLISH} "Desktop + CLI (recommended)"
 LangString STR_ED_BOTH_D ${LANG_TURKISH} "İkisi birden: tarayıcı arayüzü, komut satırı ve metin arayüzü."
 LangString STR_ED_BOTH_D ${LANG_ENGLISH} "Both: browser interface, command line and text interface."
+LangString STR_ED_AUTOSTART ${LANG_TURKISH} "Windows açılınca arka planda otomatik başlat"
+LangString STR_ED_AUTOSTART ${LANG_ENGLISH} "Start in the background when Windows starts"
 
 ; ---- Hatalar ve uyarılar
 LangString STR_ARCH_ERR ${LANG_TURKISH} "Tekno LLM Router yalnızca 64 bit Windows'ta (x64 veya ARM64) çalışır. 32 bit Windows desteklenmiyor."

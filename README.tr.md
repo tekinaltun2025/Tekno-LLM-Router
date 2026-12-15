@@ -4,7 +4,7 @@
 > yönetim ekranı, adlandırılmış yönlendirme grupları, gerçek maliyet takibi ve
 > katı limit denetimi.
 
-**English documentation: [README.md](README.md)** · **Sürüm: `4.2.0`**
+**English documentation: [README.md](README.md)** · **Sürüm: `4.2.1`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -161,7 +161,7 @@ Paket türü dosya adında yazar: `tekno-llm-router-<v>-<paket>-<os>-<arch>.zip`
 | Debian / Ubuntu | `tekno-llm-router-<paket>_<v>_<amd64\|arm64>.deb` | her paket türü ayrı dosya |
 | Fedora / RHEL / openSUSE | `tekno-llm-router-<paket>-<v>-1.<x86_64\|aarch64>.rpm` | her paket türü ayrı dosya |
 
-- **Windows:** yalnız geçerli kullanıcıya, yönetici izni istemeden `%LOCALAPPDATA%\Programs\TeknoLLMRouter` klasörüne kurar; Başlat menüsü kısayolları ve kaldırıcı ekler (Ayarlar → Uygulamalar). CLI içeren paket türleri klasörü kullanıcı PATH'ine ekler. Sessiz kurulum: `setup.exe /S /EDITION=desktop|cli|desktop-cli`. Paket türünü değiştirmek için kurulumu yeniden çalıştırın. Kurulum dosyası imzasızdır: SmartScreen "Windows bilgisayarınızı korudu" derse **Ek bilgi → Yine de çalıştır**'a basın.
+- **Windows:** yalnız geçerli kullanıcıya, yönetici izni istemeden `%LOCALAPPDATA%\Programs\TeknoLLMRouter` klasörüne kurar; Başlat menüsü kısayolları ve kaldırıcı ekler (Ayarlar → Uygulamalar). CLI içeren paket türleri klasörü kullanıcı PATH'ine ekler. Kurulumda **Windows açılınca arka planda otomatik başlat** kutusu vardır (varsayılan açık; pencere ve tarayıcı açmadan yalnız sunucuyu başlatan bir `Run` kaydı ekler) ve kurulum bitince router hemen başlatılır; sessiz kurulum: `setup.exe /S /EDITION=desktop|cli|desktop-cli`, başlangıç kaydı istemezseniz `/AUTOSTART=0` ekleyin. Paket türünü değiştirmek için kurulumu yeniden çalıştırın. Kurulum dosyası imzasızdır: SmartScreen "Windows bilgisayarınızı korudu" derse **Ek bilgi → Yine de çalıştır**'a basın.
 - **macOS:** `llm-router`'ı `/usr/local/bin` altına, uygulamaları `/Applications` altına kurar (parolanızı sorar). Paket imzasızdır: macOS engellerse **Sistem Ayarları → Gizlilik ve Güvenlik** bölümünde **Yine de Aç**'a basın. Kaldırma: `sudo /usr/local/lib/tekno-llm-router/uninstall.sh`.
 - **Linux:** `sudo apt install ./tekno-llm-router-desktop-cli_<v>_amd64.deb` ya da `sudo dnf install ./tekno-llm-router-desktop-cli-<v>-1.x86_64.rpm`. `/usr/bin` altına kurar; menü girdileri ve etkinleştirilmemiş bir systemd kullanıcı birimi ekler (`systemctl --user enable --now llm-router`). Başka bir paket türünü kurmak mevcut olanın yerini alır (Fedora'da `dnf install --allowerasing` kullanın).
 - Kaldırma ayarlarınızı ve verilerinizi silmez (`~/.config/llm-router`, `~/.local/share/llm-router`; Windows'ta `%USERPROFILE%` altında).
@@ -207,7 +207,7 @@ llm-router
 ### İlk çalıştırma çıktısı
 
 ```
-Tekno LLM Router 4.2.0
+Tekno LLM Router 4.2.1
   Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
