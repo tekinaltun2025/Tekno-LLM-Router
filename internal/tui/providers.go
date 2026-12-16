@@ -79,7 +79,7 @@ func (m Model) providerCounts(id string) (on, total int) {
 
 func (m Model) keySourceText(pv cli.ProviderView) string {
 	switch {
-	case pv.AuthNone():
+	case pv.AuthNone() && !(pv.KeyOptional() && pv.KeyPresent):
 		return m.T("tui_key_none_needed")
 	case !pv.KeyPresent:
 		return m.st.Warn(m.T("key_missing"))
@@ -335,7 +335,7 @@ func (m Model) provKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return actMsg{ok: m.T("provider_enabled", name), reload: true}
 		})
 	case "k":
-		if pv.AuthNone() {
+		if pv.AuthNone() && !pv.KeyOptional() {
 			return m.say("warn", m.T("tui_key_none_needed"))
 		}
 		m.dlg = m.formDialog(m.T("tui_setkey_title", name), m.T("tui_setkey_note"), []string{m.T("tui_key_label")},

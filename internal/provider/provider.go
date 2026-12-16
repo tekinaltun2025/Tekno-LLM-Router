@@ -124,6 +124,13 @@ func (r *Registry) Resolve(m core.Model, inboundFormat string) (Target, error) {
 	return Target{Provider: p, Model: m, BaseURL: strings.TrimRight(base, "/"), Format: format, Server: server}, nil
 }
 
+// optionalBearer: kimlik doğrulaması "none" olan LM Studio sağlayıcısında
+// kullanıcı bir anahtar kaydettiyse o anahtar Bearer olarak gönderilir. Ağdaki
+// Magnitude gibi sunucular başka cihazlardan gelen isteklere anahtar ister.
+func optionalBearer(p config.Provider, key string) bool {
+	return p.AuthStyle == "none" && p.Kind == "lmstudio" && key != ""
+}
+
 // hasVersionSuffix, adresin son parçası bir sürüm numarasıysa (v1, v3, v4,
 // v1beta) doğru döner. Bu adresler kendi sürümünü taşır (Z.AI /v4, Volcengine
 // /v3); router üstüne ikinci bir /v1 eklememeli.
@@ -213,6 +220,9 @@ func (r *Registry) Build(ctx context.Context, t Target, inboundFormat string, bo
 		}
 		req.Header.Set("x-api-key", key)
 	case "none":
+		if optionalBearer(t.Provider, key) {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
 	default:
 		return nil, fmt.Errorf("provider %s has unknown auth style", t.Provider.ID)
 	}
@@ -329,6 +339,8 @@ func (r *Registry) TestConnectionWith(ctx context.Context, p config.Provider) (i
 					req.Header.Set("Authorization", "Bearer "+key)
 				} else if p.AuthStyle == "x-api-key" && key != "" {
 					req.Header.Set("x-api-key", key)
+				} else if optionalBearer(p, key) {
+					req.Header.Set("Authorization", "Bearer "+key)
 				}
 				if p.AuthStyle != "none" && key == "" {
 					err = fmt.Errorf("provider %s has no API key", p.ID)
@@ -402,6 +414,10 @@ func (r *Registry) DiscoverModels(ctx context.Context, providerID string) ([]Dis
 	case "x-api-key":
 		if key != "" {
 			req.Header.Set("x-api-key", key)
+		}
+	case "none":
+		if optionalBearer(p, key) {
+			req.Header.Set("Authorization", "Bearer "+key)
 		}
 	}
 	for k, v := range p.ExtraHeaders {

@@ -1,5 +1,11 @@
 # Değişiklik Günlüğü
 
+## 4.2.2 — 2026-12-16
+
+- **LM Studio kartında isteğe bağlı anahtar:** LM Studio sağlayıcısı anahtarsızdı ve kartta anahtar kutusu yoktu; ağdaki bir Magnitude (başka cihazlardan Bearer anahtarı ister) "HTTP 401 … A Magnitude API key is required from other devices" döndürüyordu ve model eklenemiyordu. Artık yalnız `lmstudio` türündeki kartta isteğe bağlı anahtar kutusu var; kayıtlıysa bağlantı sınaması, model keşfi ve istekler `Authorization: Bearer` gönderir. Claude Code köprüsü gibi diğer anahtarsız sağlayıcılara anahtar gitmez. CLI (`providers` tablosu) ve metin arayüzü (`k` tuşu) aynı davranır.
+- **401/403 hatasında anahtar ipucu:** bağlantı sınaması 401 ya da 403 alırsa hata gönderilen anahtarın uzunluğunu ve son dört karakterini de yazar ("gönderilen anahtar: 33 karakter, sonu …xxxx"). Eksik yapıştırılmış anahtar (ör. Z.AI `kimlik.gizli` anahtarının yalnız kimlik kısmı, çift tıklayarak kopyalayınca olur) hemen anlaşılır. Anahtarın kendisi hiçbir yerde yazılmaz.
+- **Sınırlar:** Magnitude'a gerçek ağ üzerinden bağlanılmadı (sahte sunucuyla denendi); "Etkin olmuyor" şikâyeti ayrı bir ret olarak yeniden üretilemedi, büyük olasılıkla 401 yüzünden hiç model gelmediği içindi. Kurulum dosyaları imzasızdır.
+
 ## 4.2.1 — 2026-12-16
 
 - **Sürüm numaralı adresler:** `/v4` (Z.AI), `/v3` (Volcengine) gibi sürümü adreste taşıyan sağlayıcılara router fazladan `/v1` ekliyordu (`…/v4/v1/chat/completions`); bağlantı testi ve istekler bu yüzden "HTTP 401 token expired or incorrect" gibi hatalarla bozuluyordu. Adres `v1`, `v3`, `v4`, `v1beta` gibi bir sürümle bitiyorsa artık ikinci bir `/v1` eklenmez; `/v1` eklenen adresler aynen kaldı. `/v1beta` adresinde model listesi de doğru yola gider.

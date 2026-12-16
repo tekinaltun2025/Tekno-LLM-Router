@@ -272,11 +272,12 @@ func TestProviderActions(t *testing.T) {
 	if hh.m.prov.focus != 0 {
 		t.Fatal("esc must return to providers")
 	}
-	// anahtar gerekmeyen sağlayıcıda k uyarı verir
+	// LM Studio anahtarsızdır ama isteğe bağlı anahtar kabul eder (ağdaki Magnitude): k pencere açar
 	hh.press("down", "down", "k")
-	if hh.m.dlg != nil {
-		t.Fatal("no key dialog for keyless provider")
+	if hh.m.dlg == nil {
+		t.Fatal("key dialog must open for LM Studio (optional key)")
 	}
+	hh.press("esc")
 	hh.mustContain("anahtar gerekmez")
 }
 

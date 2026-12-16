@@ -153,7 +153,7 @@ func (r *run) providersList(ctx context.Context) error {
 // keyCell, sağlayıcının anahtar durumunu tek hücrede özetler.
 func (r *run) keyCell(p ProviderView) string {
 	switch {
-	case p.AuthNone():
+	case p.AuthNone() && !(p.KeyOptional() && p.KeyPresent):
 		return r.style.Dim("-")
 	case !p.KeyPresent:
 		return r.style.Yellow(r.T("key_missing"))

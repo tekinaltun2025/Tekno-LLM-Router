@@ -4,7 +4,7 @@
 > yönetim ekranı, adlandırılmış yönlendirme grupları, gerçek maliyet takibi ve
 > katı limit denetimi.
 
-**English documentation: [README.md](README.md)** · **Sürüm: `4.2.1`**
+**English documentation: [README.md](README.md)** · **Sürüm: `4.2.2`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -207,7 +207,7 @@ llm-router
 ### İlk çalıştırma çıktısı
 
 ```
-Tekno LLM Router 4.2.1
+Tekno LLM Router 4.2.2
   Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
@@ -795,7 +795,9 @@ sıranızı) kullanır. Tam kontrol için adlandırılmış grup kullanın.
 ulaşabiliyorsa (`network` modu + anahtar).
 
 **LM Studio ile çevrimdışı çalışır mı?** Evet — LM Studio `127.0.0.1:1234`
-adresinde normal bir sağlayıcıdır.
+adresinde normal bir sağlayıcıdır. Anahtar gerekmez; ama LM Studio kartı, başka
+bir cihazdaki Magnitude gibi anahtar isteyen bir sunucuya bağlanıyorsanız isteğe
+bağlı bir anahtar kutusu sunar (kayıtlıysa Bearer olarak gönderilir).
 
 **Yeni makineye nasıl taşırım?** Paketi kurun, eski makinede **Ayarlar → Dışa
 aktar**, yenisinde **İçe aktar**.
