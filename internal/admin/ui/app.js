@@ -61,6 +61,8 @@ function when(v) { if (!v) return "—"; const d = new Date(v); if (isNaN(d)) re
 function dur(v) { return v ? (v >= 1000 ? (v / 1000).toFixed(1) + "s" : Math.round(v) + "ms") : "—"; }
 function safeURL(u) { try { const x = new URL(u); return (x.protocol === "https:" || x.protocol === "http:") ? u : "#"; } catch (_) { return "#"; } }
 function tag(text, cls) { return h("span", { class: "tag " + (cls || ""), text }); }
+// Ücretli abonelik: sağlayıcıda işaretlenmiş ya da yapısı gereği abonelik (Claude Code köprüsü).
+function isSubscription(p) { return !!(p && (p.subscription || p.kind === "claudecode")); }
 
 window.addEventListener("beforeunload", (e) => { if (state.routeDraft) { e.preventDefault(); e.returnValue = ""; } });
 
@@ -1190,6 +1192,7 @@ function providerCard(pv, idx, showDelete) {
   const serversInput = h("input", { value: (p.servers || []).join(", "), placeholder: "provider-a, provider-b" });
   const enabled = h("input", { type: "checkbox", checked: p.enabled });
   const privateBox = h("input", { type: "checkbox", checked: p.allow_private });
+  const subBox = h("input", { type: "checkbox", checked: !!p.subscription });
   const status = h("span", { class: "hint" });
   const persist = async () => {
     p.base_url = baseInput.value.trim();
@@ -1197,6 +1200,7 @@ function providerCard(pv, idx, showDelete) {
     p.servers = serversInput.value.split(",").map((x) => x.trim()).filter(Boolean);
     p.enabled = enabled.checked;
     p.allow_private = privateBox.checked;
+    p.subscription = subBox.checked;
     await api("/admin/api/providers", "PUT", { providers: state.providers.map((x) => x.provider) });
   };
   // Kutuya yazılıp "Anahtar kaydet"e basılmamış anahtar, sınamadan ÖNCE kaydedilir: yoksa
@@ -1224,7 +1228,7 @@ function providerCard(pv, idx, showDelete) {
     } catch (e) { p.enabled = was; enabled.checked = was; toast(e.message, "bad"); }
   });
   const saveBtn = h("button", { class: "small", text: t("save"), onclick: async () => {
-    const prev = { base_url: p.base_url, env_var: p.env_var, servers: p.servers, enabled: p.enabled, allow_private: p.allow_private };
+    const prev = { base_url: p.base_url, env_var: p.env_var, servers: p.servers, enabled: p.enabled, allow_private: p.allow_private, subscription: p.subscription };
     try {
       // Özel sağlayıcıda yeni adres önce sınanıp onaylanmalı; Kaydet bunu kendisi yapar.
       const nb = baseInput.value.trim();
@@ -1282,6 +1286,7 @@ function providerCard(pv, idx, showDelete) {
     h("div", { class: "row between", style: "margin-top:8px" },
       h("div", { class: "row" },
         h("label", { class: "switch" }, privateBox, t("allow_private")),
+        p.kind === "claudecode" ? null : h("label", { class: "switch", title: t("sub_hint") }, subBox, t("sub_label")),
         p.source_url ? h("a", { href: safeURL(p.source_url), target: "_blank", rel: "noreferrer", text: t("source") }) : null,
         h("span", { class: "hint", text: (p.verified_at ? t("verified_at") + ": " + p.verified_at : "") })),
       saveBtn));
@@ -1304,6 +1309,7 @@ function providerCard(pv, idx, showDelete) {
   return h("div", { class: "card provider-card" },
     h("div", { class: "row between provider-head" },
       h("div", { class: "row" }, h("h3", { text: p.name }), h("span", { class: "tag", text: p.kind }),
+        isSubscription(p) ? tag(t("price_free_sub"), "info") : null,
         pv.approved ? tag("approved", "ok") : null, keyLine),
       h("div", { class: "row" }, h("label", { class: "switch" }, enabled, t("enabled")), delBtn, editBtn)),
     body);
@@ -1489,9 +1495,9 @@ async function renderRouting() {
     const inP = Number(p.input_per_mtok || 0);
     const outP = Number(p.output_per_mtok || 0);
     const avg = (inP + outP) / 2;
-    const zeroCost = m && (m.provider_id === "claudecode" || m.provider_id === "lmstudio");
+    const subscription = !!m && isSubscription(providers.find((x) => x.id === m.provider_id));
     if (avg === 0) {
-      if (zeroCost) return { key: "free", label: t("price_free_sub"), cls: "ok" };
+      if (subscription) return { key: "free", label: t("price_free_sub"), cls: "info" };
       return { key: "free", label: t("price_free"), cls: "ok" };
     }
     if (bestAvg !== null && avg === bestAvg) return { key: "best", label: t("price_best"), cls: "ok" };
@@ -1750,6 +1756,26 @@ async function renderRouting() {
     if (i && i.total > 0 && i.skipped >= i.total) return i.total + " " + t("discover_all_skipped");
     return t("no_provider_models");
   };
+  // Sağlayıcının listesinde çıkmayan bir modeli kimliğiyle elle ekler.
+  const addManualModel = (p) => {
+    const idIn = h("input", { placeholder: t("manual_model_ph"), style: "flex:2;min-width:180px", maxlength: "200" });
+    const nameIn = h("input", { placeholder: t("manual_model_name_ph"), style: "flex:1;min-width:140px", maxlength: "200" });
+    const btn = h("button", { class: "small", text: t("manual_model_add") });
+    const go = async () => {
+      const upstream = idIn.value.trim();
+      if (!upstream) { toast(t("manual_model_empty"), "bad"); return; }
+      btn.disabled = true;
+      try {
+        await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/models", "POST", { upstream_id: upstream, display_name: nameIn.value.trim() });
+        state.providerTreeOpen[p.id] = true;
+        toast(upstream + " — " + t("manual_model_added"), "ok");
+        await renderRouting();
+      } catch (e) { toast(e.message, "bad"); btn.disabled = false; }
+    };
+    btn.onclick = go;
+    [idIn, nameIn].forEach((el) => el.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } }));
+    return h("div", { class: "row", style: "gap:6px;margin-top:8px;flex-wrap:wrap", title: t("manual_model_hint") }, idIn, nameIn, btn);
+  };
   const tree = providers.filter((p) => p.enabled).map((p) => {
     const ms = models.filter((m) => m.provider_id === p.id && m.enabled);
     const open = state.providerTreeOpen[p.id] !== false;
@@ -1760,7 +1786,8 @@ async function renderRouting() {
     },
       h("summary", {},
         h("span", { class: "rp-head" },
-          h("span", { class: "row" }, h("strong", { text: p.name }), h("span", { class: "tag", text: p.kind })),
+          h("span", { class: "row" }, h("strong", { text: p.name }), h("span", { class: "tag", text: p.kind }),
+            isSubscription(p) ? tag(t("price_free_sub"), "info") : null),
           h("button", { class: "ghost small", text: t("fetch_models"), onclick: (e) => {
             e.preventDefault(); e.stopPropagation(); fetchProviderModels(p.id);
           }}))),
@@ -1781,7 +1808,8 @@ async function renderRouting() {
               await persistRoutes(routes.map((r) => r.name === selected.name ? Object.assign({}, r, { models: ids }) : r), selected.name);
             },
           }));
-      })) : h("div", { class: "hint" + (state.discoverInfo[p.id] && state.discoverInfo[p.id].error ? " bad" : ""), style: "margin-top:6px", text: discoverNote(p) }));
+      })) : h("div", { class: "hint" + (state.discoverInfo[p.id] && state.discoverInfo[p.id].error ? " bad" : ""), style: "margin-top:6px", text: discoverNote(p) }),
+      p.kind === "claudecode" ? null : addManualModel(p));
   });
   const treeBox = tree.length
     ? h("div", { class: "grid", "data-scroll-key": "model-tree", style: "gap:8px;padding-right:4px" }, tree)

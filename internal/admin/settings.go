@@ -423,28 +423,8 @@ func (s *Server) discoverModels(ctx context.Context, p config.Provider) (discove
 				skipped++
 				continue // bu model istenen API biçimini desteklemiyor
 			}
-			ctxWindow := dm.Context
-			if ctxWindow <= 0 {
-				ctxWindow = 32_768
-			}
-			maxOut := int64(8_192)
-			if ctxWindow < maxOut {
-				maxOut = ctxWindow
-			}
-			quality, speed := config.ClassifyModel(dm.ID + " " + name)
-			caps := []string{core.CapText}
-			if p.Kind == "custom" || p.Kind == "openai" || p.Kind == "google" ||
-				p.Kind == "dashscope" || p.Kind == "openrouter" {
-				caps = append(caps, core.CapTools, core.CapThinking, core.CapCaching)
-			}
-			caps = config.UnionCaps(caps, config.InferMediaCaps(dm.ID+" "+name)...)
-			c.Models = append(c.Models, core.Model{
-				ID: c.UniqueModelID(p.ID, dm.ID), ProviderID: p.ID, UpstreamID: dm.ID,
-				DisplayName: name, ContextWindow: ctxWindow, MaxOutput: maxOut,
-				Capabilities: caps, Quality: quality, Speed: speed,
-				Enabled: true, SourceURL: source, VerifiedAt: config.VerifiedAt,
-				Price: core.Price{}, Notes: "Discovered from " + p.Name + " /v1/models.",
-			})
+			c.Models = append(c.Models, newCatalogModel(c, p, dm.ID, name, dm.Context, source,
+				"Discovered from "+p.Name+" /v1/models."))
 			known[dm.ID] = true // aynı kimlik listede iki kez gelirse -2 kopya eklenmesin
 			added++
 		}
@@ -455,6 +435,88 @@ func (s *Server) discoverModels(ctx context.Context, p config.Provider) (discove
 	}
 	res.Added, res.Skipped = added, skipped
 	return res, nil
+}
+
+// newCatalogModel, keşfedilen ya da elle eklenen bir model için katalog kaydı üretir.
+// Yetenek, kalite ve hız model adından tahmin edilir; fiyat bilinmez (boş).
+func newCatalogModel(c *config.Config, p config.Provider, upstreamID, name string, ctxWindow int64, source, note string) core.Model {
+	if ctxWindow <= 0 {
+		ctxWindow = 32_768
+	}
+	maxOut := int64(8_192)
+	if ctxWindow < maxOut {
+		maxOut = ctxWindow
+	}
+	quality, speed := config.ClassifyModel(upstreamID + " " + name)
+	caps := []string{core.CapText}
+	if p.Kind == "custom" || p.Kind == "openai" || p.Kind == "google" ||
+		p.Kind == "dashscope" || p.Kind == "openrouter" {
+		caps = append(caps, core.CapTools, core.CapThinking, core.CapCaching)
+	}
+	caps = config.UnionCaps(caps, config.InferMediaCaps(upstreamID+" "+name)...)
+	return core.Model{
+		ID: c.UniqueModelID(p.ID, upstreamID), ProviderID: p.ID, UpstreamID: upstreamID,
+		DisplayName: name, ContextWindow: ctxWindow, MaxOutput: maxOut,
+		Capabilities: caps, Quality: quality, Speed: speed,
+		Enabled: true, SourceURL: source, VerifiedAt: config.VerifiedAt,
+		Price: core.Price{}, Notes: note,
+	}
+}
+
+// addProviderModel, sağlayıcının model listesinde bulunmayan bir modeli elle ekler
+// (ör. /models uç noktası olmayan sunucular, listede çıkmayan yeni modeller).
+func (s *Server) addProviderModel(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
+	id := r.PathValue("id")
+	var body struct {
+		UpstreamID  string `json:"upstream_id"`
+		DisplayName string `json:"display_name"`
+	}
+	if err := decode(r, &body); err != nil {
+		WriteJSON(w, 400, map[string]any{"error": err.Error()})
+		return
+	}
+	up := strings.TrimSpace(body.UpstreamID)
+	name := strings.TrimSpace(body.DisplayName)
+	if up == "" || len(up) > 200 || len(name) > 200 || strings.IndexFunc(up, func(r rune) bool { return r <= ' ' || r == 0x7f }) >= 0 {
+		WriteJSON(w, 400, map[string]any{"error": "model kimliği gerekli: boşluksuz, en çok 200 karakter (ör. gpt-5-mini)"})
+		return
+	}
+	if name == "" {
+		name = up
+	}
+	p, ok := s.App.Config().Provider(id)
+	if !ok {
+		WriteJSON(w, 404, map[string]any{"error": "provider not found"})
+		return
+	}
+	if p.Kind == "claudecode" {
+		WriteJSON(w, 400, map[string]any{"error": "Claude Code köprüsünün modelleri köprüden gelir, elle eklenemez"})
+		return
+	}
+	source := p.SourceURL
+	if source == "" {
+		source = p.BaseURL
+	}
+	var added core.Model
+	err := s.App.Update(func(c *config.Config) error {
+		for _, m := range c.Models {
+			if m.ProviderID == id && m.UpstreamID == up {
+				if !m.Enabled {
+					return fmt.Errorf("%s zaten kayıtlı ama kapalı; Gelişmiş bölümündeki model tablosundan açın", up)
+				}
+				return fmt.Errorf("%s zaten kayıtlı", up)
+			}
+		}
+		added = newCatalogModel(c, p, up, name, 0, source, "Added manually.")
+		c.Models = append(c.Models, added)
+		return nil
+	})
+	if err != nil {
+		WriteJSON(w, 409, map[string]any{"error": err.Error()})
+		return
+	}
+	s.App.Store.Audit("admin", "provider_model_add", "provider="+id+" model="+up)
+	WriteJSON(w, 200, map[string]any{"ok": true, "model": added})
 }
 
 // discoverProviderModels, sağlayıcının /v1/models listesini katalogua aktarır.
