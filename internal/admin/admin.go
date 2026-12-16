@@ -108,6 +108,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /admin/api/providers/{id}/key", s.withAuth(s.deleteProviderKey, true))
 	mux.HandleFunc("POST /admin/api/providers/{id}/test", s.withAuth(s.testProvider, true))
 	mux.HandleFunc("POST /admin/api/providers/{id}/discover", s.withAuth(s.discoverProviderModels, true))
+	mux.HandleFunc("POST /admin/api/providers/{id}/models", s.withAuth(s.addProviderModel, true))
 	mux.HandleFunc("DELETE /admin/api/providers/{id}", s.withAuth(s.deleteProvider, true))
 
 	mux.HandleFunc("GET /admin/api/models", s.withAuth(s.getModels, false))

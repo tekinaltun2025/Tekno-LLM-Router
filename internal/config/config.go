@@ -58,6 +58,8 @@ type Provider struct {
 	RateLimitTPD      int               `json:"rate_limit_tpd,omitempty"`
 	MonthlyTokenQuota int64             `json:"monthly_token_quota,omitempty"`
 	MaxConcurrency    int               `json:"max_concurrency,omitempty"`
+	// Subscription: ücretli abonelik (sabit ücret, model başına fiyat yok); arayüz "ücretsiz" yerine bunu gösterir.
+	Subscription bool `json:"subscription,omitempty"`
 }
 
 type RouteRule struct {

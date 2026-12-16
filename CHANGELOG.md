@@ -1,5 +1,11 @@
 # Değişiklik Günlüğü
 
+## 4.2.3 — 2026-12-16
+
+- **Elle model ekleme:** Yönlendirme tablosu sayfasında, sağlayıcı listesinde her sağlayıcının altında model kimliği (ör. `gpt-5-mini`) ve isteğe bağlı görünen ad kutusu ile **Elle ekle** düğmesi var (Enter da ekler). Sağlayıcının model listesinde çıkmayan ya da `/models` adresi olmayan sunucuların modelleri bu yolla kataloğa girer ve yönlendirmeye **+** ile eklenir. Kayıt keşfedilen modellerle aynı biçimde oluşur (yetenek, kalite ve hız model adından tahmin edilir; fiyat boş). Aynı model ikinci kez eklenemez, kimlikte boşluk olamaz (en çok 200 karakter), Claude Code köprüsüne model eklenemez. Yeni uç: `POST /admin/api/providers/{id}/models`.
+- **Ücretli abonelik etiketi:** Sağlayıcı kartında yeni **Ücretli abonelik** kutusu var (sabit ücretli coding plan, token planı gibi). İşaretli sağlayıcının adının yanında ve modellerinde fiyatı 0 olduğu için görünen "ücretsiz" etiketi yerine **ücretli abonelik** yazar. Claude Code köprüsü yapısı gereği her zaman abonelik sayılır. Eski kayıtlar işaretsiz gelir: abonelik sağlayıcılarda kutuyu bir kez işaretleyip kaydedin. LM Studio modelleri artık "abonelik" değil, yerel oldukları için "ücretsiz" görünür.
+- **Sınırlar:** Elle eklenen modelin fiyatı 0 kalır (keşfedilenlerle aynı). Komut satırı ve metin arayüzünde elle ekleme ve abonelik kutusu yok. Gerçek bir sağlayıcıya istek gönderilmedi; yalnız katalog ve arayüz denendi.
+
 ## 4.2.2 — 2026-12-16
 
 - **LM Studio kartında isteğe bağlı anahtar:** LM Studio sağlayıcısı anahtarsızdı ve kartta anahtar kutusu yoktu; ağdaki bir Magnitude (başka cihazlardan Bearer anahtarı ister) "HTTP 401 … A Magnitude API key is required from other devices" döndürüyordu ve model eklenemiyordu. Artık yalnız `lmstudio` türündeki kartta isteğe bağlı anahtar kutusu var; kayıtlıysa bağlantı sınaması, model keşfi ve istekler `Authorization: Bearer` gönderir. Claude Code köprüsü gibi diğer anahtarsız sağlayıcılara anahtar gitmez. CLI (`providers` tablosu) ve metin arayüzü (`k` tuşu) aynı davranır.
