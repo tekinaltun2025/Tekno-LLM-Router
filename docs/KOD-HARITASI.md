@@ -1,6 +1,6 @@
 # Tekno LLM Router — Kod Haritası ve Devam Rehberi
 
-Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazıldı. Son tam inceleme: **2026-12-09** (sürüm 4.2.1). Satır numaraları zamanla kayar; **işlev/dosya adlarına** güvenin, satırı `grep -n` ile bulun.
+Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazıldı. Son tam inceleme: **2026-12-09** (sürüm 4.2.2). Satır numaraları zamanla kayar; **işlev/dosya adlarına** güvenin, satırı `grep -n` ile bulun.
 
 ## 1. Bir bakışta
 
@@ -25,7 +25,7 @@ Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazı
 - **internal/codec** — biçim ayrıştırma/dönüştürme. `parse.go` (`Parse`, `parseOpenAI/Anthropic/Responses/Gemini`, `Estimate`, `deriveNeeds`, `MediaKind`, `geminiMediaType`), `translate.go` (`ToUpstream`, `RewriteModel`, `anthropicToOpenAI`, `openAIToAnthropic`, `responsesToOpenAI`, `geminiToOpenAI`, `TranslateResponse`, `AddEmptyReasoningContent`), `sse.go` (`RelayStream`, `relaySame`, `relayOpenAIToAnthropic`, `relayAnthropicToOpenAI`), `usage.go`, `cache.go` (Anthropic önbellek işareti).
 - **internal/router** — model seçimi. `Decide` (özel rota → manuel → oturum pin → kural hücresi + filtre + en ucuz sıralama + yedek zinciri), `decideCustomRoute` (sıralı / random / round_robin), `filterCandidates`, `routeCandidates`, `decideManual`, `detectTask`, `RebindAfterFailover`, `healthOK`, `isLocal`, `capsOK`.
 - **internal/core/types.go** — ortak tipler: `ChatRequest/Message/Content`, `Usage`, `Price` (+`RatesFor`, `ComputeCost`), `Model` (`Quality`, `Speed`, `Enabled`, `AutoDisabled`), `Decision/Candidate`, `RequestRecord`.
-- **internal/provider/provider.go** — sağlayıcı anahtarı/URL çözümü ve upstream isteği. `Secret` (env > anahtarlık > vault), `Resolve`, `Build`, `Client` (SSRF korumalı), `TestConnection(With)`, `DiscoverModels`, **`ProbeModel`** (gerçek soru "7+5?" + yanıt okuma; model kontrolünün sınama adımı), **`Complete`** (yönetim işleri için düz metin çağrısı).
+- **internal/provider/provider.go** — sağlayıcı anahtarı/URL çözümü ve upstream isteği. `Secret` (env > anahtarlık > vault), `optionalBearer` (LM Studio'da kayıtlı isteğe bağlı anahtar Bearer gider; diğer `none` sağlayıcılara gitmez), `hasVersionSuffix` (`/v4`, `/v3` gibi sürümlü adrese ikinci `/v1` eklenmez), `Resolve`, `Build`, `Client` (SSRF korumalı), `TestConnection(With)`, `DiscoverModels`, **`ProbeModel`** (gerçek soru "7+5?" + yanıt okuma; model kontrolünün sınama adımı), **`Complete`** (yönetim işleri için düz metin çağrısı).
 - **internal/limits, budget, ratelimit** — kişi/sağlayıcı istek-token limitleri (SQLite kovaları), USD bütçesi, bellek içi hız sınırı/eşzamanlılık/yasaklama/nonce.
 
 ### Altyapı ve güvenlik

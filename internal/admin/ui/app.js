@@ -1175,8 +1175,10 @@ async function renderProviders() {
 
 function providerCard(pv, idx, showDelete) {
   const p = pv.provider;
-  const noKey = p.auth_style === "none";
-  const keyLine = noKey
+  // LM Studio anahtarsızdır ama ağdaki Magnitude gibi bir sunucu anahtar isteyebilir: kutu isteğe bağlı gösterilir.
+  const optKey = p.auth_style === "none" && p.kind === "lmstudio";
+  const noKey = p.auth_style === "none" && !optKey;
+  const keyLine = (noKey || (optKey && !pv.key_present))
     ? h("span", { class: "tag ok", text: t("no_key_needed") })
     : pv.key_present
       ? h("span", { class: "tag ok", text: pv.key_source + (pv.key_hint ? " · " + pv.key_hint : "") })
@@ -1263,9 +1265,11 @@ function providerCard(pv, idx, showDelete) {
     try { await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/key", "DELETE"); await renderProviders(); }
     catch (e) { toast(e.message, "bad"); }
   }});
-  const keyRow = p.auth_style === "none"
+  const keyRow = noKey
     ? h("p", { class: "hint", text: "No API key required for this local provider." })
-    : h("div", { class: "keyrow" }, h("div", { style: "flex:1" }, keyInput), saveKey, delKey);
+    : h("div", {},
+      h("div", { class: "keyrow" }, h("div", { style: "flex:1" }, keyInput), saveKey, delKey),
+      optKey ? h("p", { class: "hint", text: t("key_optional_hint") }) : null);
   const body = h("div", { class: "provider-body", hidden: !state.providerOpen[p.id] },
     p.notes ? h("p", { class: "hint", text: p.notes }) : null,
     h("div", { class: "grid two" },

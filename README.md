@@ -4,7 +4,7 @@
 > admin screen, named route groups, real cost tracking and strict limit
 > enforcement.
 
-**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `4.2.1`**
+**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `4.2.2`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -208,7 +208,7 @@ llm-router
 ### First run output
 
 ```
-Tekno LLM Router 4.2.1
+Tekno LLM Router 4.2.2
   Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
@@ -796,7 +796,9 @@ on your machine, encrypted; the repository contains no personal data.
 (`network` mode + key).
 
 **Does it work offline with LM Studio?** Yes — LM Studio is a normal provider at
-`127.0.0.1:1234`.
+`127.0.0.1:1234`. No key is needed, but the LM Studio card has an optional key box
+for servers that ask for one, such as Magnitude on another device (a saved key is
+sent as a Bearer token).
 
 **How do I move to a new machine?** Install the package, then **Settings →
 Export** on the old machine and **Import** on the new one.

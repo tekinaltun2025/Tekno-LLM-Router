@@ -307,7 +307,7 @@ func (s *Server) testProvider(w http.ResponseWriter, r *http.Request, sc session
 	ids, err := s.App.Registry.TestConnectionWith(r.Context(), p)
 	if err != nil {
 		s.App.Store.Audit("admin", "provider_test_failed", "provider="+id)
-		WriteJSON(w, 502, map[string]any{"ok": false, "error": err.Error(), "latency_ms": ids})
+		WriteJSON(w, 502, map[string]any{"ok": false, "error": s.withKeyShape(err.Error(), p), "latency_ms": ids})
 		return
 	}
 	if p.Kind == "custom" {
@@ -341,6 +341,25 @@ type discoverResult struct {
 	Added   int `json:"added"`
 	Skipped int `json:"skipped"`
 	Total   int `json:"total"`
+}
+
+// withKeyShape, 401/403 hatasına gönderilen anahtarın uzunluğunu ve son dört
+// karakterini ekler: eksik yapıştırılmış (ör. "kimlik.gizli" anahtarının yalnız
+// kimlik kısmı) ya da başka bir anahtar hemen fark edilir. Anahtarın kendisi yazılmaz.
+func (s *Server) withKeyShape(msg string, p config.Provider) string {
+	if !strings.Contains(msg, "HTTP 401") && !strings.Contains(msg, "HTTP 403") {
+		return msg
+	}
+	key, _, err := s.App.Registry.Secret(p)
+	if err != nil || key == "" {
+		return msg
+	}
+	rs := []rune(key)
+	tail := ""
+	if len(rs) >= 12 {
+		tail = ", sonu …" + string(rs[len(rs)-4:])
+	}
+	return fmt.Sprintf("%s — gönderilen anahtar: %d karakter%s", msg, len(rs), tail)
 }
 
 // discoverHint, keşif hatasına yapılacak işi söyleyen kısa bir açıklama ekler.

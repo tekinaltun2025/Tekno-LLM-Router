@@ -227,6 +227,10 @@ func (p ProviderView) AuthNone() bool  { return Str(p.Provider["auth_style"]) ==
 func (p ProviderView) IsCustom() bool  { return p.Kind() == "custom" }
 func (p ProviderView) BaseURL() string { return Str(p.Provider["base_url"]) }
 
+// KeyOptional: anahtarsız ama isteğe bağlı anahtar kabul eden sağlayıcı (LM Studio;
+// ağdaki Magnitude gibi sunucular Bearer anahtarı ister).
+func (p ProviderView) KeyOptional() bool { return p.AuthNone() && p.Kind() == "lmstudio" }
+
 // KeyLabel, anahtar kaynağını kullanıcıya gösterilecek biçimde verir: ham "stored"
 // çevrilir, "env:DEĞİŞKEN" ve "missing" gibi diğer değerler olduğu gibi kalır.
 func (p ProviderView) KeyLabel(tr Translator) string {
