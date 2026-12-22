@@ -1,5 +1,14 @@
 # Değişiklik Günlüğü
 
+## 4.2.5 — 2026-12-22
+
+- **− düğmesi artık gizler (geri alınabilir):** Yönlendirme tablosundaki **−** modeli sağlayıcı listesinden silmez; **gizler ve kullanıma kapatır** (`Enabled=false`, yeni `hidden` alanı). Model bütün yönlendirmelerden ve kural zincirlerinden çıkar, katalogda kalır. "Modelleri getir" ve otomatik keşif gizli modeli açmaz ya da yeniden eklemez. Onay penceresi yok, çünkü geri alınabilir.
+- **Gizlenenler (N) bölümü:** Her sağlayıcının altında katlanır bölüm. **Geri getir** modeli açar ve gizlenirken çıkarıldığı yönlendirmelere geri koyar (yönlendirmenin sonuna eklenir). **Kalıcı sil** 4.2.4'teki tam silmedir (geri gelmez, **Elle ekle** ile eklenir); Claude Code köprüsü modellerinde pasif.
+- **Taslak:** Kaydedilmemiş yönlendirme taslağı varken gizleyip geri getirmek modeli taslağa da geri koyar. Gelişmiş model tablosunda gizli modeli açmak gizlilikten çıkarır (yönlendirmelere dönmez).
+- **Claude Code köprüsü:** Köprü modelleri artık gizlenebilir; köprü yeniden açılışta bunları ekleyip açık yapmaz.
+- **Dikkat (eski sürüme dönüş):** `hidden` içeren bir yapılandırmayı 4.2.4 ve öncesi sürümler yüklemez (bilinmeyen alan). Hiç model gizlenmezse alan yazılmaz ve hiçbir şey değişmez.
+- **Sınırlar:** Eski kural tablosundaki (görev × kademe) birincil ve yedek seçimleri geri yüklenmez; yönlendirme kaydı son 300 gizlenen modelle sınırlı. Komut satırı ve metin arayüzünde gizleme yok. "Gizli model keşifte açılmıyor" davranışı sahte `/v1/models` sunucusuyla Go testinde kanıtlandı; gerçek bir sağlayıcıyla denenmedi.
+
 ## 4.2.4 — 2026-12-22
 
 - **Modeli listeden tamamen silme (−):** Yönlendirme tablosu sayfasında, sağdaki sağlayıcı-model listesinde her modelin **+** düğmesinin yanında yeni **−** düğmesi var. Basınca (onaydan sonra) model sağlayıcının model listesinden tamamen silinir; bütün isimli yönlendirmelerden ve kural zincirlerinden de çıkar. Kaydet gerekmez, silme sunucuda hemen uygulanır.
