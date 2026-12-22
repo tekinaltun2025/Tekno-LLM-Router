@@ -409,6 +409,9 @@ func (s *Server) discoverModels(ctx context.Context, p config.Provider) (discove
 			if name == "" {
 				name = dm.ID
 			}
+			if containsStr(c.RemovedModels[p.ID], dm.ID) {
+				continue // kullanıcı sildi; elle eklenene kadar geri gelmez
+			}
 			if known[dm.ID] {
 				// Zaten katalogda: görünen adı sağlayıcıdan gelenle eşitle
 				// (etiketleme bu addan türetiliyor).
@@ -463,6 +466,80 @@ func newCatalogModel(c *config.Config, p config.Provider, upstreamID, name strin
 	}
 }
 
+// unremoveModel, modeli sağlayıcının "silinenler" listesinden çıkarır.
+func unremoveModel(c *config.Config, providerID, upstreamID string) {
+	list := c.RemovedModels[providerID]
+	kept := make([]string, 0, len(list))
+	for _, u := range list {
+		if u != upstreamID {
+			kept = append(kept, u)
+		}
+	}
+	if len(kept) == 0 {
+		delete(c.RemovedModels, providerID)
+	} else {
+		c.RemovedModels[providerID] = kept
+	}
+}
+
+// removeCatalogModel, modeli katalogdan tamamen siler: bütün yönlendirmelerden ve
+// kural zincirlerinden çıkarır, sağlayıcının "silinenler" listesine yazar; böylece
+// "Modelleri getir" ve otomatik keşif onu geri eklemez. Elle ekleme listeden çıkarır.
+func (s *Server) removeCatalogModel(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := decode(r, &body); err != nil {
+		WriteJSON(w, 400, map[string]any{"error": err.Error()})
+		return
+	}
+	var gone core.Model
+	found := false
+	for _, m := range s.App.Config().Models {
+		if m.ID == body.ID {
+			gone, found = m, true
+			break
+		}
+	}
+	if !found {
+		WriteJSON(w, 404, map[string]any{"error": "model bulunamadı"})
+		return
+	}
+	if p, ok := s.App.Config().Provider(gone.ProviderID); ok && p.Kind == "claudecode" {
+		WriteJSON(w, 400, map[string]any{"error": "Claude Code köprüsünün modelleri köprüden gelir, silinemez"})
+		return
+	}
+	var routes []string
+	err := s.App.Update(func(c *config.Config) error {
+		kept := make([]core.Model, 0, len(c.Models))
+		for _, m := range c.Models {
+			if m.ID != gone.ID {
+				kept = append(kept, m)
+			}
+		}
+		c.Models = kept
+		routes = pruneModel(c, gone.ID)
+		for _, rl := range c.Routing.Rules {
+			if rl.Primary == gone.ID { // yedeği olmayan kuralın tek modeli
+				return fmt.Errorf("%s/%s kuralı yalnız bu modeli kullanıyor; önce kuralı değiştirin", rl.Task, rl.Tier)
+			}
+		}
+		if c.RemovedModels == nil {
+			c.RemovedModels = map[string][]string{}
+		}
+		if !containsStr(c.RemovedModels[gone.ProviderID], gone.UpstreamID) {
+			c.RemovedModels[gone.ProviderID] = append(c.RemovedModels[gone.ProviderID], gone.UpstreamID)
+		}
+		return nil
+	})
+	if err != nil {
+		WriteJSON(w, 409, map[string]any{"error": err.Error()})
+		return
+	}
+	s.App.Store.Audit("admin", "model_remove", "provider="+gone.ProviderID+" model="+gone.UpstreamID)
+	WriteJSON(w, 200, map[string]any{"ok": true, "routes": routes})
+}
+
 // addProviderModel, sağlayıcının model listesinde bulunmayan bir modeli elle ekler
 // (ör. /models uç noktası olmayan sunucular, listede çıkmayan yeni modeller).
 func (s *Server) addProviderModel(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
@@ -509,6 +586,7 @@ func (s *Server) addProviderModel(w http.ResponseWriter, r *http.Request, sc ses
 		}
 		added = newCatalogModel(c, p, up, name, 0, source, "Added manually.")
 		c.Models = append(c.Models, added)
+		unremoveModel(c, id, up)
 		return nil
 	})
 	if err != nil {
@@ -563,6 +641,7 @@ func (s *Server) deleteProvider(w http.ResponseWriter, r *http.Request, sc sessi
 			kept = append(kept, m)
 		}
 		c.Models = kept
+		delete(c.RemovedModels, id)
 		for _, mid := range dropped {
 			pruneModel(c, mid)
 		}

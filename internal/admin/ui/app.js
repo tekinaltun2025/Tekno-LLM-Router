@@ -1375,6 +1375,7 @@ async function renderRouting() {
   }
   const copyRoutes = (list) => list.map((r) => ({ name: r.name, models: (r.models || []).slice(), mode: r.mode || "fallback", prompt: r.prompt || "" }));
   const serverRoutes = copyRoutes(rt.routes || []);
+  if (state.routeDraft && JSON.stringify(copyRoutes(state.routeDraft)) === JSON.stringify(serverRoutes)) { state.routeDraft = null; state.routeRenames = {}; }
   // Kaydedilmemiş taslak varsa o gösterilir; değişiklikler Kaydet'e basılana kadar sunucuya gitmez.
   const routes = state.routeDraft ? copyRoutes(state.routeDraft) : serverRoutes;
   const dirty = !!state.routeDraft;
@@ -1791,7 +1792,7 @@ async function renderRouting() {
           h("button", { class: "ghost small", text: t("fetch_models"), onclick: (e) => {
             e.preventDefault(); e.stopPropagation(); fetchProviderModels(p.id);
           }}))),
-      ms.length ? h("div", { class: "grid", style: "gap:4px;margin-top:6px" }, ms.map((m) => {
+      ms.length ? h("div", { class: "grid", style: "gap:4px;margin-top:6px;grid-template-columns:minmax(0,1fr)" }, ms.map((m) => {
         const already = !!(selected && selected.models.includes(m.id));
         return h("div", { class: "routing-model" },
           h("span", { class: "rm-name", title: m.id, text: modelLabel(m) }),
@@ -1807,12 +1808,28 @@ async function renderRouting() {
               const ids = selected.models.concat([m.id]);
               await persistRoutes(routes.map((r) => r.name === selected.name ? Object.assign({}, r, { models: ids }) : r), selected.name);
             },
+          }),
+          // Modeli sağlayıcı listesinden, bütün yönlendirmelerden ve kural zincirlerinden siler (hemen kalıcı; Modelleri getir geri eklemez).
+          h("button", {
+            class: "small danger", text: "−",
+            disabled: p.kind === "claudecode",
+            title: p.kind === "claudecode" ? t("remove_model_bridge") : t("remove_model"),
+            onclick: async () => {
+              if (!window.confirm(modelLabel(m) + "\n\n" + t("remove_model_confirm"))) return;
+              try {
+                await api("/admin/api/models/remove", "POST", { id: m.id });
+                // Kaydedilmemiş taslakta kalan kimlik bir sonraki Kaydet'i bozmasın.
+                if (state.routeDraft) state.routeDraft = state.routeDraft.map((r) => Object.assign({}, r, { models: (r.models || []).filter((id) => id !== m.id) }));
+                toast(modelLabel(m) + " — " + t("model_removed"), "ok");
+                await renderRouting();
+              } catch (e) { toast(e.message, "bad"); }
+            },
           }));
       })) : h("div", { class: "hint" + (state.discoverInfo[p.id] && state.discoverInfo[p.id].error ? " bad" : ""), style: "margin-top:6px", text: discoverNote(p) }),
       p.kind === "claudecode" ? null : addManualModel(p));
   });
   const treeBox = tree.length
-    ? h("div", { class: "grid", "data-scroll-key": "model-tree", style: "gap:8px;padding-right:4px" }, tree)
+    ? h("div", { class: "grid", "data-scroll-key": "model-tree", style: "gap:8px;padding-right:4px;grid-template-columns:minmax(0,1fr)" }, tree)
     : h("div", { class: "empty", text: t("no_data") });
 
   // --- Gelişmiş: eski 5x3 tablo -------------------------------------------

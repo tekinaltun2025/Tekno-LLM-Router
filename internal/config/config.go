@@ -208,6 +208,10 @@ type Config struct {
 	Consent   Consent      `json:"consent"`
 	UpdatedAt string       `json:"updated_at"`
 
+	// RemovedModels: kullanıcının katalogdan sildiği modeller (sağlayıcı kimliği →
+	// upstream kimlikleri). Keşif bunları geri eklemez; elle ekleme listeden çıkarır.
+	RemovedModels map[string][]string `json:"removed_models,omitempty"`
+
 	// classified: Normalize sırasında etiketler değişti mi (kalıcılaştırma için).
 	classified bool
 }
