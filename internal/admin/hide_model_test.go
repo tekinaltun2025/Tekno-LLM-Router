@@ -240,3 +240,54 @@ func TestHideClaudeCodeBridgeModelSurvivesReload(t *testing.T) {
 		t.Fatalf("köprü modeli geri getirilebilmeli: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// Eski bir taslak (başka istemcide açık kalmış) gizlenen modeli yönlendirmeye geri koyamaz.
+func TestPutRoutingRejectsHiddenModel(t *testing.T) {
+	app, srv := testApp(t)
+	var hiddenID string
+	if err := app.Update(func(c *config.Config) error {
+		for i := range c.Models {
+			if c.Models[i].ProviderID == "custom-test" || c.Models[i].ProviderID == "alibaba-cloud" {
+				c.Models[i].Hidden, c.Models[i].Enabled = true, false
+				hiddenID = c.Models[i].ID
+				return nil
+			}
+		}
+		return nil
+	}); err != nil || hiddenID == "" {
+		t.Fatalf("gizlenecek model bulunamadı: %v %q", err, hiddenID)
+	}
+	put := func(rt config.Routing) (int, string) {
+		b, _ := json.Marshal(rt)
+		rec := httptest.NewRecorder()
+		srv.putRouting(rec, httptest.NewRequest("PUT", "/admin/api/routing", strings.NewReader(string(b))), sessionCtx{})
+		return rec.Code, rec.Body.String()
+	}
+	var other string // gizli olmayan, kural için geçerli bir model
+	for _, m := range app.Config().Models {
+		if !m.Hidden && m.ID != hiddenID {
+			other = m.ID
+			break
+		}
+	}
+	base := config.Routing{}
+	for _, task := range core.Tasks {
+		for _, tier := range core.Tiers {
+			base.Rules = append(base.Rules, config.RouteRule{Task: task, Tier: tier, Primary: other, Effort: "low"})
+		}
+	}
+	rt := base
+	rt.Routes = append(append([]config.CustomRoute{}, base.Routes...), config.CustomRoute{Name: "taslak", Mode: "fallback", Models: []string{hiddenID}})
+	if code, body := put(rt); code != 409 || !strings.Contains(body, hiddenID) {
+		t.Fatalf("gizli model içeren özel yönlendirme reddedilmeli: %d %s", code, body)
+	}
+	rt = base
+	rt.Rules = append([]config.RouteRule{}, base.Rules...)
+	rt.Rules[0].Fallbacks = append(append([]string{}, rt.Rules[0].Fallbacks...), hiddenID)
+	if code, _ := put(rt); code != 409 {
+		t.Fatalf("kural zincirindeki gizli model reddedilmeli: %d", code)
+	}
+	if code, body := put(base); code != 200 {
+		t.Fatalf("gizli model içermeyen kayıt geçmeli: %d %s", code, body)
+	}
+}

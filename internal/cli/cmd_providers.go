@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -19,9 +20,12 @@ func (r *run) cmdProviders(ctx context.Context) error {
 		return r.providersList(ctx)
 	}
 	switch sub {
-	case "test", "enable", "disable", "set-key", "delete-key", "discover":
+	case "test", "enable", "disable", "set-key", "delete-key", "discover", "subscription":
 	default:
 		return usagef("%s", r.T("err_unknown_sub", "providers", sub))
+	}
+	if sub == "subscription" && (len(args) != 2 || (args[1] != "on" && args[1] != "off")) {
+		return usagef("%s", r.T("usage_providers_sub"))
 	}
 	if len(args) < 1 {
 		return usagef("%s", r.T("usage_providers_id", sub))
@@ -65,6 +69,31 @@ func (r *run) cmdProviders(ctx context.Context) error {
 			r.println(r.T("provider_enabled", id))
 		} else {
 			r.println(r.T("provider_disabled", id))
+		}
+		return nil
+	case "subscription":
+		on := args[1] == "on"
+		if !on { // Claude Code köprüsü her zaman ücretli abonelik sayılır
+			views, err := c.Providers(ctx)
+			if err != nil {
+				return err
+			}
+			for _, v := range views {
+				if v.ID() == id && v.Kind() == "claudecode" {
+					return &cmdError{msg: r.T("tui_sub_bridge")}
+				}
+			}
+		}
+		if err := c.SetProviderSubscription(ctx, id, on); err != nil {
+			return err
+		}
+		if r.o.json {
+			return r.printJSON(map[string]any{"ok": true, "id": id, "subscription": on})
+		}
+		if on {
+			r.println(r.T("provider_subscription_on", id))
+		} else {
+			r.println(r.T("provider_subscription_off", id))
 		}
 		return nil
 	case "set-key":
@@ -132,6 +161,9 @@ func (r *run) providersList(ctx context.Context) error {
 	}
 	on, total := map[string]int{}, map[string]int{}
 	for _, m := range models {
+		if m.Hidden() {
+			continue
+		}
 		total[m.ProviderID()]++
 		if m.Enabled() {
 			on[m.ProviderID()]++
@@ -143,10 +175,14 @@ func (r *run) providersList(ctx context.Context) error {
 		if p.Enabled() {
 			state = r.style.Green(r.T("state_on"))
 		}
-		rows = append(rows, []string{p.ID(), p.Name(), state, r.keyCell(p), fmt.Sprintf("%d/%d", on[p.ID()], total[p.ID()])})
+		plan := r.style.Dim("-")
+		if p.IsSubscription() {
+			plan = r.T("plan_subscription")
+		}
+		rows = append(rows, []string{p.ID(), p.Name(), state, r.keyCell(p), fmt.Sprintf("%d/%d", on[p.ID()], total[p.ID()]), plan})
 	}
-	r.table([]string{r.T("col_id"), r.T("col_name"), r.T("col_enabled"), r.T("col_key"), r.T("col_models")}, rows,
-		chart.Left, chart.Left, chart.Left, chart.Left, chart.Right)
+	r.table([]string{r.T("col_id"), r.T("col_name"), r.T("col_enabled"), r.T("col_key"), r.T("col_models"), r.T("col_plan")}, rows,
+		chart.Left, chart.Left, chart.Left, chart.Left, chart.Right, chart.Left)
 	return nil
 }
 
@@ -174,6 +210,55 @@ func (r *run) cmdModels(ctx context.Context) error {
 	switch sub {
 	case "list":
 		return r.modelsList(ctx)
+	case "add":
+		if len(args) < 2 {
+			return usagef("%s", r.T("usage_models_add"))
+		}
+		c, err := r.client(ctx)
+		if err != nil {
+			return err
+		}
+		m, err := c.AddModel(ctx, args[0], args[1], r.fl["name"])
+		if err != nil {
+			return err
+		}
+		if r.o.json {
+			return r.printJSON(map[string]any{"ok": true, "model": m})
+		}
+		r.println(r.T("model_added", m.ID()))
+		return nil
+	case "hide", "unhide", "remove":
+		if len(args) < 1 {
+			return usagef("%s", r.T("usage_models_id", sub))
+		}
+		c, err := r.client(ctx)
+		if err != nil {
+			return err
+		}
+		id := args[0]
+		var routes []string
+		switch sub {
+		case "hide":
+			routes, err = c.HideModel(ctx, id)
+		case "unhide":
+			routes, err = c.UnhideModel(ctx, id)
+		default:
+			if err := r.confirm(r.T("confirm_model_remove", id)); err != nil {
+				return err
+			}
+			routes, err = c.RemoveModel(ctx, id)
+		}
+		if err != nil {
+			return err
+		}
+		if routes == nil {
+			routes = []string{}
+		}
+		if r.o.json {
+			return r.printJSON(map[string]any{"ok": true, "id": id, "routes": routes})
+		}
+		r.println(r.T("model_"+sub+"_done", id, len(routes)))
+		return nil
 	case "enable", "disable":
 		if len(args) < 1 {
 			return usagef("%s", r.T("usage_models_id", sub))
@@ -184,6 +269,9 @@ func (r *run) cmdModels(ctx context.Context) error {
 		}
 		on := sub == "enable"
 		if err := c.SetModelEnabled(ctx, args[0], on); err != nil {
+			if errors.Is(err, ErrModelHidden) {
+				return &cmdError{msg: r.T("err_model_hidden", args[0], args[0])}
+			}
 			return err
 		}
 		if r.o.json {
@@ -211,19 +299,28 @@ func (r *run) modelsList(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	prov, all := r.fl["provider"], r.fl["all"] == "true"
+	prov, all, onlyHidden := r.fl["provider"], r.fl["all"] == "true", r.fl["hidden"] == "true"
 	var rows [][]string
-	hidden := 0
+	hidden, gizli := 0, 0
 	for _, m := range models {
 		if prov != "" && !sameName(m.ProviderID(), prov) {
 			continue
 		}
-		if !all && !m.Enabled() {
+		if onlyHidden && !m.Hidden() {
+			continue
+		}
+		if !onlyHidden && !all && m.Hidden() {
+			gizli++
+			continue
+		}
+		if !onlyHidden && !all && !m.Enabled() {
 			hidden++
 			continue
 		}
 		state := r.style.Green(r.T("state_on"))
 		switch {
+		case m.Hidden():
+			state = r.style.Dim(r.T("state_hidden"))
 		case m.AutoDisabled():
 			state = r.style.Yellow(r.T("state_auto_off"))
 		case !m.Enabled():
@@ -236,6 +333,9 @@ func (r *run) modelsList(ctx context.Context) error {
 		chart.Left, chart.Left, chart.Left, chart.Right, chart.Left)
 	if hidden > 0 {
 		r.println(r.style.Dim(r.T("models_hidden", hidden)))
+	}
+	if gizli > 0 {
+		r.println(r.style.Dim(r.T("models_gizli", gizli)))
 	}
 	return nil
 }

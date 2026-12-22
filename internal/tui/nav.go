@@ -256,11 +256,13 @@ func (m Model) helpDialog() *dialog {
 	case tabProviders:
 		t = []string{"Space  " + m.T("tui_help_prov_space"), "k  " + m.T("tui_help_prov_k"), "K  " + m.T("tui_help_prov_K"),
 			"t  " + m.T("tui_help_prov_t"), "f  " + m.T("tui_help_prov_f"), "Enter →  " + m.T("tui_help_prov_enter"),
-			"Space (" + m.T("tui_models") + ")  " + m.T("tui_help_prov_model"), "/  " + m.T("tui_h_filter"), "Esc ←  " + m.T("tui_h_back")}
+			"Space (" + m.T("tui_models") + ")  " + m.T("tui_help_prov_model"), "a  " + m.T("tui_help_prov_a"), "p  " + m.T("tui_help_prov_p"),
+			"-  " + m.T("tui_help_prov_hide"), "H  " + m.T("tui_help_prov_H"), "u  " + m.T("tui_help_prov_unhide"), "x  " + m.T("tui_help_prov_purge"),
+			"/  " + m.T("tui_h_filter"), "Esc ←  " + m.T("tui_h_back")}
 	case tabRouting:
 		t = []string{"t  " + m.T("tui_help_rt_t"), "s  " + m.T("tui_help_rt_s"), "u  " + m.T("tui_help_rt_u"),
 			"n e d o  " + m.T("tui_help_rt_routes"), "Enter →  " + m.T("tui_h_models"),
-			"Shift+↑↓  K J  " + m.T("tui_h_move"), "a  " + m.T("tui_help_rt_a"), "d  " + m.T("tui_h_remove"), "Esc ←  " + m.T("tui_h_back")}
+			"Shift+↑↓  K J  " + m.T("tui_h_move"), "a  " + m.T("tui_help_rt_a"), "d  " + m.T("tui_h_remove"), "x  " + m.T("tui_help_rt_x"), "Esc ←  " + m.T("tui_h_back")}
 	case tabRequests:
 		t = []string{"Enter  " + m.T("tui_h_detail"), "e  " + m.T("tui_help_rq_e"), "/  " + m.T("tui_help_rq_filter"), "Home  " + m.T("tui_help_rq_home")}
 	case tabSettings:

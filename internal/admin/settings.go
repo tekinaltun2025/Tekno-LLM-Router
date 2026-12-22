@@ -909,6 +909,37 @@ func validRouting(rt config.Routing) error {
 	return nil
 }
 
+// hiddenInRouting, yönlendirmede geçen ilk gizli modelin kimliğini döner (yoksa "").
+func hiddenInRouting(c *config.Config, rt config.Routing) string {
+	hidden := map[string]bool{}
+	for _, m := range c.Models {
+		if m.Hidden {
+			hidden[m.ID] = true
+		}
+	}
+	if len(hidden) == 0 {
+		return ""
+	}
+	for _, r := range rt.Routes {
+		for _, id := range r.Models {
+			if hidden[id] {
+				return id
+			}
+		}
+	}
+	for _, r := range rt.Rules {
+		if hidden[r.Primary] {
+			return r.Primary
+		}
+		for _, id := range r.Fallbacks {
+			if hidden[id] {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
 func (s *Server) putRouting(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	var rt config.Routing
 	if err := decode(r, &rt); err != nil {
@@ -917,6 +948,11 @@ func (s *Server) putRouting(w http.ResponseWriter, r *http.Request, sc sessionCt
 	}
 	if err := validRouting(rt); err != nil {
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
+		return
+	}
+	if id := hiddenInRouting(s.App.Config(), rt); id != "" {
+		// eski bir taslak (başka bir istemcide açık kalmış) gizlenen modeli geri getirmesin
+		WriteJSON(w, 409, map[string]any{"error": "model gizli, yönlendirmeye eklenemez: " + id + " (önce geri getirin ya da taslaktan çıkarın)"})
 		return
 	}
 	err := s.App.Update(func(c *config.Config) error {

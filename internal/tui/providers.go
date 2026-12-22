@@ -18,9 +18,15 @@ type provUI struct {
 	filter    *input
 	filtering bool
 	q         string
+	// showHidden true iken model bölmesi "Gizlenenler" listesini gösterir.
+	showHidden bool
 }
 
 func (p *provUI) fix(m Model) {
+	// gizli model kalmadıysa Gizlenenler görünümü kendiliğinden kapanır
+	if p.showHidden && m.hiddenCount() == 0 {
+		p.showHidden, m.prov.showHidden = false, false
+	}
 	p.l.fix(len(m.provs), m.provRows())
 	p.ml.fix(len(m.provModels()), m.provModelRows())
 	if p.focus == 1 && len(m.provModels()) == 0 {
@@ -53,7 +59,7 @@ func (m Model) provModels() []cli.Model {
 	q := strings.ToLower(m.prov.q)
 	var out []cli.Model
 	for _, md := range m.models {
-		if md.ProviderID() != pv.ID() {
+		if md.ProviderID() != pv.ID() || md.Hidden() != m.prov.showHidden {
 			continue
 		}
 		if q != "" && !strings.Contains(strings.ToLower(md.ID()+" "+md.Name()), q) {
@@ -65,9 +71,24 @@ func (m Model) provModels() []cli.Model {
 	return out
 }
 
+// hiddenCount, seçili sağlayıcının gizlenen modellerinin sayısıdır.
+func (m Model) hiddenCount() int {
+	pv, ok := m.selectedProvider()
+	if !ok {
+		return 0
+	}
+	n := 0
+	for _, md := range m.models {
+		if md.ProviderID() == pv.ID() && md.Hidden() {
+			n++
+		}
+	}
+	return n
+}
+
 func (m Model) providerCounts(id string) (on, total int) {
 	for _, md := range m.models {
-		if md.ProviderID() == id {
+		if md.ProviderID() == id && !md.Hidden() {
 			total++
 			if md.Enabled() {
 				on++
@@ -100,10 +121,17 @@ func (m Model) provDetail(pv cli.ProviderView, w int) []string {
 		m.st.Bold(pv.Name()) + m.st.Dim("  "+pv.ID()+" · "+nz(pv.Kind())),
 		m.T("lbl_status") + ": " + state + "   " + m.T("lbl_key") + ": " + m.keySourceText(pv),
 	}
+	if pv.IsSubscription() { // ayrı satır: dar terminalde durum satırında kesilmesin
+		out = append(out, strings.ToLower(m.T("col_plan"))+": "+m.st.Warn(m.T("plan_subscription")))
+	}
 	if pv.BaseURL() != "" {
 		out = append(out, m.T("tui_address")+": "+pv.BaseURL())
 	}
-	out = append(out, m.T("tui_models_count", on, total))
+	cnt := m.T("tui_models_count", on, total)
+	if h := m.hiddenCount(); h > 0 {
+		cnt += m.st.Dim("  ·  " + m.T("tui_hidden_count", h))
+	}
+	out = append(out, cnt)
 	return out
 }
 
@@ -161,6 +189,9 @@ func (m Model) provBody() []string {
 	right = append(right, "")
 	models := m.provModels()
 	mh := m.T("tui_models")
+	if m.prov.showHidden {
+		mh = m.T("tui_hidden_title")
+	}
 	if m.prov.focus == 1 {
 		mh = m.st.Rev(" " + mh + " ")
 	} else {
@@ -176,7 +207,13 @@ func (m Model) provBody() []string {
 	rows := m.provModelRows()
 	lo2, hi2 := m.prov.ml.window(len(models), rows)
 	if len(models) == 0 {
-		right = append(right, m.st.Dim(m.T("tui_no_models")))
+		empty := "tui_no_models"
+		if m.prov.showHidden {
+			empty = "tui_no_hidden"
+		} else if m.hiddenCount() > 0 {
+			empty = "tui_all_hidden"
+		}
+		right = append(right, m.st.Dim(m.T(empty)))
 	}
 	// Model kimliği öncelikli: sığmıyorsa önce kalite, sonra bağlam sütunu atılır.
 	need := 0
@@ -277,8 +314,27 @@ func (m Model) provKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			m.prov.focus = 0
 		case "/":
 			m.prov.filtering = true
+		case "a":
+			return m.provAddModel()
+		case "H":
+			return m.provToggleHidden(), nil
+		case "-":
+			if !m.prov.showHidden && m.prov.ml.cur < len(models) {
+				return m.provModelAction("hide", models[m.prov.ml.cur].ID())
+			}
+		case "u", "enter":
+			if m.prov.showHidden && m.prov.ml.cur < len(models) {
+				return m.provModelAction("unhide", models[m.prov.ml.cur].ID())
+			}
+		case "x":
+			if m.prov.showHidden && m.prov.ml.cur < len(models) {
+				id := models[m.prov.ml.cur].ID()
+				m.dlg = m.confirmDialog(id, m.T("tui_remove_confirm", id), func(m Model) (Model, tea.Cmd) {
+					return m.provModelAction("remove", id)
+				})
+			}
 		case "space":
-			if m.prov.ml.cur < len(models) {
+			if !m.prov.showHidden && m.prov.ml.cur < len(models) {
 				md := models[m.prov.ml.cur]
 				id, on := md.ID(), md.Enabled()
 				return m, m.act(func(ctx context.Context) actMsg {
@@ -317,12 +373,33 @@ func (m Model) provKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "esc":
 		m.prov.q = ""
 		m.prov.filter.set("")
+	case "H":
+		return m.provToggleHidden(), nil
+	}
+	if m.prov.showHidden && m.hiddenCount() == 0 { // gizli modeli olmayan sağlayıcıya geçildi
+		m.prov.showHidden = false
 	}
 	if !ok {
 		return m, nil
 	}
 	id, name := pv.ID(), pv.Name()
 	switch k {
+	case "a":
+		return m.provAddModel()
+	case "p":
+		if pv.Kind() == "claudecode" {
+			return m.say("warn", m.T("tui_sub_bridge"))
+		}
+		sub := !pv.Subscription()
+		return m, m.act(func(ctx context.Context) actMsg {
+			if err := api.SetProviderSubscription(ctx, id, sub); err != nil {
+				return actMsg{err: err}
+			}
+			if sub {
+				return actMsg{ok: m.T("provider_subscription_on", name), reload: true}
+			}
+			return actMsg{ok: m.T("provider_subscription_off", name), reload: true}
+		})
 	case "space":
 		on := pv.Enabled()
 		return m, m.act(func(ctx context.Context) actMsg {
@@ -388,4 +465,69 @@ func (m Model) provKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}))
 	}
 	return m, nil
+}
+
+// provToggleHidden, model bölmesini görünür modeller ile Gizlenenler arasında değiştirir.
+func (m Model) provToggleHidden() Model {
+	if !m.prov.showHidden && m.hiddenCount() == 0 {
+		m, _ = m.say("warn", m.T("tui_no_hidden"))
+		return m
+	}
+	m.prov.showHidden = !m.prov.showHidden
+	m.prov.ml = list{}
+	m.prov.fix(m)
+	return m
+}
+
+// provAddModel, seçili sağlayıcıya listede çıkmayan bir modeli elle ekleyen formu açar.
+func (m Model) provAddModel() (Model, tea.Cmd) {
+	pv, ok := m.selectedProvider()
+	if !ok {
+		return m, nil
+	}
+	if pv.Kind() == "claudecode" {
+		return m.say("warn", m.T("tui_add_bridge"))
+	}
+	api, pid := m.api, pv.ID()
+	m.dlg = m.formDialog(m.T("tui_addmodel_title", pv.Name()), m.T("tui_addmodel_note"),
+		[]string{m.T("tui_addmodel_id"), m.T("tui_addmodel_name")}, []bool{false, false}, nil,
+		func(m Model, v []string) (Model, tea.Cmd) {
+			up, name := strings.TrimSpace(v[0]), strings.TrimSpace(v[1])
+			if up == "" {
+				return m.say("bad", m.T("tui_addmodel_empty"))
+			}
+			return m, m.act(func(ctx context.Context) actMsg {
+				md, err := api.AddModel(ctx, pid, up, name)
+				if err != nil {
+					return actMsg{err: err}
+				}
+				return actMsg{ok: m.T("model_added", md.ID()), reload: true}
+			})
+		})
+	return m, nil
+}
+
+// provModelAction, bir modeli gizler / geri getirir / kalıcı siler. Kaydedilmemiş bir
+// yönlendirme taslağı varken yapılmaz: sunucu yönlendirmeleri değiştirir, taslak ezilirdi.
+func (m Model) provModelAction(kind, id string) (Model, tea.Cmd) {
+	if m.routingDirty() {
+		return m.say("warn", m.T("tui_draft_block"))
+	}
+	api := m.api
+	return m, m.act(func(ctx context.Context) actMsg {
+		var routes []string
+		var err error
+		switch kind {
+		case "hide":
+			routes, err = api.HideModel(ctx, id)
+		case "unhide":
+			routes, err = api.UnhideModel(ctx, id)
+		default:
+			routes, err = api.RemoveModel(ctx, id)
+		}
+		if err != nil {
+			return actMsg{err: err}
+		}
+		return actMsg{ok: m.T("model_"+kind+"_done", id, len(routes)), reload: true}
+	})
 }

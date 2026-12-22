@@ -183,10 +183,14 @@ func (m Model) tabHints() string {
 	case tabKeys:
 		parts = []string{"n " + m.T("tui_h_new"), "Space " + m.T("tui_h_pause"), "g " + m.T("tui_h_reveal"), "x " + m.T("tui_h_reset"), "d " + m.T("tui_h_delete"), "M master"}
 	case tabProviders:
-		if m.prov.focus == 1 {
-			parts = []string{"Space " + m.T("tui_h_model_toggle"), "/ " + m.T("tui_h_filter"), "←/Esc " + m.T("tui_h_back")}
-		} else {
-			parts = []string{"Space " + m.T("tui_h_on_off"), "k " + m.T("tui_h_setkey"), "K " + m.T("tui_h_delkey"), "t " + m.T("tui_h_test"), "f " + m.T("tui_h_discover"), "→ " + m.T("tui_h_models")}
+		switch {
+		case m.prov.focus == 1 && m.prov.showHidden:
+			parts = []string{"u/Enter " + m.T("tui_h_unhide"), "x " + m.T("tui_h_purge"), "H " + m.T("tui_h_visible"), "/ " + m.T("tui_h_filter"), "←/Esc " + m.T("tui_h_back")}
+		case m.prov.focus == 1:
+			parts = []string{"Space " + m.T("tui_h_model_toggle"), "- " + m.T("tui_h_hide"), "a " + m.T("tui_h_addmodel"), "H " + m.T("tui_h_hidden"), "/ " + m.T("tui_h_filter"), "←/Esc " + m.T("tui_h_back")}
+		default:
+			// dar terminalde sondakiler atılır: yeni/az bilinen tuşlar öne alındı
+			parts = []string{"Space " + m.T("tui_h_on_off"), "a " + m.T("tui_h_addmodel"), "p " + m.T("tui_h_plan"), "H " + m.T("tui_h_hidden"), "k " + m.T("tui_h_setkey"), "K " + m.T("tui_h_delkey"), "t " + m.T("tui_h_test"), "f " + m.T("tui_h_discover"), "→ " + m.T("tui_h_models")}
 		}
 	case tabRouting:
 		parts = m.routingHints()
