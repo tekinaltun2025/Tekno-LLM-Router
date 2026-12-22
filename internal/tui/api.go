@@ -28,6 +28,7 @@ type API interface {
 
 	Providers(ctx context.Context) ([]cli.ProviderView, error)
 	SetProviderEnabled(ctx context.Context, id string, enabled bool) error
+	SetProviderSubscription(ctx context.Context, id string, on bool) error
 	SetProviderKey(ctx context.Context, id, key string) (string, error)
 	DeleteProviderKey(ctx context.Context, id string) error
 	TestProvider(ctx context.Context, id, baseURL string, allowPrivate bool) (cli.TestResult, error)
@@ -35,6 +36,10 @@ type API interface {
 
 	Models(ctx context.Context) ([]cli.Model, error)
 	SetModelEnabled(ctx context.Context, id string, enabled bool) error
+	AddModel(ctx context.Context, providerID, upstreamID, name string) (cli.Model, error)
+	HideModel(ctx context.Context, id string) ([]string, error)
+	UnhideModel(ctx context.Context, id string) ([]string, error)
+	RemoveModel(ctx context.Context, id string) ([]string, error)
 
 	Routing(ctx context.Context) (cli.RoutingInfo, error)
 	PutRouting(ctx context.Context, routing map[string]any) error

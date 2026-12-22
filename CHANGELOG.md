@@ -1,5 +1,17 @@
 # Değişiklik Günlüğü
 
+## 4.3.0 — 2026-12-22
+
+Bundan sonra her özellik hem tarayıcı arayüzüne hem komut satırı / metin arayüzüne birlikte eklenir. Bu sürüm 4.2.3–4.2.5'teki model yönetimini CLI ve TUI'ye taşır.
+
+- **CLI:** `models add <sağlayıcı> <model> [--name AD]` (listede çıkmayan modeli elle ekler), `models hide|unhide|remove <model>` (`remove` onay ister, `--yes` atlar), `providers subscription <kimlik> on|off` (ücretli abonelik etiketi). `providers list`'e PLAN sütunu eklendi. `models list` gizli modelleri artık göstermez; `--hidden` yalnız gizlileri, `--all` hepsini gösterir. Gizli modelde `models enable` hata verir ve `models unhide` önerir. Claude Code köprüsünün aboneliği kapatılamaz.
+- **TUI, Sağlayıcılar:** model bölmesinde `a` model ekler, `-` gizler, `H` Gizlenenler görünümünü açar (`u`/`Enter` geri getirir, `x` kalıcı siler); sol bölmede `a` model ekler, `p` abonelik etiketini değiştirir, `H` Gizlenenler'i açar. Gizli modeli olmayan sağlayıcıya geçince görünüm kapanır; bütün modeller gizliyse boş liste bunu söyler. Kaydedilmemiş yönlendirme taslağı varken gizleme reddedilir.
+- **TUI, Yönlendirme:** `x` seçili modeli onaydan sonra bütün yönlendirmelerden ve kural zincirlerinden çıkarıp gizler.
+- **TUI, dar terminal:** 80×24'te Sağlayıcılar ipucu satırı `a`, `p`, `H` tuşlarını düşürmez; plan bilgisi ayrı satırda.
+- **Sunucu (web için de geçerli):** `PUT /admin/api/routing` gizli bir model içeren yönlendirmeyi 409 ile reddeder. Başka bir pencerede açık kalmış eski taslak, gizlediğiniz modeli yönlendirmelere geri koyamaz.
+- **Dikkat:** Model gizlenmişse (`hidden` alanı) 4.2.4 ve öncesi sürümler yapılandırmayı yüklemez; hiç model gizlenmezse bir şey değişmez. Geri getirilen model yönlendirmenin sonuna eklenir; eski kural zincirleri geri yüklenmez.
+- **Sınırlar:** `models list --json` süzgeçleri (`--hidden`, `--all`, `--provider`) uygulamaz, tüm modelleri `hidden` alanıyla döker. `models add` şablon sağlayıcılarda (`custom-openai`, `custom-anthropic`) ham bir hata verir.
+
 ## 4.2.5 — 2026-12-22
 
 - **− düğmesi artık gizler (geri alınabilir):** Yönlendirme tablosundaki **−** modeli sağlayıcı listesinden silmez; **gizler ve kullanıma kapatır** (`Enabled=false`, yeni `hidden` alanı). Model bütün yönlendirmelerden ve kural zincirlerinden çıkar, katalogda kalır. "Modelleri getir" ve otomatik keşif gizli modeli açmaz ya da yeniden eklemez. Onay penceresi yok, çünkü geri alınabilir.

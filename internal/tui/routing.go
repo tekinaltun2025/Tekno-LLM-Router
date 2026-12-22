@@ -352,7 +352,7 @@ func (m Model) routingHints() []string {
 		base = append([]string{"s " + m.T("tui_h_save"), "u " + m.T("tui_h_discard")}, base...)
 	}
 	if m.rt.focus == 1 {
-		return append([]string{"⇧↑↓ " + m.T("tui_h_move"), "a " + m.T("tui_h_add"), "d " + m.T("tui_h_remove"), "←/Esc " + m.T("tui_h_back")}, base...)
+		return append([]string{"⇧↑↓ " + m.T("tui_h_move"), "a " + m.T("tui_h_add"), "d " + m.T("tui_h_remove"), "x " + m.T("tui_h_hide"), "←/Esc " + m.T("tui_h_back")}, base...)
 	}
 	return append([]string{"n " + m.T("tui_h_new"), "e " + m.T("tui_h_rename"), "d " + m.T("tui_h_delete"), "o " + m.T("tui_h_mode"), "→ " + m.T("tui_h_models")}, base...)
 }
@@ -670,6 +670,13 @@ func (m Model) routingModelsKey(k string, routes []rroute, rows int) (Model, tea
 			rs[idx].models = append(rs[idx].models[:cur], rs[idx].models[cur+1:]...)
 			m = m.editRoutes(rs)
 			m.rt.fix(m)
+		}
+	case "x":
+		if cur >= 0 && cur < n {
+			id := sel.models[cur]
+			m.dlg = m.confirmDialog(id, m.T("tui_hide_confirm", id), func(m Model) (Model, tea.Cmd) {
+				return m.provModelAction("hide", id)
+			})
 		}
 	case "a":
 		items := m.modelCandidates(sel.models)

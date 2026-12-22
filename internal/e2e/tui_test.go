@@ -427,3 +427,75 @@ func TestOverviewPersonsMonthAndPeopleEvent(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 }
+
+// Gerçek sunucu + gerçek istemciyle: TUI'de gizle → Gizlenenler görünümü → geri getir,
+// elle ekle ve abonelik işareti sunucudaki config'e yazılır.
+func TestTUIHideAddSubscriptionRoundTrip(t *testing.T) {
+	f := newCLIFix(t, true)
+	d, _ := newTUIDriver(t, f, 120, 35)
+	cfg := f.h.app.Config
+	wait := func(what string, cond func() bool) {
+		t.Helper()
+		for i := 0; i < 100; i++ {
+			if cond() {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("%s: durum oluşmadı\n%s", what, d.Text())
+	}
+
+	d.Press("3")
+	waitText(t, d, "providers", "Fake OpenAI")
+	d.Press("down", "down") // Claude Code köprüsü ve Fake Anthropic'in altı: Fake OpenAI
+	waitText(t, d, "fake-openai seçili", "Fake OpenAI", "fake-openai")
+
+	// abonelik işareti: sol bölmede p
+	d.Press("p")
+	wait("abonelik işareti", func() bool { p, _ := cfg().Provider("fake-openai"); return p.Subscription })
+
+	// elle ekle: sol bölmede a → kimlik, ad
+	d.Press("a")
+	d.Type("elle-model")
+	d.Press("enter")
+	d.Type("Elle Model")
+	d.Press("enter")
+	wait("elle ekleme", func() bool {
+		for _, m := range cfg().Models {
+			if m.ProviderID == "fake-openai" && m.UpstreamID == "elle-model" {
+				return m.DisplayName == "Elle Model" && m.Enabled
+			}
+		}
+		return false
+	})
+
+	// gizle: modeller bölmesinde − (listenin ilk modeli); model kapanır, katalogda kalır
+	d.Press("enter")
+	d.Press("-")
+	wait("gizleme", func() bool {
+		n := 0
+		for _, m := range cfg().Models {
+			if m.Hidden {
+				n++
+				if m.Enabled {
+					return false
+				}
+			}
+		}
+		return n == 1
+	})
+	waitText(t, d, "gizli sayaç", "1 hidden")
+
+	// Gizlenenler görünümü → geri getir
+	d.Press("H")
+	waitText(t, d, "hidden view", "Hidden")
+	d.Press("u")
+	wait("geri getirme", func() bool {
+		for _, m := range cfg().Models {
+			if m.Hidden {
+				return false
+			}
+		}
+		return true
+	})
+}

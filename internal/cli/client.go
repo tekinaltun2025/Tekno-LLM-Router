@@ -453,6 +453,28 @@ func (c *Client) SetProviderEnabled(ctx context.Context, id string, enabled bool
 	return c.PutProviders(ctx, all)
 }
 
+// SetProviderSubscription, sağlayıcının "Ücretli abonelik" bayrağını değiştirir
+// (SetProviderEnabled gibi: güncel liste çekilir, yalnız bu alan değişir, liste yazılır).
+func (c *Client) SetProviderSubscription(ctx context.Context, id string, on bool) error {
+	views, err := c.Providers(ctx)
+	if err != nil {
+		return err
+	}
+	all := make([]map[string]any, 0, len(views))
+	var target map[string]any
+	for _, v := range views {
+		all = append(all, v.Provider)
+		if v.ID() == id {
+			target = v.Provider
+		}
+	}
+	if target == nil {
+		return &APIError{Status: 404, Message: "provider not found"}
+	}
+	target["subscription"] = on
+	return c.PutProviders(ctx, all)
+}
+
 // SetProviderKey, sağlayıcı anahtarını kaydeder; anahtar ipucunu (maskeli) verir.
 func (c *Client) SetProviderKey(ctx context.Context, id, key string) (hint string, err error) {
 	var out struct {
@@ -508,6 +530,10 @@ func (c *Client) PutModels(ctx context.Context, models []Model) error {
 	return c.Do(ctx, "PUT", apiPrefix+"/models", map[string]any{"models": models}, nil)
 }
 
+// ErrModelHidden: gizli model doğrudan açılamaz; önce geri getirilmelidir
+// (açmak gizliliği sessizce kaldırır ama yönlendirmelere koymazdı).
+var ErrModelHidden = errors.New("model is hidden")
+
 // SetModelEnabled, bir modeli açar/kapatır. Elle değişiklik "sistem kapattı"
 // işaretini de temizler (elle kapatılan modele model kontrolü dokunmaz).
 func (c *Client) SetModelEnabled(ctx context.Context, id string, enabled bool) error {
@@ -518,6 +544,9 @@ func (c *Client) SetModelEnabled(ctx context.Context, id string, enabled bool) e
 	found := false
 	for _, m := range models {
 		if m.ID() == id {
+			if enabled && m.Hidden() {
+				return ErrModelHidden
+			}
 			m["enabled"] = enabled
 			delete(m, "auto_disabled")
 			found = true
@@ -528,6 +557,40 @@ func (c *Client) SetModelEnabled(ctx context.Context, id string, enabled bool) e
 		return &APIError{Status: 404, Message: "model not found"}
 	}
 	return c.PutModels(ctx, models)
+}
+
+// AddModel, sağlayıcının listesinde olmayan bir modeli elle ekler (web: "Elle ekle").
+func (c *Client) AddModel(ctx context.Context, providerID, upstreamID, name string) (Model, error) {
+	var out struct {
+		Model Model `json:"model"`
+	}
+	body := map[string]any{"upstream_id": upstreamID, "display_name": name}
+	err := c.Do(ctx, "POST", apiPrefix+"/providers/"+url.PathEscape(providerID)+"/models", body, &out)
+	return out.Model, err
+}
+
+// HideModel modeli gizler ve kapatır; model bütün yönlendirmelerden çıkar. Dönen liste,
+// modelin çıkarıldığı yönlendirmelerdir.
+func (c *Client) HideModel(ctx context.Context, id string) ([]string, error) {
+	return c.modelAction(ctx, "hide", id)
+}
+
+// UnhideModel gizli modeli açar ve gizlenirken çıkarıldığı yönlendirmelere geri koyar.
+func (c *Client) UnhideModel(ctx context.Context, id string) ([]string, error) {
+	return c.modelAction(ctx, "unhide", id)
+}
+
+// RemoveModel modeli kataloğdan KALICI siler (keşif de geri eklemez; geri getirmek için `models add`).
+func (c *Client) RemoveModel(ctx context.Context, id string) ([]string, error) {
+	return c.modelAction(ctx, "remove", id)
+}
+
+func (c *Client) modelAction(ctx context.Context, action, id string) ([]string, error) {
+	var out struct {
+		Routes []string `json:"routes"`
+	}
+	err := c.Do(ctx, "POST", apiPrefix+"/models/"+action, map[string]any{"id": id}, &out)
+	return out.Routes, err
 }
 
 // --- yönlendirme -----------------------------------------------------------------

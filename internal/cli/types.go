@@ -227,6 +227,12 @@ func (p ProviderView) AuthNone() bool  { return Str(p.Provider["auth_style"]) ==
 func (p ProviderView) IsCustom() bool  { return p.Kind() == "custom" }
 func (p ProviderView) BaseURL() string { return Str(p.Provider["base_url"]) }
 
+// Subscription, "Ücretli abonelik" bayrağıdır (elle ayarlanan alan).
+func (p ProviderView) Subscription() bool { return Bool(p.Provider["subscription"]) }
+
+// IsSubscription, web'deki isSubscription ile aynıdır: Claude Code köprüsü her zaman abonelik sayılır.
+func (p ProviderView) IsSubscription() bool { return p.Subscription() || p.Kind() == "claudecode" }
+
 // KeyOptional: anahtarsız ama isteğe bağlı anahtar kabul eden sağlayıcı (LM Studio;
 // ağdaki Magnitude gibi sunucular Bearer anahtarı ister).
 func (p ProviderView) KeyOptional() bool { return p.AuthNone() && p.Kind() == "lmstudio" }
@@ -264,6 +270,9 @@ func (m Model) Name() string       { return Str(m["display_name"]) }
 func (m Model) Quality() string    { return Str(m["quality"]) }
 func (m Model) Enabled() bool      { return Bool(m["enabled"]) }
 func (m Model) AutoDisabled() bool { return Bool(m["auto_disabled"]) }
+
+// Hidden, modelin "Gizlenenler" listesinde olduğunu söyler (kapalıdır ve yönlendirmelerde yoktur).
+func (m Model) Hidden() bool { return Bool(m["hidden"]) }
 
 // Route, özel bir yönlendirmedir.
 type Route struct {

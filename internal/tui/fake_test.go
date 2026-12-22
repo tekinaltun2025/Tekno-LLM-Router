@@ -112,6 +112,9 @@ func (f *fakeAPI) Providers(ctx context.Context) ([]cli.ProviderView, error) {
 func (f *fakeAPI) SetProviderEnabled(ctx context.Context, id string, en bool) error {
 	return f.rec("SetProviderEnabled", id, en)
 }
+func (f *fakeAPI) SetProviderSubscription(ctx context.Context, id string, on bool) error {
+	return f.rec("SetProviderSubscription", id, on)
+}
 func (f *fakeAPI) SetProviderKey(ctx context.Context, id, key string) (string, error) {
 	return "…" + key[len(key)-2:], f.rec("SetProviderKey", id, key)
 }
@@ -134,6 +137,18 @@ func (f *fakeAPI) DiscoverProvider(ctx context.Context, id string) (cli.Discover
 func (f *fakeAPI) Models(ctx context.Context) ([]cli.Model, error) { return f.models, f.rec("Models") }
 func (f *fakeAPI) SetModelEnabled(ctx context.Context, id string, en bool) error {
 	return f.rec("SetModelEnabled", id, en)
+}
+func (f *fakeAPI) AddModel(ctx context.Context, pid, up, name string) (cli.Model, error) {
+	return cli.Model{"id": pid + "/" + up, "provider_id": pid}, f.rec("AddModel", pid, up, name)
+}
+func (f *fakeAPI) HideModel(ctx context.Context, id string) ([]string, error) {
+	return []string{"chat"}, f.rec("HideModel", id)
+}
+func (f *fakeAPI) UnhideModel(ctx context.Context, id string) ([]string, error) {
+	return []string{"chat"}, f.rec("UnhideModel", id)
+}
+func (f *fakeAPI) RemoveModel(ctx context.Context, id string) ([]string, error) {
+	return []string{"chat"}, f.rec("RemoveModel", id)
 }
 func (f *fakeAPI) Routing(ctx context.Context) (cli.RoutingInfo, error) {
 	return f.routing, f.rec("Routing")

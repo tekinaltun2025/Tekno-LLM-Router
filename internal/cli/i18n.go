@@ -141,6 +141,20 @@ var dictTR = map[string]string{
 	"model_enabled":               "Model açıldı: %s",
 	"model_disabled":              "Model kapatıldı: %s",
 	"models_hidden":               "%d kapalı model gizlendi (--all ile hepsini görün)",
+	"models_gizli":                "%d gizli model var (--hidden ile görün, `models unhide` ile geri getirin)",
+	"usage_providers_sub":         "kullanım: llm-router providers subscription <sağlayıcı-kimliği> on|off",
+	"usage_models_add":            "kullanım: llm-router models add <sağlayıcı-kimliği> <model-kimliği> [--name AD]",
+	"provider_subscription_on":    "%s: ücretli abonelik olarak işaretlendi",
+	"provider_subscription_off":   "%s: ücretli abonelik işareti kaldırıldı",
+	"model_added":                 "Model eklendi: %s",
+	"err_model_hidden":            "%s modeli gizli: önce `models unhide %s` ile geri getirin.",
+	"model_hide_done":             "Model gizlendi: %s (%d yönlendirmeden ve kural zincirlerinden çıkarıldı; geri getirince kural zincirleri eskiye dönmez)",
+	"model_unhide_done":           "Model geri getirildi: %s (%d yönlendirmeye eklendi)",
+	"model_remove_done":           "Model kalıcı silindi: %s (%d yönlendirmeden ve kural zincirlerinden çıkarıldı)",
+	"confirm_model_remove":        "%s modeli kalıcı silinsin mi? Keşif de geri eklemez; geri getirmek için `models add` kullanılır.",
+	"state_hidden":                "gizli",
+	"col_plan":                    "PLAN",
+	"plan_subscription":           "ücretli abonelik",
 	"route_mode":                  "Mod: %s",
 	"route_prompt":                "İstem: %s",
 	"route_empty":                 "(model yok)",
@@ -175,8 +189,8 @@ Komutlar:
   status                 sürüm, çalışma süresi, adresler, bugün/bu ay, sağlık sorunları
   usage                  günlük/aylık çubuk grafik, en çok kullanılanlar
   keys                   API anahtarları (list add pause resume delete show reset master)
-  providers              sağlayıcılar (list test enable disable set-key delete-key discover)
-  models                 modeller (list enable disable)
+  providers              sağlayıcılar (list test enable disable set-key delete-key discover subscription)
+  models                 modeller (list add enable disable hide unhide remove)
   routes                 özel yönlendirmeler (list show)
   requests               son istekler; requests show <kimlik>
   settings               ayarlar (get set)
@@ -200,8 +214,8 @@ Genel bayraklar (komuttan önce ya da sonra):
 	"help_status":    "llm-router status\n  Sürüm, çalışma süresi, adresler, paylaşım, bugün ve bu ay toplamları, sağlık sorunları.",
 	"help_usage":     "llm-router usage [--days N] [--metric requests|tokens|errors]\n  Günlük (en çok 30 gün) ve aylık çubuk grafik; bu ayın en çok kullanılan modelleri, sağlayıcıları, anahtarları.",
 	"help_keys":      "llm-router keys [list]\nllm-router keys add <ad>\nllm-router keys pause|resume <ad|kimlik>\nllm-router keys delete|reset <ad|kimlik>   (onay ister)\nllm-router keys show <ad|kimlik>\nllm-router keys master [--reset]",
-	"help_providers": "llm-router providers [list]\nllm-router providers test|enable|disable|discover <kimlik>\nllm-router providers set-key <kimlik>   (anahtar istemden ya da stdin'den okunur, komut satırından asla)\nllm-router providers delete-key <kimlik>   (onay ister)",
-	"help_models":    "llm-router models [list] [--provider KİMLİK] [--all]\nllm-router models enable|disable <model-kimliği>",
+	"help_providers": "llm-router providers [list]\nllm-router providers test|enable|disable|discover <kimlik>\nllm-router providers set-key <kimlik>   (anahtar istemden ya da stdin'den okunur, komut satırından asla)\nllm-router providers delete-key <kimlik>   (onay ister)\nllm-router providers subscription <kimlik> on|off   (\"Ücretli abonelik\" işareti)",
+	"help_models":    "llm-router models [list] [--provider KİMLİK] [--all] [--hidden]\nllm-router models enable|disable <model-kimliği>\nllm-router models add <sağlayıcı-kimliği> <model-kimliği> [--name AD]   (listede çıkmayan modeli elle ekler)\nllm-router models hide|unhide <model-kimliği>   (gizle: kapatır, yönlendirmelerden çıkarır; geri getir: açar, yönlendirmelere koyar)\nllm-router models remove <model-kimliği>   (kalıcı siler, onay ister; geri getirmek için add)",
 	"help_routes":    "llm-router routes [list]\nllm-router routes show <ad>",
 	"help_requests":  "llm-router requests [--limit N] [--errors]\nllm-router requests show <kimlik>",
 	"help_settings":  "llm-router settings [get]\nllm-router settings set language tr|en | default-tier <kalite> | ui-mode basic|advanced",
@@ -324,6 +338,20 @@ var dictEN = map[string]string{
 	"model_enabled":               "Model enabled: %s",
 	"model_disabled":              "Model disabled: %s",
 	"models_hidden":               "%d disabled models hidden (use --all to see everything)",
+	"models_gizli":                "%d hidden models (use --hidden to list them, `models unhide` to restore)",
+	"usage_providers_sub":         "usage: llm-router providers subscription <provider-id> on|off",
+	"usage_models_add":            "usage: llm-router models add <provider-id> <model-id> [--name NAME]",
+	"provider_subscription_on":    "%s: marked as a paid subscription",
+	"provider_subscription_off":   "%s: paid-subscription mark removed",
+	"model_added":                 "Model added: %s",
+	"err_model_hidden":            "Model %s is hidden: restore it first with `models unhide %s`.",
+	"model_hide_done":             "Model hidden: %s (removed from %d routes and rule chains; restoring does not bring rule chains back)",
+	"model_unhide_done":           "Model restored: %s (added back to %d routes)",
+	"model_remove_done":           "Model permanently deleted: %s (removed from %d routes and rule chains)",
+	"confirm_model_remove":        "Permanently delete model %s? Discovery will not add it back; use `models add` to restore it.",
+	"state_hidden":                "hidden",
+	"col_plan":                    "PLAN",
+	"plan_subscription":           "paid subscription",
 	"route_mode":                  "Mode: %s",
 	"route_prompt":                "Prompt: %s",
 	"route_empty":                 "(no models)",
@@ -358,8 +386,8 @@ Commands:
   status                 version, uptime, addresses, today/month totals, health problems
   usage                  daily/monthly bar charts, top models/providers/keys
   keys                   API keys (list add pause resume delete show reset master)
-  providers              providers (list test enable disable set-key delete-key discover)
-  models                 models (list enable disable)
+  providers              providers (list test enable disable set-key delete-key discover subscription)
+  models                 models (list add enable disable hide unhide remove)
   routes                 custom routes (list show)
   requests               recent requests; requests show <id>
   settings               settings (get set)
@@ -383,8 +411,8 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 server not reachable, 4 login failed`,
 	"help_status":    "llm-router status\n  Version, uptime, addresses, sharing, today and month totals, health problems.",
 	"help_usage":     "llm-router usage [--days N] [--metric requests|tokens|errors]\n  Daily (up to 30 days) and monthly bar charts; this month's top models, providers and keys.",
 	"help_keys":      "llm-router keys [list]\nllm-router keys add <name>\nllm-router keys pause|resume <name|id>\nllm-router keys delete|reset <name|id>   (asks for confirmation)\nllm-router keys show <name|id>\nllm-router keys master [--reset]",
-	"help_providers": "llm-router providers [list]\nllm-router providers test|enable|disable|discover <id>\nllm-router providers set-key <id>   (key is read from a prompt or stdin, never from the command line)\nllm-router providers delete-key <id>   (asks for confirmation)",
-	"help_models":    "llm-router models [list] [--provider ID] [--all]\nllm-router models enable|disable <model-id>",
+	"help_providers": "llm-router providers [list]\nllm-router providers test|enable|disable|discover <id>\nllm-router providers set-key <id>   (key is read from a prompt or stdin, never from the command line)\nllm-router providers delete-key <id>   (asks for confirmation)\nllm-router providers subscription <id> on|off   (\"Paid subscription\" mark)",
+	"help_models":    "llm-router models [list] [--provider ID] [--all] [--hidden]\nllm-router models enable|disable <model-id>\nllm-router models add <provider-id> <model-id> [--name NAME]   (adds a model the provider list does not show)\nllm-router models hide|unhide <model-id>   (hide: turns it off and removes it from routes; unhide: turns it on and puts it back)\nllm-router models remove <model-id>   (permanent delete, asks first; use add to restore it)",
 	"help_routes":    "llm-router routes [list]\nllm-router routes show <name>",
 	"help_requests":  "llm-router requests [--limit N] [--errors]\nllm-router requests show <id>",
 	"help_settings":  "llm-router settings [get]\nllm-router settings set language tr|en | default-tier <quality> | ui-mode basic|advanced",
