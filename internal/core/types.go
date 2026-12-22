@@ -266,6 +266,9 @@ type Model struct {
 	SourceURL    string `json:"source_url"`
 	VerifiedAt   string `json:"verified_at"`
 	Notes        string `json:"notes,omitempty"`
+	// Hidden: kullanıcı yönlendirme sayfasında gizledi. Gizli model her zaman kapalıdır
+	// (Enabled=false); katalogda kalır, keşif geri eklemez, geri getirilince açılır.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 func (m Model) HasCap(c string) bool {

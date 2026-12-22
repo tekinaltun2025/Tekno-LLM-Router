@@ -1,6 +1,6 @@
 # Tekno LLM Router — Kod Haritası ve Devam Rehberi
 
-Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazıldı. Son tam inceleme: **2026-12-09** (sürüm 4.2.4). Satır numaraları zamanla kayar; **işlev/dosya adlarına** güvenin, satırı `grep -n` ile bulun.
+Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazıldı. Son tam inceleme: **2026-12-09** (sürüm 4.2.5). Satır numaraları zamanla kayar; **işlev/dosya adlarına** güvenin, satırı `grep -n` ile bulun.
 
 ## 1. Bir bakışta
 
@@ -39,7 +39,7 @@ Bu dosya, kod tabanını yeniden taramadan hızlıca devam edebilmek için yazı
 - **internal/freebie** — ücretsiz sağlayıcı keşfi (`Scan`, `Search`, `Add`, resmî katalog).
 
 ### Yönetim (internal/admin)
-- `admin.go` (sunucu, `withAuth` oturum+CSRF, login, `me`, `overview`, `putConfig`), `settings.go` (ayarlar, sağlayıcı CRUD/test/anahtar/keşif, `discoverModels` + elle ekleme `addProviderModel` (ortak `newCatalogModel`; `POST /admin/api/providers/{id}/models`), katalogdan silme `removeCatalogModel` (`POST /admin/api/models/remove`; `Config.RemovedModels` keşfi engeller, `unremoveModel` elle eklemede listeden çıkarır; claudecode silinemez; kuralın tek birincili ise 409), `withNewBase`, yönlendirme `getRouting/putRouting/validRouting`).
+- `admin.go` (sunucu, `withAuth` oturum+CSRF, login, `me`, `overview`, `putConfig`), `settings.go` (ayarlar, sağlayıcı CRUD/test/anahtar/keşif, `discoverModels` + elle ekleme `addProviderModel` (ortak `newCatalogModel`; `POST /admin/api/providers/{id}/models`), katalogdan silme `removeCatalogModel` (`POST /admin/api/models/remove`; `Config.RemovedModels` keşfi engeller, `unremoveModel` elle eklemede listeden çıkarır; claudecode silinemez; kuralın tek birincili ise 409), gizleme `hideCatalogModel`/`unhideCatalogModel` (`POST /admin/api/models/hide|unhide`; `Model.Hidden` + `Enabled=false`, `pruneModel` ile rotalardan çıkarır, çıkarılan rotaları `model_check_pruned` kaydına yazar, geri getirmede `restoreToRoutes` ile sona ekler; claudecode gizlenebilir), `withNewBase`, yönlendirme `getRouting/putRouting/validRouting`).
 - **`modelcheck.go`** — model kontrolü: `startCheck(mode, scope, trigger)`, `runModelCheck` (1 keşif → 2 listeden düşme → 3 gerçek soru sınaması → sağlayıcı düzeyi koruma → uygulama → 4 yalnız YENİ modelleri iliştirme), `reasonLabel`, `pruneModel`, `saveCheckState/loadCheckState` (Meta), zamanlayıcı. Kesin ret: 401/403/404, boş/geçersiz yanıt; 400/429/5xx/zaman aşımı geçici.
 - **`routeprompt.go`** — istemle yönlendirme doldurma: seçici LLM tarifi `promptSpec`'e çevirir; süzme/sıralama/adet kodla (`match`, `sortModels`); öznel ölçüt varsa kısa listeyi LLM sıralar.
 - **`v3.go` (3.0 uç noktaları):** `POST /admin/api/password` (`changePassword`; giriş ekranıyla aynı sınırlayıcı, diğer oturumlar düşer, çağıranınki kalır: `Store.SetAdminHashKeepSession`), `PUT /admin/api/routing/default-tier` (`putDefaultTier`; yalnız `Routing.DefaultTier`, kural sürümü yazmaz; değer `GET /admin/api/routing` → `routing.default_tier`), `POST /admin/api/sharing/off` (`sharingOff`), `POST /admin/api/people/{id}/enabled` (`setPersonEnabled`: duraklat/sürdür), `shareGuardAfterRemoval` (H2). `ui_mode` (basic|advanced): `Config.UIMode`, `PUT /admin/api/settings {"ui_mode"}`, `GET /admin/api/me`.

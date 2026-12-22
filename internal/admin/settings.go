@@ -540,6 +540,106 @@ func (s *Server) removeCatalogModel(w http.ResponseWriter, r *http.Request, sc s
 	WriteJSON(w, 200, map[string]any{"ok": true, "routes": routes})
 }
 
+// hideCatalogModel, modeli yönlendirme listesinden gizler ve kullanıma kapatır: model
+// bütün yönlendirmelerden ve kural zincirlerinden çıkar (hangi yönlendirmelerde olduğu
+// saklanır) ama katalogda kalır; keşif onu geri eklemez. unhideCatalogModel açar ve
+// özel yönlendirmelerine geri koyar.
+func (s *Server) hideCatalogModel(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := decode(r, &body); err != nil {
+		WriteJSON(w, 400, map[string]any{"error": err.Error()})
+		return
+	}
+	var target core.Model
+	found := false
+	for _, m := range s.App.Config().Models {
+		if m.ID == body.ID {
+			target, found = m, true
+			break
+		}
+	}
+	if !found {
+		WriteJSON(w, 404, map[string]any{"error": "model bulunamadı"})
+		return
+	}
+	var routes []string
+	err := s.App.Update(func(c *config.Config) error {
+		for i := range c.Models {
+			if c.Models[i].ID == target.ID {
+				// Sağlık kontrolü AutoDisabled modeli kendiliğinden açar; gizli model açılmamalı.
+				c.Models[i].Enabled, c.Models[i].AutoDisabled, c.Models[i].Hidden = false, false, true
+			}
+		}
+		routes = pruneModel(c, target.ID)
+		for _, rl := range c.Routing.Rules {
+			if rl.Primary == target.ID { // yedeği olmayan kuralın tek modeli
+				return fmt.Errorf("%s/%s kuralı yalnız bu modeli kullanıyor; önce kuralı değiştirin", rl.Task, rl.Tier)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		WriteJSON(w, 409, map[string]any{"error": err.Error()})
+		return
+	}
+	s.recordPruned(map[string][]string{target.ID: routes})
+	s.App.Store.Audit("admin", "model_hide", "provider="+target.ProviderID+" model="+target.UpstreamID)
+	WriteJSON(w, 200, map[string]any{"ok": true, "routes": routes})
+}
+
+// unhideCatalogModel, gizli modeli açar ve gizlenirken çıkarıldığı özel yönlendirmelere
+// (hâlâ varsa) geri ekler. Eski kural zincirleri geri yüklenmez.
+func (s *Server) unhideCatalogModel(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := decode(r, &body); err != nil {
+		WriteJSON(w, 400, map[string]any{"error": err.Error()})
+		return
+	}
+	var target core.Model
+	found := false
+	for _, m := range s.App.Config().Models {
+		if m.ID == body.ID {
+			target, found = m, true
+			break
+		}
+	}
+	if !found {
+		WriteJSON(w, 404, map[string]any{"error": "model bulunamadı"})
+		return
+	}
+	if !target.Hidden {
+		WriteJSON(w, 409, map[string]any{"error": "model gizli değil"})
+		return
+	}
+	var want []string
+	for _, e := range s.loadPruned() {
+		if e.Model == target.ID {
+			want = e.Routes
+		}
+	}
+	restored := []string{}
+	err := s.App.Update(func(c *config.Config) error {
+		for i := range c.Models {
+			if c.Models[i].ID == target.ID {
+				c.Models[i].Hidden, c.Models[i].Enabled = false, true
+			}
+		}
+		restored = append(restored, restoreToRoutes(c, target.ID, want)...)
+		return nil
+	})
+	if err != nil {
+		WriteJSON(w, 409, map[string]any{"error": err.Error()})
+		return
+	}
+	s.dropPruned(map[string]bool{target.ID: true})
+	s.App.Store.Audit("admin", "model_unhide", "provider="+target.ProviderID+" model="+target.UpstreamID)
+	WriteJSON(w, 200, map[string]any{"ok": true, "routes": restored})
+}
+
 // addProviderModel, sağlayıcının model listesinde bulunmayan bir modeli elle ekler
 // (ör. /models uç noktası olmayan sunucular, listede çıkmayan yeni modeller).
 func (s *Server) addProviderModel(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
@@ -578,6 +678,9 @@ func (s *Server) addProviderModel(w http.ResponseWriter, r *http.Request, sc ses
 	err := s.App.Update(func(c *config.Config) error {
 		for _, m := range c.Models {
 			if m.ProviderID == id && m.UpstreamID == up {
+				if m.Hidden {
+					return fmt.Errorf("%s zaten kayıtlı ama gizli; Gizlenenler bölümünden geri getirin", up)
+				}
 				if !m.Enabled {
 					return fmt.Errorf("%s zaten kayıtlı ama kapalı; Gelişmiş bölümündeki model tablosundan açın", up)
 				}
@@ -740,6 +843,11 @@ func (s *Server) putModels(w http.ResponseWriter, r *http.Request, sc sessionCtx
 		return
 	}
 	err := s.App.Update(func(c *config.Config) error {
+		for i := range body.Models {
+			if body.Models[i].Enabled { // tabloda açılan model artık gizli sayılmaz
+				body.Models[i].Hidden = false
+			}
+		}
 		c.Models = body.Models
 		return nil
 	})

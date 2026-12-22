@@ -1777,6 +1777,41 @@ async function renderRouting() {
     [idIn, nameIn].forEach((el) => el.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } }));
     return h("div", { class: "row", style: "gap:6px;margin-top:8px;flex-wrap:wrap", title: t("manual_model_hint") }, idIn, nameIn, btn);
   };
+  // Gizlenen modeller: kapalıdırlar, yönlendirmelerde yoktur; Geri getir açar ve eski yönlendirmelerine koyar.
+  const hiddenModels = (p, list) => {
+    if (!list.length) return null;
+    const openMap = (state.hiddenTreeOpen = state.hiddenTreeOpen || {});
+    return h("details", { class: "routing-hidden", style: "margin-top:8px", open: openMap[p.id] || undefined, ontoggle: (e) => { openMap[p.id] = e.target.open; } },
+      h("summary", { class: "hint", text: t("hidden_models") + " (" + list.length + ")" }),
+      h("div", { class: "grid", style: "gap:4px;margin-top:4px;grid-template-columns:minmax(0,1fr)" }, list.map((m) => h("div", { class: "routing-model" },
+        h("span", { class: "rm-name", title: m.id, text: modelLabel(m) }),
+        h("button", {
+          class: "small", text: t("unhide_model"),
+          onclick: async () => {
+            try {
+              const res = await api("/admin/api/models/unhide", "POST", { id: m.id });
+              // Kaydedilmemiş taslak varsa model oraya da dönsün; yoksa bir sonraki Kaydet onu yeniden çıkarır.
+              if (state.routeDraft) state.routeDraft = state.routeDraft.map((r) => (res.routes || []).includes(r.name) && !(r.models || []).includes(m.id) ? Object.assign({}, r, { models: (r.models || []).concat([m.id]) }) : r);
+              toast(modelLabel(m) + " — " + t("model_unhidden"), "ok");
+              await renderRouting();
+            } catch (e) { toast(e.message, "bad"); }
+          },
+        }),
+        // Kalıcı silme: model katalogdan çıkar, Modelleri getir geri eklemez (Elle ekle ile dönülür).
+        h("button", {
+          class: "small danger", text: t("delete_model_forever"),
+          disabled: p.kind === "claudecode",
+          title: p.kind === "claudecode" ? t("remove_model_bridge") : t("remove_model"),
+          onclick: async () => {
+            if (!window.confirm(modelLabel(m) + "\n\n" + t("remove_model_confirm"))) return;
+            try {
+              await api("/admin/api/models/remove", "POST", { id: m.id });
+              toast(modelLabel(m) + " — " + t("model_removed"), "ok");
+              await renderRouting();
+            } catch (e) { toast(e.message, "bad"); }
+          },
+        })))));
+  };
   const tree = providers.filter((p) => p.enabled).map((p) => {
     const ms = models.filter((m) => m.provider_id === p.id && m.enabled);
     const open = state.providerTreeOpen[p.id] !== false;
@@ -1809,23 +1844,22 @@ async function renderRouting() {
               await persistRoutes(routes.map((r) => r.name === selected.name ? Object.assign({}, r, { models: ids }) : r), selected.name);
             },
           }),
-          // Modeli sağlayıcı listesinden, bütün yönlendirmelerden ve kural zincirlerinden siler (hemen kalıcı; Modelleri getir geri eklemez).
+          // Modeli gizler ve kullanıma kapatır; bütün yönlendirmelerden çıkar. Gizlenenler bölümünden geri getirilir.
           h("button", {
             class: "small danger", text: "−",
-            disabled: p.kind === "claudecode",
-            title: p.kind === "claudecode" ? t("remove_model_bridge") : t("remove_model"),
+            title: t("hide_model"),
             onclick: async () => {
-              if (!window.confirm(modelLabel(m) + "\n\n" + t("remove_model_confirm"))) return;
               try {
-                await api("/admin/api/models/remove", "POST", { id: m.id });
+                await api("/admin/api/models/hide", "POST", { id: m.id });
                 // Kaydedilmemiş taslakta kalan kimlik bir sonraki Kaydet'i bozmasın.
                 if (state.routeDraft) state.routeDraft = state.routeDraft.map((r) => Object.assign({}, r, { models: (r.models || []).filter((id) => id !== m.id) }));
-                toast(modelLabel(m) + " — " + t("model_removed"), "ok");
+                toast(modelLabel(m) + " — " + t("model_hidden"), "ok");
                 await renderRouting();
               } catch (e) { toast(e.message, "bad"); }
             },
           }));
       })) : h("div", { class: "hint" + (state.discoverInfo[p.id] && state.discoverInfo[p.id].error ? " bad" : ""), style: "margin-top:6px", text: discoverNote(p) }),
+      hiddenModels(p, models.filter((m) => m.provider_id === p.id && m.hidden)),
       p.kind === "claudecode" ? null : addManualModel(p));
   });
   const treeBox = tree.length

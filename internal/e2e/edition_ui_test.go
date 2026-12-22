@@ -20,14 +20,15 @@ func TestBrowserUIServed(t *testing.T) {
 	}
 }
 
-// Yönlendirme sayfasındaki "modeli listeden tamamen sil" (−) düğmesi: betik düğmeyi kurar,
-// dört metin anahtarı hem Türkçe hem İngilizce blokta tanımlıdır.
-func TestRoutingRemoveModelWired(t *testing.T) {
+// Yönlendirme sayfasındaki "modeli gizle" (−) düğmesi, Gizlenenler bölümü (Geri getir,
+// Kalıcı sil): betik düğmeleri kurar, metin anahtarları hem Türkçe hem İngilizce blokta tanımlıdır.
+func TestRoutingHideModelWired(t *testing.T) {
 	h := newHarness(t, opts{})
 	ad, _, _ := adminLogin(t, h, "pw-edition-ui-123")
 	_, _, app := edGet(t, ad.URL+"/app.js")
 	_, _, i18n := edGet(t, ad.URL+"/i18n.js")
-	for _, k := range []string{"remove_model", "remove_model_confirm", "model_removed", "remove_model_bridge"} {
+	for _, k := range []string{"hide_model", "model_hidden", "hidden_models", "unhide_model", "model_unhidden", "delete_model_forever",
+		"remove_model", "remove_model_confirm", "model_removed", "remove_model_bridge"} {
 		if !strings.Contains(app, `t("`+k+`")`) {
 			t.Errorf("app.js %q anahtarını kullanmıyor", k)
 		}
