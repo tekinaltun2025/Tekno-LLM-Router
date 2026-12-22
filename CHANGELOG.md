@@ -1,5 +1,14 @@
 # Değişiklik Günlüğü
 
+## 4.2.4 — 2026-12-22
+
+- **Modeli listeden tamamen silme (−):** Yönlendirme tablosu sayfasında, sağdaki sağlayıcı-model listesinde her modelin **+** düğmesinin yanında yeni **−** düğmesi var. Basınca (onaydan sonra) model sağlayıcının model listesinden tamamen silinir; bütün isimli yönlendirmelerden ve kural zincirlerinden de çıkar. Kaydet gerekmez, silme sunucuda hemen uygulanır.
+- **Geri gelmez:** Silinen modeller yapılandırmada `removed_models` altında (sağlayıcı kimliği → upstream kimlikleri) tutulur; "Modelleri getir" ve otomatik keşif bunları geri eklemez. Geri getirmek için **Elle ekle** kullanılır, model listeden çıkar. Sağlayıcı silinirse onun listesi de gider.
+- **Kurallar:** Claude Code köprüsünün modelleri silinemez (köprü her açılışta ekler). Bir kural (görev × kademe) yalnız o modeli birincil olarak kullanıyor ve yedeği yoksa silme reddedilir (409, "önce kuralı değiştirin"); yedeği varsa birincil yedeğe geçer. İzin ve engel listeleri (`allow/deny`) güncellenmez.
+- **Arayüz:** Kaydedilmemiş yönlendirme taslağında silinen model varsa taslaktan da çıkar. Sağdaki liste 1024 px genişlikte yatay kayıyor, **+** düğmesi kesiliyordu; sütun genişliği sınırlandı.
+- **Dikkat (eski sürüme dönüş):** `removed_models` içeren bir yapılandırmayı 4.2.3 ve öncesi sürümler yüklemez (bilinmeyen alan). Hiç model silinmezse alan yazılmaz ve hiçbir şey değişmez.
+- **Sınırlar:** Komut satırı ve metin arayüzünde silme yok. "Silinen geri gelmiyor" davranışı sahte `/v1/models` sunucusuyla Go testinde kanıtlandı; gerçek bir sağlayıcıyla denenmedi.
+
 ## 4.2.3 — 2026-12-16
 
 - **Elle model ekleme:** Yönlendirme tablosu sayfasında, sağlayıcı listesinde her sağlayıcının altında model kimliği (ör. `gpt-5-mini`) ve isteğe bağlı görünen ad kutusu ile **Elle ekle** düğmesi var (Enter da ekler). Sağlayıcının model listesinde çıkmayan ya da `/models` adresi olmayan sunucuların modelleri bu yolla kataloğa girer ve yönlendirmeye **+** ile eklenir. Kayıt keşfedilen modellerle aynı biçimde oluşur (yetenek, kalite ve hız model adından tahmin edilir; fiyat boş). Aynı model ikinci kez eklenemez, kimlikte boşluk olamaz (en çok 200 karakter), Claude Code köprüsüne model eklenemez. Yeni uç: `POST /admin/api/providers/{id}/models`.
