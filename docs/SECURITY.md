@@ -12,7 +12,7 @@
 
 ## Kimlik ve sırlar
 
-- Yönetim parolası ilk açılışta rastgele üretilir, bir kez gösterilir, argon2id ile saklanır.
+- Yönetim parolasını ilk kurulumda kullanıcı belirler (en az 6 karakter; tarayıcı, `llm-router tui` ya da `llm-router password`); hiçbir parola üretilip gösterilmez. Yalnız argon2id özeti saklanır. Kurulum ucu (`/admin/api/setup`) yalnız parola yokken çalışır, yalnız loopback yönetim dinleyicisinden erişilir.
 - Kişi anahtarları 32 bayt rastgelelik taşır; yalnız SHA-256 özeti saklanır. Düz anahtar yalnız oluşturma yanıtında ve eşleştirme tesliminde bir kez görünür.
 - Sağlayıcı anahtarı sırasıyla ortam değişkeni, işletim sistemi anahtarlığı, `master.key` (0600) ile şifrelenmiş yerel kasa olarak çözülür. Hiçbir uç anahtarı döndürmez; kayıtlar ve hata mesajları anahtarı içermez.
 - Bağlı cihaz anahtarı Ed25519'dur. Özel anahtar cihazdan çıkmaz. Sunucu, kişi anahtarına bağlı cihaz için imza ve tek kullanımlık nonce ister; çalınan kişi anahtarı başka makinede çalışmaz.

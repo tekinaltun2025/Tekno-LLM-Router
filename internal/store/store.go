@@ -1214,6 +1214,18 @@ func (s *Store) AdminHash() (string, bool, error) {
 	return h, err == nil, err
 }
 
+// SetAdminHashIfEmpty, parolayı yalnız hiç belirlenmemişse yazar (ilk kurulum).
+// İki kurulum aynı anda gelirse yalnız biri true alır; oturumlara dokunmaz.
+func (s *Store) SetAdminHashIfEmpty(hash string) (bool, error) {
+	res, err := s.db.Exec(`INSERT INTO admin (id,password_hash,created_at) VALUES (1,?,?)
+ ON CONFLICT(id) DO NOTHING`, hash, nowMS())
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 func (s *Store) SetAdminHash(hash string) error {
 	tx, err := s.db.Begin()
 	if err != nil {

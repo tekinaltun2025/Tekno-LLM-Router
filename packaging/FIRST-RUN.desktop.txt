@@ -12,13 +12,13 @@ isterseniz "CLI" ya da "Masaustu + CLI" paketini indirin.
 
 Ardindan tarayici acilir:  http://127.0.0.1:8788
 
-Ilk acilista YONETIM PAROLASI bir kez gosterilir. (Windows'ta yonlendirici arka
-planda calistigi icin gorunmez: asagidaki sifirlama kisayoluyla yeni parola alin.)
-Parolayi hemen kaydedin. Kaybederseniz:
+YONETIM PAROLASINI ILK ACILISTA SIZ BELIRLERSINIZ (en az 6 karakter): tarayicidaki
+"Yonetim parolasini belirleyin" ekrani gelir. Hicbir parola uretilip gosterilmez.
+Sonradan Ayarlar sayfasindan degistirebilirsiniz. Unutursaniz:
   - Windows     : "Yonetim parolasini sifirla.bat" dosyasina cift tiklayin
   - Linux/macOS : "Tekno LLM Router - Parola sifirla.sh" dosyasini calistirin
   - ya da terminalden: llm-router --reset-admin
-  Yonlendirici calisirken de olur; yeni parola bir kez gosterilir, acik oturumlar kapanir.
+  Acilan terminal yeni parolayi sorar; yonlendirici calisirken de olur, acik oturumlar kapanir.
 
 Adresler
   Yonetim ekrani : http://127.0.0.1:8788

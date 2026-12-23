@@ -58,7 +58,7 @@ var dictTR = map[string]string{
 	"prompt_admin_password":   "Yönetim parolası",
 	"prompt_provider_key":     "%s sağlayıcı anahtarı",
 	"prompt_current_password": "Mevcut parola",
-	"prompt_new_password":     "Yeni parola (en az 12 karakter)",
+	"prompt_new_password":     "Yeni parola (en az 6 karakter)",
 	"prompt_repeat_password":  "Yeni parolayı yineleyin",
 	"warning":                 "Uyarı",
 	"estimated":               "tahmini",
@@ -173,6 +173,7 @@ var dictTR = map[string]string{
 	"backup_warning":            "DİKKAT: yedek dosyası sağlayıcı ve API anahtarlarını DÜZ METİN içerir; güvenli saklayın.",
 	"backup_written":            "Yedek yazıldı: %s (%d bayt)",
 	"password_changed":          "Yönetim parolası değiştirildi.",
+	"password_set":              "Yönetim parolası belirlendi.",
 	"logged_in":                 "Giriş yapıldı: %s (yol: %s)",
 	"not_logged_in":             "Kayıtlı oturum yok.",
 	"logged_out":                "Oturum kapatıldı.",
@@ -196,7 +197,7 @@ Komutlar:
   settings               ayarlar (get set)
   sharing                paylaşım durumu; sharing off
   backup export [dosya]  tam yedek (anahtarlar düz metin!)
-  password               yönetim parolasını değiştir
+  password               yönetim parolasını belirle / değiştir
   login | logout         oturum aç / kapat
   api <YÖNTEM> <yol>     ham yönetim API çağrısı
   tui                    tam ekran arayüz (6 sekme; tarayıcıdaki panoyla aynı sunucu)
@@ -221,7 +222,7 @@ Genel bayraklar (komuttan önce ya da sonra):
 	"help_settings":  "llm-router settings [get]\nllm-router settings set language tr|en | default-tier <kalite> | ui-mode basic|advanced",
 	"help_sharing":   "llm-router sharing [status]\nllm-router sharing off",
 	"help_backup":    "llm-router backup export [dosya|-]\n  Sağlayıcı ve API anahtarlarını düz metin içerir.",
-	"help_password":  "llm-router password\n  Yönetim parolasını değiştirir (terminal gerekir).",
+	"help_password":  "llm-router password\n  Yönetim parolasını belirler (ilk kurulum) ya da değiştirir (terminal gerekir).",
 	"help_login":     "llm-router login\n  Yeni oturum açar (jeton dosyası, LLM_ROUTER_ADMIN_PASSWORD ya da parola istemi).",
 	"help_logout":    "llm-router logout\n  Sunucudaki ve yerel önbellekteki oturumu kapatır.",
 	"help_api":       "llm-router api <GET|POST|PUT|DELETE> <yol> [--data JSON|@dosya|@-]\n  Yol `/admin/api/...` ya da kısa biçim (örn. overview).",
@@ -255,7 +256,7 @@ var dictEN = map[string]string{
 	"prompt_admin_password":   "Admin password",
 	"prompt_provider_key":     "API key for provider %s",
 	"prompt_current_password": "Current password",
-	"prompt_new_password":     "New password (at least 12 characters)",
+	"prompt_new_password":     "New password (at least 6 characters)",
 	"prompt_repeat_password":  "Repeat the new password",
 	"warning":                 "Warning",
 	"estimated":               "estimated",
@@ -370,6 +371,7 @@ var dictEN = map[string]string{
 	"backup_warning":            "WARNING: the backup file holds provider and API keys in PLAIN TEXT; store it safely.",
 	"backup_written":            "Backup written: %s (%d bytes)",
 	"password_changed":          "Admin password changed.",
+	"password_set":              "Admin password set.",
 	"logged_in":                 "Logged in: %s (method: %s)",
 	"not_logged_in":             "No saved session.",
 	"logged_out":                "Logged out.",
@@ -393,7 +395,7 @@ Commands:
   settings               settings (get set)
   sharing                sharing status; sharing off
   backup export [file]   full backup (keys in plain text!)
-  password               change the admin password
+  password               set / change the admin password
   login | logout         open / close a session
   api <METHOD> <path>    raw admin API call
   tui                    full-screen interface (6 tabs; same server as the browser)
@@ -418,7 +420,7 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 server not reachable, 4 login failed`,
 	"help_settings":  "llm-router settings [get]\nllm-router settings set language tr|en | default-tier <quality> | ui-mode basic|advanced",
 	"help_sharing":   "llm-router sharing [status]\nllm-router sharing off",
 	"help_backup":    "llm-router backup export [file|-]\n  Contains provider and API keys in plain text.",
-	"help_password":  "llm-router password\n  Changes the admin password (needs a terminal).",
+	"help_password":  "llm-router password\n  Sets the admin password (first run) or changes it (needs a terminal).",
 	"help_login":     "llm-router login\n  Opens a fresh session (token file, LLM_ROUTER_ADMIN_PASSWORD or a password prompt).",
 	"help_logout":    "llm-router logout\n  Closes the session on the server and in the local cache.",
 	"help_api":       "llm-router api <GET|POST|PUT|DELETE> <path> [--data JSON|@file|@-]\n  The path is `/admin/api/...` or a short form (e.g. overview).",

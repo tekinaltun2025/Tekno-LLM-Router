@@ -331,9 +331,16 @@ func (r *run) cmdPassword(ctx context.Context) error {
 		return err
 	}
 	ask := func(key string) (string, error) { return r.secret(r.T(key)) }
-	cur, err := ask("prompt_current_password")
-	if err != nil {
-		return err
+	// İlk kurulum: parola henüz yok; mevcut parola sorulmaz, ilk parola belirlenir.
+	first := false
+	if me, merr := c.Me(ctx); merr == nil && me.SetupRequired {
+		first = true
+	}
+	cur := ""
+	if !first {
+		if cur, err = ask("prompt_current_password"); err != nil {
+			return err
+		}
 	}
 	nw, err := ask("prompt_new_password")
 	if err != nil {
@@ -346,11 +353,20 @@ func (r *run) cmdPassword(ctx context.Context) error {
 	if nw != again {
 		return &cmdError{msg: r.T("err_password_mismatch")}
 	}
-	if err := c.ChangePassword(ctx, cur, nw); err != nil {
+	if first {
+		err = c.Setup(ctx, nw)
+	} else {
+		err = c.ChangePassword(ctx, cur, nw)
+	}
+	if err != nil {
 		return err
 	}
 	if r.o.json {
 		return r.printJSON(map[string]any{"ok": true})
+	}
+	if first {
+		r.println(r.T("password_set"))
+		return nil
 	}
 	r.println(r.T("password_changed"))
 	return nil

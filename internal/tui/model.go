@@ -123,6 +123,9 @@ func New(ctx context.Context, o Options) Model {
 	m.dash.kind = "requests"
 	m.rq.filter = newInput("", false)
 	m.prov.filter = newInput("", false)
+	if o.Me.SetupRequired { // ilk kurulum: parola belirleme formu açılışta gelir
+		m.dlg = m.setupDialog()
+	}
 	return m
 }
 

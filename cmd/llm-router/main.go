@@ -31,7 +31,7 @@ func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
 	cfgPath := flag.String("config", "", "config file (default ~/.config/llm-router/config.json)")
 	dataDir := flag.String("data", "", "data directory (default ~/.local/share/llm-router)")
-	reset := flag.Bool("reset-admin", false, "reset the admin password and print a new one")
+	reset := flag.Bool("reset-admin", false, "reset the admin password (asks for a new one in the terminal)")
 	version := flag.Bool("version", false, "print version")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Tekno LLM Router %s (%s)\n\nUsage: llm-router [flags]          start the server\n%s\nServer flags:\n",
@@ -77,23 +77,14 @@ func main() {
 	}
 
 	if *reset {
-		pw, err := secure.GeneratePassword()
-		if err != nil {
-			log.Fatalf("password: %v", err)
+		if err := resetAdmin(st, os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "Hata:", err)
+			os.Exit(1)
 		}
-		hash, err := secure.HashPassword(pw)
-		if err != nil {
-			log.Fatalf("password hash: %v", err)
-		}
-		if err := st.SetAdminHash(hash); err != nil {
-			log.Fatalf("admin reset: %v", err)
-		}
-		st.Audit("cli", "admin_password_reset", "")
-		printPassword(pw, cfg.AdminPort)
 		return
 	}
 
-	password, firstRun, err := ensureAdmin(st)
+	passwordSet, err := ensureAdmin(st)
 	if err != nil {
 		log.Fatalf("admin init: %v", err)
 	}
@@ -109,10 +100,7 @@ func main() {
 	// CLI'siz sürümde (nocli) jeton üretilmez: kullanacak istemci yok.
 	defer startLocalToken(app)()
 
-	printBanner(cfg, *cfgPath, *dataDir, firstRun)
-	if firstRun && password != "" {
-		printPassword(password, cfg.AdminPort)
-	}
+	printBanner(cfg, *cfgPath, *dataDir, passwordSet)
 	if !cfg.Consent.Accepted {
 		fmt.Println("  İlk açılış notu: fatura ve sorumluluk size aittir;")
 		fmt.Println("  ücret almak yeniden satış sayılabilir; misafir trafiğinde içeriğin")
@@ -140,61 +128,36 @@ func main() {
 	log.Printf("shutting down")
 }
 
-func ensureAdmin(st *store.Store) (string, bool, error) {
+// ensureAdmin, yönetim parolası varsa true döner. Yoksa ve LLM_ROUTER_ADMIN_PASSWORD
+// verilmişse (katılımsız kurulum) onu yazar. İkisi de yoksa parola üretilmez:
+// ilk açılışta yönetim ekranı (ya da llm-router password) kullanıcıdan ister.
+func ensureAdmin(st *store.Store) (bool, error) {
 	_, ok, err := st.AdminHash()
-	if err != nil {
-		return "", false, err
-	}
-	if ok {
-		return "", false, nil
+	if err != nil || ok {
+		return ok, err
 	}
 	pw := os.Getenv("LLM_ROUTER_ADMIN_PASSWORD")
-	fromEnv := pw != ""
-	if fromEnv && len([]rune(pw)) < 12 {
-		return "", false, errors.New("LLM_ROUTER_ADMIN_PASSWORD en az 12 karakter olmalı")
-	}
 	if pw == "" {
-		pw, err = secure.GeneratePassword()
-		if err != nil {
-			return "", false, err
-		}
+		return false, nil
+	}
+	if len([]rune(pw)) < minPasswordLen {
+		return false, errors.New("LLM_ROUTER_ADMIN_PASSWORD en az 6 karakter olmalı")
 	}
 	h, err := secure.HashPassword(pw)
 	if err != nil {
-		return "", false, err
+		return false, err
 	}
-	if err := st.SetAdminHash(h); err != nil {
-		return "", false, err
+	created, err := st.SetAdminHashIfEmpty(h)
+	if err != nil {
+		return false, err
 	}
-	st.Audit("system", "admin_initialised", map[bool]string{true: "env", false: "generated"}[fromEnv])
-	if fromEnv {
-		return "", true, nil
+	if created {
+		st.Audit("system", "admin_initialised", "env")
 	}
-	return pw, true, nil
+	return true, nil
 }
 
-func printPassword(pw string, port int) {
-	fmt.Println()
-	fmt.Println("============================================================")
-	fmt.Println("  YÖNETİM PAROLASI — BİR KEZ GÖSTERİLİR, ŞİMDİ KAYDEDİN")
-	// Parola satır başında, tek başına: satırı seçip kopyalayınca boşluk gelmesin.
-	fmt.Println()
-	fmt.Println(pw)
-	fmt.Println()
-	if edition.HasUI {
-		fmt.Printf("  Yönetim: http://127.0.0.1:%d\n", port)
-	} else {
-		// CLI sürümünde tarayıcı arayüzü yok; aynı makinede parola da gerekmez.
-		fmt.Println("  Yönetim: llm-router tui   (bu makinede parola sormaz)")
-		fmt.Printf("  Başka bir adresten bağlanırken (--url http://...:%d) bu parola gerekir.\n", port)
-	}
-	fmt.Println("  Parola yalnızca argon2id özeti olarak saklanır.")
-	fmt.Println("  Kaybederseniz: llm-router --reset-admin")
-	fmt.Println("============================================================")
-	fmt.Println()
-}
-
-func printBanner(cfg *config.Config, cfgPath, dataDir string, firstRun bool) {
+func printBanner(cfg *config.Config, cfgPath, dataDir string, passwordSet bool) {
 	fmt.Println()
 	fmt.Println("Tekno LLM Router", Version)
 	fmt.Printf("  Edition: %s\n", edition.ThisLabel("en"))
@@ -208,6 +171,13 @@ func printBanner(cfg *config.Config, cfgPath, dataDir string, firstRun bool) {
 	fmt.Printf("  Config : %s\n", cfgPath)
 	fmt.Printf("  Data   : %s\n", dataDir)
 	fmt.Printf("  Sharing: %s\n", cfg.Sharing.Mode)
+	if !passwordSet {
+		if edition.HasUI {
+			fmt.Printf("  Yönetim parolası henüz belirlenmedi: %s adresini açıp belirleyin (ya da: llm-router password).\n", cfg.AdminBaseURL())
+		} else {
+			fmt.Println("  Yönetim parolası henüz belirlenmedi: llm-router tui (ya da: llm-router password) ile belirleyin.")
+		}
+	}
 	fmt.Println("  Provider keys never leave this machine; logs are metadata-only by default.")
 	fmt.Println()
 }

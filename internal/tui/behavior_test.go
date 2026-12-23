@@ -679,7 +679,7 @@ func TestSettingsPassword(t *testing.T) {
 	}
 	setForm("eskiparola-12345", "kisa", "kisa")
 	hh.press("enter")
-	hh.mustContain("en az 12 karakter olmalı")
+	hh.mustContain("en az 6 karakter olmalı")
 	// aynı parola
 	setForm("eskiparola-12345", "eskiparola-12345", "eskiparola-12345")
 	hh.press("enter")
@@ -912,5 +912,40 @@ func TestMouseRowsWheelAndDashboardScroll(t *testing.T) {
 	lay = hh2.m.dashLayout()
 	if cl := lay.recentTop + hh2.m.dash.cur; cl < hh2.m.dash.off || cl >= hh2.m.dash.off+lay.viewH {
 		t.Fatalf("cursor line %d outside the view [%d,%d)", cl, hh2.m.dash.off, hh2.m.dash.off+lay.viewH)
+	}
+}
+
+// İlk kurulum: parola henüz yokken TUI açılışta "parolayı belirle" formunu gösterir; mevcut parola
+// sorulmaz, uyuşmayan/kısa parola reddedilir, geçerli parola Setup ile gider.
+func TestFirstRunSetupDialog(t *testing.T) {
+	api := richAPI()
+	api.me.SetupRequired = true
+	hh := newHarness(t, api, 120, 35)
+	hh.mustContain("Yönetim parolasını belirle", "İlk kurulum")
+	hh.mustNotContain("Mevcut parola")
+	setForm := func(vals ...string) {
+		for i, v := range vals {
+			hh.m.dlg.inputs[i].set(v)
+		}
+		hh.m.dlg.focus = len(vals) - 1
+	}
+	setForm("ilk-kurulum-parolasi-1", "baska-bir-parola-0000")
+	hh.press("enter")
+	hh.mustContain("eşleşmiyor")
+	setForm("kisa", "kisa")
+	hh.press("enter")
+	hh.mustContain("en az 6 karakter")
+	if api.count("Setup") != 0 {
+		t.Fatalf("geçersiz form Setup çağırmamalı: %v", api.calls)
+	}
+	setForm("ilk-kurulum-parolasi-1", "ilk-kurulum-parolasi-1")
+	hh.press("enter")
+	if !api.called("Setup:ilk-kurulum-parolasi-1") {
+		t.Fatalf("Setup çağrılmalı: %v", api.calls)
+	}
+	hh.mustNotContain("ilk-kurulum")
+	hh.mustContain("Yönetim parolası belirlendi")
+	if hh.m.me.SetupRequired {
+		t.Fatal("kurulumdan sonra SetupRequired kapanmalı")
 	}
 }

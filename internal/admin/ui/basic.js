@@ -618,7 +618,7 @@ function passwordModal() {
     e.preventDefault();
     err.textContent = "";
     if (nw.value !== rep.value) { err.textContent = t("b_pw_mismatch"); rep.focus(); return; }
-    if ([...nw.value].length < 12) { err.textContent = t("b_pw_short"); nw.focus(); return; }
+    if ([...nw.value].length < 6) { err.textContent = t("b_pw_short"); nw.focus(); return; }
     if (nw.value === cur.value) { err.textContent = t("b_pw_same"); nw.focus(); return; }
     save.disabled = true;
     try {
@@ -629,7 +629,7 @@ function passwordModal() {
       const m = ex.message || "";
       if (ex.status === 429) err.textContent = t("b_pw_throttled") + (ex.data && ex.data.retry_after ? ": " + ex.data.retry_after : "");
       else if (/wrong password/i.test(m)) { err.textContent = t("b_pw_wrong"); cur.focus(); }
-      else if (/at least 12/i.test(m)) err.textContent = t("b_pw_short");
+      else if (/at least 6/i.test(m)) err.textContent = t("b_pw_short");
       else if (/differ/i.test(m)) err.textContent = t("b_pw_same");
       else if (m !== "login required") err.textContent = m;
     } finally { save.disabled = false; }

@@ -228,6 +228,9 @@ func (a *Authenticator) withPassword(ctx context.Context, c *Client, pw, source 
 	var ae *APIError
 	if errors.As(err, &ae) {
 		msg := "login failed: " + ae.Message
+		if ae.Status == 409 {
+			msg = "login failed: the admin password is not set yet — set it in the router's browser screen or run `llm-router password` on the router's machine"
+		}
 		if source != "" {
 			msg += " (" + source + ")"
 		}

@@ -84,16 +84,16 @@ case "$EDITION" in
     ;;
   desktop)
     echo "Başlat:      llm-router            (ya da: Tekno LLM Router.sh)"
-    echo "Yönetim:     http://127.0.0.1:8788 (parola bir kez gösterilir, kaydedin)"
+    echo "Yönetim:     http://127.0.0.1:8788 (ilk açılışta parolayı siz belirlersiniz)"
     ;;
   *)
     echo "Başlat:      llm-router            (ya da: Tekno LLM Router.sh)"
-    echo "Yönetim:     http://127.0.0.1:8788 (parola bir kez gösterilir, kaydedin)"
+    echo "Yönetim:     http://127.0.0.1:8788 (ilk açılışta parolayı siz belirlersiniz)"
     echo "Terminalde:  llm-router tui        (bu makinede parola gerekmez; ya da: Tekno LLM Router Terminal.sh)"
     ;;
 esac
 echo "API:         http://127.0.0.1:8787/v1"
-echo "Parola sıfırla: llm-router --reset-admin"
+echo "Parola sıfırla: llm-router --reset-admin   (yeni parolayı sorar)"
 if [ "$OS" = "Darwin" ]; then
   echo
   echo "macOS notu: ikili dosyalar kod imzalı değildir. Gatekeeper engellerse:"

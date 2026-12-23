@@ -24,7 +24,8 @@ type Me struct {
 	ConfigPath      string `json:"config_path"`
 	DataDir         string `json:"data_dir"`
 	ConsentAccepted bool   `json:"consent_accepted"`
-	Edition         string `json:"edition"` // sunucunun paketi (eski sunucuda boş)
+	Edition         string `json:"edition"`        // sunucunun paketi (eski sunucuda boş)
+	SetupRequired   bool   `json:"setup_required"` // yönetim parolası henüz belirlenmemiş (eski sunucuda false)
 }
 
 // Totals, bir dönemin toplamlarıdır (bugün / bu ay).

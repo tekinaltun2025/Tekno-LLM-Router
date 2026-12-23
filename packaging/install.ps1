@@ -27,13 +27,13 @@ Write-Host "Start:      llm-router"
 if ($edition -eq "cli") {
     Write-Host "Manage:     llm-router tui   (no browser interface in this edition; no password needed on this machine)"
 } else {
-    Write-Host "Admin:      http://127.0.0.1:8788   (password is printed once, save it)"
+    Write-Host "Admin:      http://127.0.0.1:8788   (you choose the password on first run)"
 }
 if ($edition -eq "desktop-cli") {
     Write-Host "Terminal:   llm-router tui   (no password needed on this machine)"
 }
 Write-Host "API:        http://127.0.0.1:8787/v1"
-Write-Host "Reset pass: llm-router --reset-admin"
+Write-Host "Reset pass: llm-router --reset-admin   (asks for a new one)"
 Write-Host ""
 Write-Host "If Windows Defender SmartScreen appears, choose 'More info' then 'Run anyway'."
 Write-Host "The binary is not code-signed in this build."
