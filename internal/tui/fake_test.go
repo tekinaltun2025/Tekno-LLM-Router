@@ -80,7 +80,8 @@ func (f *fakeAPI) reset() {
 	f.mu.Unlock()
 }
 
-func (f *fakeAPI) Me(ctx context.Context) (cli.Me, error) { return f.me, f.rec("Me") }
+func (f *fakeAPI) Setup(ctx context.Context, password string) error { return f.rec("Setup", password) }
+func (f *fakeAPI) Me(ctx context.Context) (cli.Me, error)           { return f.me, f.rec("Me") }
 func (f *fakeAPI) Overview(ctx context.Context) (cli.Overview, error) {
 	return f.ov, f.rec("Overview")
 }

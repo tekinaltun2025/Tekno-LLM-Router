@@ -17,10 +17,10 @@ Terminalden yonetim:
     llm-router.exe status
     llm-router.exe help
 
-Yonetim parolasi (tarayici girisi icin) arka planda calisirken gorunmez. Almak ya da
-yenisini uretmek icin "Yonetim parolasini sifirla.bat" dosyasina cift tiklayin
-(ya da: llm-router.exe --reset-admin); yeni parola bir kez gosterilir, kaydedin.
-Yonlendirici calisirken de olur.
+Yonetim parolasini (tarayici girisi icin) ilk acilista siz belirlersiniz (en az 6
+karakter; ya da: llm-router.exe password). Unuttuysaniz "Yonetim parolasini
+sifirla.bat" dosyasina cift tiklayin (ya da: llm-router.exe --reset-admin); acilan
+pencere yeni parolayi sorar. Yonlendirici calisirken de olur.
 
 Durdurmak icin "Durdur.bat". Sunucu gunlugu: data\llm-router.log
 Yapilandirma: %USERPROFILE%\.config\llm-router\config.json

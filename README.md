@@ -4,7 +4,7 @@
 > admin screen, named route groups, real cost tracking and strict limit
 > enforcement.
 
-**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `4.3.0`**
+**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `4.4.0`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -166,7 +166,7 @@ The edition is part of the package name: `tekno-llm-router-<v>-<edition>-<os>-<a
 - **macOS:** installs `llm-router` into `/usr/local/bin` and the apps into `/Applications` (asks for your password). The package is not signed: if macOS blocks it, open **System Settings → Privacy & Security** and click **Open Anyway**. Uninstall: `sudo /usr/local/lib/tekno-llm-router/uninstall.sh`.
 - **Linux:** `sudo apt install ./tekno-llm-router-desktop-cli_<v>_amd64.deb` or `sudo dnf install ./tekno-llm-router-desktop-cli-<v>-1.x86_64.rpm`. Installs into `/usr/bin` with menu entries and a systemd user unit that is not enabled (`systemctl --user enable --now llm-router`). Installing another edition replaces the current one (on Fedora use `dnf install --allowerasing`).
 - Uninstalling never deletes your settings and data (`~/.config/llm-router`, `~/.local/share/llm-router`; on Windows under `%USERPROFILE%`).
-- **Admin password:** the shortcuts start the server in the background, so you do not see the one-time password it prints. Use the **Reset admin password** shortcut (Start Menu, app menu, or the `Tekno LLM Router Reset Password` app on macOS) or run `llm-router --reset-admin` in a terminal; the new password works at once, even while the router runs. The CLI editions need no password on the same machine.
+- **Admin password:** you choose it on first run; no password is generated or printed. Opening `http://127.0.0.1:8788` for the first time shows a "Set the admin password" screen (CLI edition: `llm-router tui` or `llm-router password`). Change it later in **Settings → Change password**. If you forget it, use the **Reset admin password** shortcut (Start Menu, app menu, or the `Tekno LLM Router Reset Password` app on macOS) or run `llm-router --reset-admin` in a terminal; the terminal asks for the new password, and it works at once, even while the router runs. The CLI editions need no password on the same machine.
 
 ### Windows (portable, no installer)
 
@@ -175,7 +175,7 @@ The edition is part of the package name: `tekno-llm-router-<v>-<edition>-<os>-<a
 2. Unzip anywhere.
 3. **Desktop / Desktop + CLI:** double-click `TeknoLLMRouter\Tekno LLM Router.exe`. No window opens: the router starts in the background (log: `data\llm-router.log`) and your browser opens `http://127.0.0.1:8788`.
    **CLI:** double-click `TeknoLLMRouter\Tekno LLM Router.bat`; the text interface opens in the same window (no browser).
-4. **The admin password is not shown while the router runs in the background.** Double-click `Yonetim parolasini sifirla.bat` (Desktop / Desktop + CLI) to get a new one — it is shown once, copy it.
+4. **You set the admin password in the browser on first run.** If you forget it, double-click `Yonetim parolasini sifirla.bat` (Desktop / Desktop + CLI); the window asks for the new password.
    (The CLI needs no password on the same machine; see [Command line](#command-line-and-text-interface).)
 
 Desktop + CLI also contains `Tekno LLM Router Terminal.bat`, which opens the text interface (starting the server in the background first if needed).
@@ -208,21 +208,17 @@ llm-router
 ### First run output
 
 ```
-Tekno LLM Router 4.3.0
+Tekno LLM Router 4.4.0
   Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
   Config : /home/you/.config/llm-router/config.json
   Data   : /home/you/.local/share/llm-router
   Sharing: off
-
-============================================================
-  YÖNETİM PAROLASI — BİR KEZ GÖSTERİLİR, ŞİMDİ KAYDEDİN
-  xxxx-xxxx-xxxx-xxxx
-============================================================
+  Yönetim parolası henüz belirlenmedi: http://127.0.0.1:8788 adresini açıp belirleyin (ya da: llm-router password).
 ```
 
-Lost it? `llm-router --reset-admin`
+You choose the password on first run (at least 6 characters). Forgot it? `llm-router --reset-admin` (asks for a new one in the terminal).
 
 In the CLI edition the box points to `llm-router tui` instead of the browser address.
 
@@ -485,7 +481,7 @@ llm-router help [command]
 
 Global flags work before or after the command: `-config FILE`, `-data DIR`, `--url ADDRESS`, `--lang tr|en`, `--json` (machine-readable output), `--yes` (skip confirmations). Exit codes: 0 ok, 1 error, 2 usage, 3 router not reachable, 4 login failed.
 
-**Login.** On the machine that runs the router no password is needed (CLI and Desktop + CLI editions; the Desktop edition never creates the token): at start the server writes a random token to `<data folder>/cli.token` (mode 0600, removed on exit) and the CLI signs in with it. Otherwise it falls back to the `LLM_ROUTER_ADMIN_PASSWORD` environment variable, then to a hidden password prompt in a terminal. `--url` (another admin address) never uses the token file. The session is cached in `<data folder>/cli-session.json` (0600) and renewed silently. **`providers set-key` never takes the key as an argument** (it would land in shell history and the process list): it prompts without echo, or reads standard input.
+**Login.** On the machine that runs the router no password is needed (CLI and Desktop + CLI editions; the Desktop edition never creates the token): at start the server writes a random token to `<data folder>/cli.token` (mode 0600, removed on exit) and the CLI signs in with it. Otherwise it falls back to the `LLM_ROUTER_ADMIN_PASSWORD` environment variable, then to a hidden password prompt in a terminal. `--url` (another admin address) never uses the token file. If no admin password exists yet, `llm-router password` sets the first one (no current password is asked). The session is cached in `<data folder>/cli-session.json` (0600) and renewed silently. **`providers set-key` never takes the key as an argument** (it would land in shell history and the process list): it prompts without echo, or reads standard input.
 
 ### Text interface (`llm-router tui`)
 
@@ -625,7 +621,7 @@ are shown for reference only.
 ```bash
 llm-router                     # start
 llm-router --version           # print version
-llm-router --reset-admin       # new admin password (printed once)
+llm-router --reset-admin       # reset the admin password (asks for the new one in the terminal)
 llm-router --config <path>     # alternate config file
 llm-router --data <dir>        # alternate data directory
 llm-router <command> ...       # control the running router (status, keys, tui, ...)

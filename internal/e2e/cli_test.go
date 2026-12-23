@@ -43,18 +43,23 @@ type cliFix struct {
 	hook   func(w http.ResponseWriter, r *http.Request, body []byte) bool
 }
 
-func newCLIFix(t *testing.T, initToken bool) *cliFix {
+func newCLIFix(t *testing.T, initToken bool) *cliFix { return newCLIFixPW(t, initToken, true) }
+
+// newCLIFixPW, setPassword=false ile taze kurulumu (yönetim parolası henüz yok) taklit eder.
+func newCLIFixPW(t *testing.T, initToken, setPassword bool) *cliFix {
 	t.Helper()
 	t.Setenv("PATH", t.TempDir()) // keyring güvenliği: secret-tool bulunamaz
 	h := newHarness(t, opts{})
 	f := &cliFix{t: t, h: h, password: "correct-horse-battery", dataDir: h.app.DataDir,
 		env: map[string]string{}, hits: map[string]int{}}
-	hash, err := secure.HashPassword(f.password)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h.st.SetAdminHash(hash); err != nil {
-		t.Fatal(err)
+	if setPassword {
+		hash, err := secure.HashPassword(f.password)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.st.SetAdminHash(hash); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if initToken {
 		if err := h.app.InitLocalToken(); err != nil {
@@ -1148,4 +1153,38 @@ func mustRead(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return strings.TrimSpace(string(b))
+}
+
+// Taze kurulum: parola yokken `password` komutu mevcut parolayı sormaz, ilk parolayı belirler;
+// jeton oturumu parolasız da çalışır; sonra normal giriş yeni parolayla yapılır.
+func TestCLIPasswordFirstRunSetup(t *testing.T) {
+	f := newCLIFixPW(t, true, false)
+	if code, out, errb := f.run("status"); code != 0 {
+		t.Fatalf("parolasız kurulumda jetonla komut çalışmalı: %d %s %s", code, out, errb)
+	}
+	seq := []string{"ilk-kurulum-parolasi-1", "ilk-kurulum-parolasi-1"} // yalnız yeni + tekrar
+	i := 0
+	code, out, errb := f.runWith(func(e *cli.Env) {
+		e.StdinIsTerminal = true
+		e.ReadPassword = func() (string, error) { v := seq[i]; i++; return v, nil }
+	}, "password")
+	if code != 0 || !strings.Contains(out, "password set") {
+		t.Fatalf("ilk kurulum: %d %s %s", code, out, errb)
+	}
+	if i != 2 {
+		t.Fatalf("mevcut parola sorulmamalı, %d kez soruldu", i)
+	}
+	if c, _, _ := rawLogin(t, f.ts.URL, `{"password":"ilk-kurulum-parolasi-1"}`); c != 200 {
+		t.Fatalf("yeni parolayla giriş: %d", c)
+	}
+	// Artık parola var: aynı komut değiştirme akışına döner (mevcut parola da sorulur).
+	seq = []string{"ilk-kurulum-parolasi-1", "ikinci-parola-12345", "ikinci-parola-12345"}
+	i = 0
+	code, out, errb = f.runWith(func(e *cli.Env) {
+		e.StdinIsTerminal = true
+		e.ReadPassword = func() (string, error) { v := seq[i]; i++; return v, nil }
+	}, "password")
+	if code != 0 || !strings.Contains(out, "password changed") || i != 3 {
+		t.Fatalf("değiştirme: %d %s %s (soru=%d)", code, out, errb, i)
+	}
 }

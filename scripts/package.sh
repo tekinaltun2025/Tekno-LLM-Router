@@ -128,7 +128,7 @@ stage_windows() { # <arch> <edition>
 @echo off
 title Tekno LLM Router - Yonetim parolasini sifirla
 cd /d "%~dp0"
-echo Yonetim parolasi sifirlanir; yeni parola asagida BIR KEZ gosterilir, hemen kaydedin (acik oturumlar kapanir).
+echo Yonetim parolasi sifirlanir; yeni parolayi asagida girin (en az 6 karakter; acik oturumlar kapanir).
 echo.
 llm-router.exe --reset-admin
 echo.
@@ -209,7 +209,7 @@ unix_reset_sh() { # <dosya>
 #!/bin/sh
 # Tekno LLM Router — yönetim parolasını sıfırla
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-echo "Yönetim parolası sıfırlanıyor; yeni parola aşağıda BİR KEZ gösterilir, hemen kaydedin (açık oturumlar kapanır)."
+echo "Yönetim parolası sıfırlanıyor; yeni parolayı aşağıda girin (en az 6 karakter; açık oturumlar kapanır)."
 echo
 "$DIR/llm-router" --reset-admin
 echo

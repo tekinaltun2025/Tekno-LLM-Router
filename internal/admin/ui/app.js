@@ -110,10 +110,18 @@ function applyStaticI18n() {
   if (ms) ms.setAttribute("aria-label", t("mode_label"));
 }
 
-function showLogin() {
+// Giriş ekranı; yönetim parolası henüz belirlenmemişse (ilk kurulum) parola belirleme formu.
+async function showLogin() {
   $("#app").hidden = true;
   $("#login").hidden = false;
-  $("#password").focus();
+  let setup = false;
+  try {
+    const r = await fetch("/admin/api/setup");
+    if (r.ok) setup = !!(await r.json()).required;
+  } catch (_) { /* durum okunamazsa giriş formu görünür */ }
+  $("#login-form").hidden = setup;
+  $("#setup-form").hidden = !setup;
+  (setup ? $("#setup-pw") : $("#password")).focus();
 }
 function showApp() {
   $("#login").hidden = true;
@@ -2665,6 +2673,9 @@ async function renderSettings() {
       h("div", { class: "row end", style: "margin-top:12px" }, save)),
     backupCard,
     h("div", { class: "card", style: "margin-top:14px" },
+      h("h3", { text: t("b_password") }),
+      h("div", { class: "row" }, h("button", { class: "ghost", type: "button", text: t("b_password"), onclick: passwordModal }))),
+    h("div", { class: "card", style: "margin-top:14px" },
       h("h3", { text: "Sistem" }),
       h("dl", { class: "kv" },
         h("dt", { text: t("config_path") }), h("dd", { class: "mono", text: state.me.config_path }),
@@ -2745,7 +2756,29 @@ $("#login-form").addEventListener("submit", async (e) => {
     state.csrf = r.csrf;
     $("#password").value = "";
     await boot();
-  } catch (ex) { err.textContent = ex.message; }
+  } catch (ex) {
+    if (ex.status === 409) { await showLogin(); return; } // parola henüz belirlenmemiş: kurulum formu
+    err.textContent = ex.message;
+  }
+});
+
+$("#setup-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const err = $("#setup-error");
+  err.textContent = "";
+  const pw = $("#setup-pw").value;
+  if ([...pw].length < 6) { err.textContent = t("b_pw_short"); $("#setup-pw").focus(); return; }
+  if (pw !== $("#setup-rep").value) { err.textContent = t("b_pw_mismatch"); $("#setup-rep").focus(); return; }
+  try {
+    const r = await api("/admin/api/setup", "POST", { password: pw });
+    state.csrf = r.csrf;
+    $("#setup-pw").value = "";
+    $("#setup-rep").value = "";
+    await boot();
+  } catch (ex) {
+    if (ex.status === 409) { await showLogin(); return; } // başkası önce belirlemiş
+    err.textContent = ex.message;
+  }
 });
 
 boot();

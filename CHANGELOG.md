@@ -1,5 +1,19 @@
 # Değişiklik Günlüğü
 
+## 4.4.0 — 2026-12-23
+
+Yönetim parolası artık her kurulumda rastgele üretilip gösterilmiyor; ilk kurulumda kullanıcıdan isteniyor. Her şey web, CLI ve TUI'de birlikte.
+
+- **İlk kurulum (web):** Parola belirlenmemişse giriş yerine "Yönetim parolasını belirleyin" ekranı gelir (en az 6 karakter, iki kez). Belirleyince doğrudan içeri girilir. Sunucu: `GET/POST /admin/api/setup`; yalnız parola yokken çalışır (varsa 409), tek yazar kazanır (eşzamanlı 8 istekte 1 başarılı), yalnız loopback yönetim dinleyicisinden erişilir.
+- **İlk kurulum (CLI/TUI):** `llm-router password` ilk parolayı yalnız "yeni + tekrar" ile belirler; `llm-router tui` parola yoksa açılışta parola belirleme formunu gösterir. Aynı makinede jetonla parolasız giriş aynen çalışır.
+- **Ayarlar:** Web'de (basit ve gelişmiş kip) "Parola değiştir" kartı, TUI Ayarlar'da satır ("belirle" → kurulumdan sonra "değiştir"), CLI'de `llm-router password`.
+- **`--reset-admin`:** Parola üretmez; terminalde yeni parolayı gizli iki kez sorar. Terminal yoksa `LLM_ROUTER_ADMIN_PASSWORD` (en az 6 karakter) kullanılır, o da yoksa hata verir ve eski parola kalır. Açık yönetim oturumları kapanır. "Yönetim parolasını sıfırla" kısayolları (Windows `.bat`, Linux/macOS) bu soruyu açılan pencerede gösterir.
+- **Açılış çıktısı:** Parola kutusu kalktı; parola yoksa "Yönetim parolası henüz belirlenmedi" satırı çıkar. `LLM_ROUTER_ADMIN_PASSWORD` (≥6) verilirse ilk açılışta parola o olur, kurulum ekranı çıkmaz.
+- **Mevcut kurulumlar:** Parolası olan kurulumlar aynen devam eder; kurulum ekranı yalnız taze veride çıkar. 4.3.0 verisiyle yükseltme denendi.
+- **Metinler:** README, SECURITY, kurulum sihirbazı ve paket içindeki OKU-BENI/FIRST-RUN yazıları "parola bir kez gösterilir" yerine "ilk açılışta siz belirlersiniz" der.
+- **Dikkat:** En az parola uzunluğu 6 karakterdir (parola değiştirmede de; önceki sürümlerde değiştirirken 12 isteniyordu). Parola belirlenmeden önce aynı makinedeki başka bir kullanıcı sizden önce davranırsa parolayı o belirler; kurulumdan sonra tarayıcıyı hemen açın. Parola politikası yalnız uzunluktur. Kurulum sihirbazlarına (exe, deb, rpm, pkg) parola sayfası eklenmedi.
+- **Bilinen küçük noktalar:** Kurulum ekranında dil seçici yok (TR açılır). 5 yanlış denemeden sonra yaklaşık 15 dakika kilit vardır.
+
 ## 4.3.0 — 2026-12-22
 
 Bundan sonra her özellik hem tarayıcı arayüzüne hem komut satırı / metin arayüzüne birlikte eklenir. Bu sürüm 4.2.3–4.2.5'teki model yönetimini CLI ve TUI'ye taşır.

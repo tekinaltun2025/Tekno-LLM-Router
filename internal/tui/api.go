@@ -52,6 +52,7 @@ type API interface {
 	Sharing(ctx context.Context) (cli.SharingStatus, error)
 	SharingOff(ctx context.Context) error
 	ChangePassword(ctx context.Context, current, next string) error
+	Setup(ctx context.Context, password string) error
 	ExportBackup(ctx context.Context) (data []byte, filename string, err error)
 
 	Events(ctx context.Context) (<-chan cli.Event, error)

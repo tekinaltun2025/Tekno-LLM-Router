@@ -67,8 +67,8 @@ LangString STR_WELCOME_TEXT ${LANG_ENGLISH} "Setup will guide you through the in
 LangString STR_FINISH_TEXT ${LANG_TURKISH} "Tekno LLM Router bilgisayarınıza kuruldu.$\r$\n$\r$\nKurulumu kapatmak için 'Bitir'e tıklayın."
 LangString STR_FINISH_TEXT ${LANG_ENGLISH} "Tekno LLM Router has been installed on your computer.$\r$\n$\r$\nClick Finish to close Setup."
 ; Tarayıcı içeren paket türlerinde son sayfa: parola ipucu
-LangString STR_FINISH_TEXT_BROWSER ${LANG_TURKISH} "Tekno LLM Router bilgisayarınıza kuruldu.$\r$\n$\r$\nYönetim parolasını bilmiyorsanız Başlat menüsündeki 'Yönetim parolasını sıfırla' kısayolunu kullanın."
-LangString STR_FINISH_TEXT_BROWSER ${LANG_ENGLISH} "Tekno LLM Router has been installed on your computer.$\r$\n$\r$\nIf you do not know the admin password, use the 'Reset admin password' shortcut in the Start Menu."
+LangString STR_FINISH_TEXT_BROWSER ${LANG_TURKISH} "Tekno LLM Router bilgisayarınıza kuruldu.$\r$\n$\r$\nYönetim parolasını ilk açılışta tarayıcıda siz belirlersiniz. Unuttuysanız Başlat menüsündeki 'Yönetim parolasını sıfırla' kısayolunu kullanın."
+LangString STR_FINISH_TEXT_BROWSER ${LANG_ENGLISH} "Tekno LLM Router has been installed on your computer.$\r$\n$\r$\nYou choose the admin password in the browser on first run. If you forget it, use the 'Reset admin password' shortcut in the Start Menu."
 LangString STR_DIR_SUB ${LANG_TURKISH} "Tekno LLM Router'ı kurmak istediğiniz klasörü seçin."
 LangString STR_DIR_SUB ${LANG_ENGLISH} "Choose the folder in which to install Tekno LLM Router."
 LangString STR_UN_PROGRESS_SUB ${LANG_TURKISH} "Lütfen Tekno LLM Router kaldırılırken bekleyin."

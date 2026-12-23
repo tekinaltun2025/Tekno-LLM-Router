@@ -21,7 +21,18 @@
       <input id="password" type="password" autocomplete="current-password" required>
       <button type="submit" data-i18n="login">Giriş</button>
       <p id="login-error" class="error" role="alert"></p>
-      <p class="muted" data-i18n="login_forgot">Parolayı bilmiyor musunuz? “Yönetim parolasını sıfırla” kısayolunu çalıştırın ya da terminalde “llm-router --reset-admin” yazın.</p>
+      <p class="muted" data-i18n="login_forgot">Parolayı unuttuysanız “Yönetim parolasını sıfırla” kısayolunu çalıştırın ya da terminalde “llm-router --reset-admin” yazıp yeni parola belirleyin.</p>
+    </form>
+    <form id="setup-form" class="login-card" hidden>
+      <h1 data-i18n="app_title">Tekno LLM Router</h1>
+      <p class="muted" data-i18n="setup_hint">İlk kurulum: yönetim parolasını belirleyin. Parola yalnız bu makinede, geri döndürülemez özet olarak saklanır.</p>
+      <label for="setup-pw" data-i18n="setup_new">Yeni yönetim parolası</label>
+      <input id="setup-pw" type="password" autocomplete="new-password" required>
+      <label for="setup-rep" data-i18n="setup_repeat">Parola (tekrar)</label>
+      <input id="setup-rep" type="password" autocomplete="new-password" required>
+      <p class="muted" data-i18n="b_pw_hint">En az 6 karakter.</p>
+      <button type="submit" data-i18n="setup_submit">Parolayı belirle</button>
+      <p id="setup-error" class="error" role="alert"></p>
     </form>
   </div>
 

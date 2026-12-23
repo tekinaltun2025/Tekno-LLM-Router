@@ -678,6 +678,11 @@ func (c *Client) ChangePassword(ctx context.Context, current, next string) error
 	return c.Do(ctx, "POST", apiPrefix+"/password", map[string]any{"current": current, "new": next}, nil)
 }
 
+// Setup, yönetim parolasını İLK KEZ belirler (parola zaten varsa 409).
+func (c *Client) Setup(ctx context.Context, password string) error {
+	return c.Do(ctx, "POST", apiPrefix+"/setup", map[string]any{"password": password}, nil)
+}
+
 // ExportBackup, tam yedeği (sağlayıcı/kişi anahtarları düz metin) ham olarak ve
 // sunucunun önerdiği dosya adıyla verir.
 func (c *Client) ExportBackup(ctx context.Context) (data []byte, filename string, err error) {

@@ -78,7 +78,7 @@ func (m Model) settingsBody() []string {
 		setLang:     {m.T("lbl_language"), langName, m.T("tui_set_toggle")},
 		setQuality:  {m.T("lbl_default_tier"), nz(m.tierLabel(m.rinfo.DefaultTier)), m.T("tui_set_cycle")},
 		setSharing:  {m.T("lbl_sharing"), m.sharingText(), m.sharingHint()},
-		setPassword: {m.T("tui_set_password"), "", ""},
+		setPassword: {m.passwordLabel(), "", ""},
 		setBackup:   {m.T("tui_set_backup"), "", m.T("tui_set_backup_hint")},
 	}
 	var out []string
@@ -175,7 +175,11 @@ func (m Model) setActivate(i int) (Model, tea.Cmd) {
 			})
 		})
 	case setPassword:
-		m.dlg = m.passwordDialog("")
+		if m.me.SetupRequired {
+			m.dlg = m.setupDialog()
+		} else {
+			m.dlg = m.passwordDialog("")
+		}
 	case setBackup:
 		name := "tekno-llm-router-" + time.Now().UTC().Format("20060102-150405") + ".json"
 		if m.opt.Cwd != "" {
@@ -231,6 +235,49 @@ func (m Model) exportBackup(path string, overwrite bool) tea.Cmd {
 	})
 }
 
+// passwordLabel, Ayarlar satırının adıdır: parola yokken "belirle", varken "değiştir".
+func (m Model) passwordLabel() string {
+	if m.me.SetupRequired {
+		return m.T("tui_set_password_first")
+	}
+	return m.T("tui_set_password")
+}
+
+// setupDialog, ilk kurulumda yönetim parolasını belirleme formunu kurar
+// (mevcut parola sorulmaz; sunucuyla aynı kurallar).
+func (m Model) setupDialog() *dialog {
+	api := m.api
+	var d *dialog
+	reopen := func(m Model, msg string) Model {
+		d.note = msg
+		m.dlg = d
+		return m
+	}
+	d = m.formDialog(m.T("tui_set_password_first"), m.T("tui_setup_hint"),
+		[]string{m.T("prompt_new_password"), m.T("prompt_repeat_password")},
+		[]bool{true, true}, nil, func(m Model, v []string) (Model, tea.Cmd) {
+			nw, rep := v[0], v[1]
+			switch {
+			case nw != rep:
+				return reopen(m, m.T("err_password_mismatch")), nil
+			case len([]rune(nw)) < 6:
+				return reopen(m, m.T("tui_pw_short")), nil
+			}
+			return m, m.act(func(ctx context.Context) actMsg {
+				if err := api.Setup(ctx, nw); err != nil {
+					var ae *cli.APIError
+					if errors.As(err, &ae) {
+						msg := ae.Message
+						return actMsg{then: func(m Model) Model { return reopen(m, msg) }}
+					}
+					return actMsg{err: err}
+				}
+				return actMsg{ok: m.T("password_set"), then: func(m Model) Model { m.me.SetupRequired = false; return m }}
+			})
+		})
+	return d
+}
+
 // passwordDialog, yönetim parolası değiştirme formunu kurar (sunucuyla aynı kurallar).
 func (m Model) passwordDialog(note string) *dialog {
 	api := m.api
@@ -247,7 +294,7 @@ func (m Model) passwordDialog(note string) *dialog {
 			switch {
 			case nw != rep:
 				return reopen(m, m.T("err_password_mismatch")), nil
-			case len([]rune(nw)) < 12:
+			case len([]rune(nw)) < 6:
 				return reopen(m, m.T("tui_pw_short")), nil
 			case nw == cur:
 				return reopen(m, m.T("tui_pw_same")), nil

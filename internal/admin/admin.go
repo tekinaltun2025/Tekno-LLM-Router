@@ -91,6 +91,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /theme.js", s.asset("theme.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
 
+	mux.HandleFunc("GET /admin/api/setup", s.setupStatus)
+	mux.HandleFunc("POST /admin/api/setup", s.setup)
 	mux.HandleFunc("POST /admin/api/login", s.login)
 	mux.HandleFunc("POST /admin/api/logout", s.withAuth(s.logout, true))
 	mux.HandleFunc("GET /admin/api/me", s.withAuth(s.me, false))
@@ -342,8 +344,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		hash, ok, err := s.App.Store.AdminHash()
-		if err != nil || !ok {
+		if err != nil {
 			WriteJSON(w, 500, map[string]any{"error": "admin account is not initialised"})
+			return
+		}
+		if !ok {
+			WriteJSON(w, 409, setupRequiredBody)
 			return
 		}
 		if !verifyAdminPassword(hash, body.Password) {
@@ -353,6 +359,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.startSession(w, r, "login_success", method)
+}
+
+// startSession, 12 saatlik yönetim oturumu açar (çerez + CSRF) ve yanıtı yazar.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, event, method string) {
 	token, err := secure.RandomToken(32)
 	if err != nil {
 		WriteJSON(w, 500, map[string]any{"error": "entropy error"})
@@ -366,7 +377,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, &http.Cookie{Name: "llmr_admin", Value: token, Path: "/", HttpOnly: true,
 		Secure: isSecureRequest(r), SameSite: http.SameSiteStrictMode, Expires: expires, MaxAge: 12 * 3600})
-	s.App.Store.Audit("admin", "login_success", "ip="+ip+" method="+method)
+	s.App.Store.Audit("admin", event, "ip="+remoteIP(r)+" method="+method)
 	WriteJSON(w, 200, map[string]any{"ok": true, "csrf": csrf, "expires_at": expires})
 }
 
@@ -387,7 +398,8 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	cfg := s.App.Config()
-	WriteJSON(w, 200, map[string]any{"authenticated": true, "csrf": sc.CSRF, "version": s.App.Version,
+	_, hasPw, _ := s.App.Store.AdminHash()
+	WriteJSON(w, 200, map[string]any{"authenticated": true, "csrf": sc.CSRF, "version": s.App.Version, "setup_required": !hasPw,
 		"language": cfg.Language, "theme": cfg.Theme, "ui_mode": cfg.UIMode, "api_base": cfg.APIBaseURL(), "admin_base": cfg.AdminBaseURL(),
 		"config_path": s.App.CfgPath, "data_dir": s.App.DataDir,
 		"consent_accepted": cfg.Consent.Accepted, "edition": edition.Name})

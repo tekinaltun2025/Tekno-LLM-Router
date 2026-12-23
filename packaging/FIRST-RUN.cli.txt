@@ -22,8 +22,9 @@ Komutlar (sunucu calisirken, ayni terminalden)
 Parola
   Ayni bilgisayarda CLI parola SORMAZ (sunucu veri klasorune bir yerel jeton
   yazar). Yonetim parolasi yalnizca baska bir adrese baglanirken (--url)
-  gerekir. Ilk acilista parola bir kez gosterilir; kaydetmediyseniz ya da
-  kaybettiyseniz yeni bir tane uretin:
+  gerekir. Yonetim parolasini ilk kurulumda siz belirlersiniz (en az 6 karakter):
+    llm-router password      (ya da llm-router tui)
+  Hicbir parola uretilip gosterilmez. Unuttuysaniz (terminal yeni parolayi sorar):
     llm-router --reset-admin
 
 Adresler

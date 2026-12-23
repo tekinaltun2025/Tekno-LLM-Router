@@ -19,8 +19,9 @@ Diger komutlar (komut penceresinde, bu klasorde):
 
 Bu bilgisayarda parola sorulmaz (sunucu veri klasorune bir yerel jeton yazar).
 Yonetim parolasi yalnizca baska bir adrese baglanirken (--url) gerekir.
-Ilk calistirmada parola kucultulmus sunucu penceresinde bir kez gosterilir.
-Kaybederseniz: llm-router.exe --reset-admin
+Yonetim parolasini ilk kurulumda siz belirlersiniz (en az 6 karakter):
+  llm-router.exe password   (ya da llm-router.exe tui)
+Unuttuysaniz: llm-router.exe --reset-admin (yeni parolayi sorar)
 
 Yapilandirma: %USERPROFILE%\.config\llm-router\config.json
 Veri:         %USERPROFILE%\.local\share\llm-router\

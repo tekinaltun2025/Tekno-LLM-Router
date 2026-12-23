@@ -9,7 +9,7 @@ import (
 )
 
 // minAdminPasswordLen, yeni yönetim parolasının en az uzunluğu (karakter).
-const minAdminPasswordLen = 12
+const minAdminPasswordLen = 6
 
 // POST /admin/api/password — yönetim parolasını değiştirir.
 // Gövde: {"current":"...","new":"..."}. Yanlış parola 401, kısa/aynı parola 400.
@@ -30,8 +30,12 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, sc sessi
 		return
 	}
 	hash, ok, err := s.App.Store.AdminHash()
-	if err != nil || !ok {
+	if err != nil {
 		WriteJSON(w, 500, map[string]any{"error": "admin account is not initialised"})
+		return
+	}
+	if !ok {
+		WriteJSON(w, 409, setupRequiredBody)
 		return
 	}
 	if !verifyAdminPassword(hash, body.Current) {
@@ -41,7 +45,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, sc sessi
 		return
 	}
 	if len([]rune(body.New)) < minAdminPasswordLen {
-		WriteJSON(w, 400, map[string]any{"error": "new password must be at least 12 characters"})
+		WriteJSON(w, 400, map[string]any{"error": "new password must be at least 6 characters"})
 		return
 	}
 	if body.New == body.Current {

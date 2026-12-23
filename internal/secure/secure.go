@@ -105,16 +105,6 @@ func VerifyPassword(encoded, password string) bool {
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 
-// GeneratePassword returns a high-entropy, human-copyable one-time password.
-func GeneratePassword() (string, error) {
-	b, err := RandomBytes(24)
-	if err != nil {
-		return "", err
-	}
-	s := base64.RawURLEncoding.EncodeToString(b)
-	return s[:6] + "-" + s[6:12] + "-" + s[12:18] + "-" + s[18:30], nil
-}
-
 // --- provider secret encryption -----------------------------------------
 
 type Vault struct {

@@ -85,7 +85,7 @@ RESET_HINT=
 set_reset_hint() {
   case "$1" in
     cli) RESET_HINT= ;;
-    *) RESET_HINT="Lost the admin password? Run \"Tekno LLM Router: reset admin password\" from the menu, or 'llm-router --reset-admin'."$'\n' ;;
+    *) RESET_HINT="You choose the admin password in the browser on first run. Forgot it? Run \"Tekno LLM Router: reset admin password\" from the menu, or 'llm-router --reset-admin'."$'\n' ;;
   esac
 }
 long_desc() { # düz paragraflar (deb için sonra biçimlendirilir)
