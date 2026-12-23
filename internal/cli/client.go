@@ -140,7 +140,7 @@ func (c *Client) ping(ctx context.Context) error {
 // zaten çıkış yapılmış...), yeniden giriş denenmez.
 func reauthable(path string) bool {
 	switch path {
-	case apiPrefix + "/login", apiPrefix + "/password", apiPrefix + "/logout":
+	case apiPrefix + "/login", apiPrefix + "/password", apiPrefix + "/logout", apiPrefix + "/setup":
 		return false
 	}
 	return true
@@ -679,6 +679,16 @@ func (c *Client) ChangePassword(ctx context.Context, current, next string) error
 }
 
 // Setup, yönetim parolasını İLK KEZ belirler (parola zaten varsa 409).
+// SetupRequired, yönetim parolasının henüz belirlenmediğini söyler. Giriş gerekmez;
+// eski sunucuda uç yoktur, o zaman hata döner (çağıran "parola var" sayar).
+func (c *Client) SetupRequired(ctx context.Context) (bool, error) {
+	var s struct {
+		Required bool `json:"required"`
+	}
+	err := c.Do(ctx, "GET", apiPrefix+"/setup", nil, &s)
+	return s.Required, err
+}
+
 func (c *Client) Setup(ctx context.Context, password string) error {
 	return c.Do(ctx, "POST", apiPrefix+"/setup", map[string]any{"password": password}, nil)
 }

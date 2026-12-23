@@ -4,7 +4,7 @@
 > admin screen, named route groups, real cost tracking and strict limit
 > enforcement.
 
-**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `4.4.0`**
+**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `4.4.1`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -208,7 +208,7 @@ llm-router
 ### First run output
 
 ```
-Tekno LLM Router 4.4.0
+Tekno LLM Router 4.4.1
   Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
@@ -481,7 +481,7 @@ llm-router help [command]
 
 Global flags work before or after the command: `-config FILE`, `-data DIR`, `--url ADDRESS`, `--lang tr|en`, `--json` (machine-readable output), `--yes` (skip confirmations). Exit codes: 0 ok, 1 error, 2 usage, 3 router not reachable, 4 login failed.
 
-**Login.** On the machine that runs the router no password is needed (CLI and Desktop + CLI editions; the Desktop edition never creates the token): at start the server writes a random token to `<data folder>/cli.token` (mode 0600, removed on exit) and the CLI signs in with it. Otherwise it falls back to the `LLM_ROUTER_ADMIN_PASSWORD` environment variable, then to a hidden password prompt in a terminal. `--url` (another admin address) never uses the token file. If no admin password exists yet, `llm-router password` sets the first one (no current password is asked). The session is cached in `<data folder>/cli-session.json` (0600) and renewed silently. **`providers set-key` never takes the key as an argument** (it would land in shell history and the process list): it prompts without echo, or reads standard input.
+**Login.** On the machine that runs the router no password is needed (CLI and Desktop + CLI editions; the Desktop edition never creates the token): at start the server writes a random token to `<data folder>/cli.token` (mode 0600, removed on exit) and the CLI signs in with it. Otherwise it falls back to the `LLM_ROUTER_ADMIN_PASSWORD` environment variable, then to a hidden password prompt in a terminal. `--url` (another admin address) never uses the token file. If no admin password exists yet, `llm-router password` sets the first one without any login (no current password is asked, even when the token file cannot be read); other commands then stop with a pointer to it instead of asking for a password. The session is cached in `<data folder>/cli-session.json` (0600) and renewed silently. **`providers set-key` never takes the key as an argument** (it would land in shell history and the process list): it prompts without echo, or reads standard input.
 
 ### Text interface (`llm-router tui`)
 

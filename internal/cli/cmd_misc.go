@@ -326,15 +326,15 @@ func (r *run) cmdPassword(ctx context.Context) error {
 	if !r.env.StdinIsTerminal || r.env.ReadPassword == nil {
 		return usagef("%s", r.T("err_no_terminal"))
 	}
-	c, err := r.client(ctx)
-	if err != nil {
-		return err
-	}
 	ask := func(key string) (string, error) { return r.secret(r.T(key)) }
-	// İlk kurulum: parola henüz yok; mevcut parola sorulmaz, ilk parola belirlenir.
-	first := false
-	if me, merr := c.Me(ctx); merr == nil && me.SetupRequired {
-		first = true
+	// İlk kurulum: parola henüz yok; giriş yapılmaz, mevcut parola sorulmaz, ilk parola belirlenir.
+	var err error
+	c := r.cl
+	first, _ := c.SetupRequired(ctx)
+	if !first {
+		if c, err = r.client(ctx); err != nil {
+			return err
+		}
 	}
 	cur := ""
 	if !first {
