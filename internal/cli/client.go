@@ -586,6 +586,11 @@ func (c *Client) SetModelEnabled(ctx context.Context, id string, enabled bool) e
 	return c.PutModels(ctx, models)
 }
 
+// SetModelFree, modelin "ücretsiz" işaretini koyar ya da kaldırır (web: "$0" düğmesi).
+func (c *Client) SetModelFree(ctx context.Context, id string, free bool) error {
+	return c.Do(ctx, "POST", apiPrefix+"/models/free", map[string]any{"id": id, "free": free}, nil)
+}
+
 // AddModel, sağlayıcının listesinde olmayan bir modeli elle ekler (web: "Elle ekle").
 func (c *Client) AddModel(ctx context.Context, providerID, upstreamID, name string) (Model, error) {
 	var out struct {

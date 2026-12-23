@@ -304,7 +304,7 @@ func (m Model) provBody() []string {
 	// Model kimliği öncelikli: sığmıyorsa önce kalite, sonra bağlam sütunu atılır.
 	need := 0
 	for i := lo2; i < hi2; i++ {
-		need = max(need, dw(models[i].ID()))
+		need = max(need, dw(freeName(models[i])))
 	}
 	avail := rw - 2 - 2 // simge + boşluklar
 	tailOf := func(md cli.Model, v int) string {
@@ -344,7 +344,7 @@ func (m Model) provBody() []string {
 		if tail != "" {
 			nameW = avail - 1 - dw(tail)
 		}
-		line := sym + " " + cell(md.ID(), max(6, nameW), chart.Left)
+		line := sym + " " + cell(freeName(md), max(6, nameW), chart.Left)
 		if tail != "" {
 			line += " " + m.st.Dim(tail)
 		}
@@ -417,6 +417,20 @@ func (m Model) provKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		case "-":
 			if !m.prov.showHidden && m.prov.ml.cur < len(models) {
 				return m.provModelAction("hide", models[m.prov.ml.cur].ID())
+			}
+		case "z":
+			if !m.prov.showHidden && m.prov.ml.cur < len(models) {
+				md := models[m.prov.ml.cur]
+				id, free := md.ID(), !md.Free()
+				return m, m.act(func(ctx context.Context) actMsg {
+					if err := api.SetModelFree(ctx, id, free); err != nil {
+						return actMsg{err: err}
+					}
+					if free {
+						return actMsg{ok: m.T("model_free_done", id), reload: true}
+					}
+					return actMsg{ok: m.T("model_unfree_done", id), reload: true}
+				})
 			}
 		case "u", "enter":
 			if m.prov.showHidden && m.prov.ml.cur < len(models) {
@@ -600,6 +614,14 @@ func (m Model) provKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}))
 	}
 	return m, nil
+}
+
+// freeName, "ücretsiz" işaretli modelin adının önüne $0 koyar.
+func freeName(md cli.Model) string {
+	if md.Free() {
+		return "$0 " + md.ID()
+	}
+	return md.ID()
 }
 
 // provToggleHidden, model bölmesini görünür modeller ile Gizlenenler arasında değiştirir.

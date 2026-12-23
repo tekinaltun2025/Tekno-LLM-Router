@@ -118,6 +118,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/api/models/remove", s.withAuth(s.removeCatalogModel, true))
 	mux.HandleFunc("POST /admin/api/models/hide", s.withAuth(s.hideCatalogModel, true))
 	mux.HandleFunc("POST /admin/api/models/unhide", s.withAuth(s.unhideCatalogModel, true))
+	mux.HandleFunc("POST /admin/api/models/free", s.withAuth(s.setModelFree, true))
 	mux.HandleFunc("GET /admin/api/models/check", s.withAuth(s.getModelCheck, false))
 	mux.HandleFunc("POST /admin/api/models/check", s.withAuth(s.startModelCheck, true))
 	mux.HandleFunc("POST /admin/api/models/check/cancel", s.withAuth(s.cancelModelCheck, true))

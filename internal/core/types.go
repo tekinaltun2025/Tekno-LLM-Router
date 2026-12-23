@@ -271,6 +271,9 @@ type Model struct {
 	// Hidden: kullanıcı yönlendirme sayfasında gizledi. Gizli model her zaman kapalıdır
 	// (Enabled=false); katalogda kalır, keşif geri eklemez, geri getirilince açılır.
 	Hidden bool `json:"hidden,omitempty"`
+	// Free: kullanıcı modeli "ücretsiz" işaretledi; yerel sağlayıcı dışında maliyet sınıfı
+	// ücretsiz sayılır (router.CostClass). false "otomatik" demektir, "paralı" değil.
+	Free bool `json:"free,omitempty"`
 }
 
 func (m Model) HasCap(c string) bool {

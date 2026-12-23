@@ -85,6 +85,7 @@ function costClass(m, p) {
   const price = m.price || {};
   const zero = !(price.input_per_mtok > 0) && !(price.output_per_mtok > 0);
   if (isLocalProvider(p)) return "local";
+  if (m.free) return "free";
   if (isSubscription(p)) return "subscription";
   if (p.billing === "free") return "free";
   if (p.billing === "credit") return zero && /(:|\/|-)free$/.test(String(m.upstream_id || m.id).toLowerCase()) ? "free" : "credit";
@@ -1588,7 +1589,7 @@ async function renderRouting() {
     const p = (m && m.price) || {};
     return (Number(p.input_per_mtok || 0) + Number(p.output_per_mtok || 0)) / 2;
   };
-  const pricedModels = models.filter((m) => m.enabled && priceAvg(m) > 0);
+  const pricedModels = models.filter((m) => m.enabled && !m.free && priceAvg(m) > 0);
   const bestAvg = pricedModels.length ? Math.min(...pricedModels.map(priceAvg)) : null;
   const priceBucket = (m) => {
     const p = (m && m.price) || {};
@@ -1597,6 +1598,7 @@ async function renderRouting() {
     const avg = (inP + outP) / 2;
     const prov = m && providers.find((x) => x.id === m.provider_id);
     const subscription = !!m && isSubscription(prov);
+    if (m && m.free) return { key: "free", label: t("price_free"), cls: "ok" };
     if (avg === 0) {
       // Kredili sağlayıcıda 0 fiyat "bilinmiyor" demektir, ücretsiz değildir.
       if (prov && costClass(m, prov) === "credit") return { key: "normal", label: t("price_credit_unknown"), cls: "warn" };
@@ -1734,7 +1736,7 @@ async function renderRouting() {
   };
   // Rota sırasını ölçüte göre diz (kararlı sıralama; bilinmeyen değerler sona).
   const avgPrice = (m) => {
-    const p = (m && m.price) || {};
+    const p = (m && !m.free && m.price) || {};
     return (Number(p.input_per_mtok || 0) + Number(p.output_per_mtok || 0)) / 2;
   };
   // Kredili sağlayıcıda fiyatı bilinmeyen model ucuz sayılmaz: fiyatlıların arkasına.
@@ -1957,6 +1959,18 @@ async function renderRouting() {
               await persistRoutes(routes.map((r) => r.name === selected.name ? Object.assign({}, r, { models: ids }) : r), selected.name);
             },
           }),
+          // "Ücretsiz" işareti: kredili ya da abonelikli sağlayıcıdaki ücretsiz modeli öne alır.
+          m.free || !["free", "local"].includes(costClass(m, p)) ? h("button", {
+            class: "small free-mark", text: "$0", "aria-pressed": m.free ? "true" : "false",
+            title: t(m.free ? "unmark_free" : "mark_free"),
+            onclick: async () => {
+              try {
+                await api("/admin/api/models/free", "POST", { id: m.id, free: !m.free });
+                toast(modelLabel(m) + " — " + t(m.free ? "model_unmarked_free" : "model_marked_free"), "ok");
+                await renderRouting();
+              } catch (e) { toast(e.message, "bad"); }
+            },
+          }) : null,
           // Modeli gizler ve kullanıma kapatır; bütün yönlendirmelerden çıkar. Gizlenenler bölümünden geri getirilir.
           h("button", {
             class: "small danger", text: "−",

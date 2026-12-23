@@ -53,7 +53,9 @@ func (s *Server) pickSelector(cfg *config.Config, want string) (core.Model, bool
 
 func modelLine(m core.Model) string {
 	price := "?"
-	if m.Price.InputPerMTok > 0 || m.Price.OutputPerMTok > 0 {
+	if m.Free {
+		price = "ücretsiz"
+	} else if m.Price.InputPerMTok > 0 || m.Price.OutputPerMTok > 0 {
 		price = fmt.Sprintf("$%g/$%g", m.Price.InputPerMTok, m.Price.OutputPerMTok)
 	} else {
 		price = "ücretsiz/abonelik"
@@ -101,9 +103,17 @@ func parseJSONObject(text string, v any) bool {
 	return json.Unmarshal([]byte(text[i:j+1]), v) == nil
 }
 
-func avgPriceOf(m core.Model) float64 { return (m.Price.InputPerMTok + m.Price.OutputPerMTok) / 2 }
+func avgPriceOf(m core.Model) float64 {
+	if m.Free {
+		return 0
+	}
+	return (m.Price.InputPerMTok + m.Price.OutputPerMTok) / 2
+}
 
 func kindOf(m core.Model) string {
+	if m.Free {
+		return "free"
+	}
 	if m.ProviderID == "claudecode" || m.ProviderID == "lmstudio" {
 		return "subscription"
 	}

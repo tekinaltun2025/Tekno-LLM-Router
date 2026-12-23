@@ -393,6 +393,8 @@ func CostClass(m core.Model, p config.Provider) string {
 	switch {
 	case isLocal(p):
 		return ClassLocal
+	case m.Free: // kullanıcının model işareti sağlayıcının ücret türünden önce gelir
+		return ClassFree
 	case p.Billing == "subscription", p.Billing == "" && (p.Subscription || p.Kind == "claudecode"):
 		return ClassSubscription
 	case p.Billing == "free":

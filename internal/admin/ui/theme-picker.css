@@ -86,3 +86,6 @@ button.theme-card:focus-visible { outline: 2px solid var(--accent); outline-offs
 .theme-thumb--prizma .tt-strip span:nth-child(3) { --c: #C58BFF; }
 .theme-thumb--prizma .tt-strip span:nth-child(4) { --c: #FF8FD0; }
 .theme-thumb--prizma .tt-plate { background: linear-gradient(180deg, #1F2866, #171E52); border-radius: 5px; border-top: 1px solid rgb(255 255 255 / .22); box-shadow: 0 2px 0 #070A22; }
+
+/* "Ücretsiz" işareti basılı durumu: bu dosya her temada etkin. */
+.routing-model button.small.free-mark[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); color: var(--panel); font-weight: 700; }

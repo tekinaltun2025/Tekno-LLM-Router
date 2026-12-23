@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -167,6 +168,9 @@ func (f *fakeAPI) HideModel(ctx context.Context, id string) ([]string, error) {
 }
 func (f *fakeAPI) UnhideModel(ctx context.Context, id string) ([]string, error) {
 	return []string{"chat"}, f.rec("UnhideModel", id)
+}
+func (f *fakeAPI) SetModelFree(_ context.Context, id string, free bool) error {
+	return f.rec("SetModelFree", id, strconv.FormatBool(free))
 }
 func (f *fakeAPI) RemoveModel(ctx context.Context, id string) ([]string, error) {
 	return []string{"chat"}, f.rec("RemoveModel", id)

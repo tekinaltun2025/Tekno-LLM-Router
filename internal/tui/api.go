@@ -43,6 +43,7 @@ type API interface {
 	AddModel(ctx context.Context, providerID, upstreamID, name string) (cli.Model, error)
 	HideModel(ctx context.Context, id string) ([]string, error)
 	UnhideModel(ctx context.Context, id string) ([]string, error)
+	SetModelFree(ctx context.Context, id string, free bool) error
 	RemoveModel(ctx context.Context, id string) ([]string, error)
 
 	Routing(ctx context.Context) (cli.RoutingInfo, error)
