@@ -1188,3 +1188,60 @@ func TestCLIPasswordFirstRunSetup(t *testing.T) {
 		t.Fatalf("değiştirme: %d %s %s (soru=%d)", code, out, errb, i)
 	}
 }
+
+// Jeton dosyası okunamıyorsa (örn. CLI başka veri klasörüne bakıyor) ve parola henüz
+// yoksa `password` komutu hiç giriş istemeden ilk parolayı belirler (eskiden önce
+// "Yönetim parolası" sorar, sonra "llm-router password çalıştırın" derdi).
+func TestCLIPasswordFirstRunWithoutToken(t *testing.T) {
+	f := newCLIFixPW(t, false, false)
+	seq := []string{"ilk-kurulum-parolasi-1", "ilk-kurulum-parolasi-1"} // yalnız yeni + tekrar
+	i := 0
+	code, out, errb := f.runWith(func(e *cli.Env) {
+		e.StdinIsTerminal = true
+		e.ReadPassword = func() (string, error) { v := seq[i]; i++; return v, nil }
+	}, "password")
+	if code != 0 || !strings.Contains(out, "password set") {
+		t.Fatalf("jetonsuz ilk kurulum: %d %s %s", code, out, errb)
+	}
+	if i != 2 {
+		t.Fatalf("giriş/mevcut parola sorulmamalı, %d kez soruldu", i)
+	}
+	if c, _, _ := rawLogin(t, f.ts.URL, `{"password":"ilk-kurulum-parolasi-1"}`); c != 200 {
+		t.Fatalf("yeni parolayla giriş: %d", c)
+	}
+}
+
+// Parola yok ve jeton da yoksa diğer komutlar parola sormaz; `llm-router password`
+// komutunu gösterir (o komut girişsiz çalışır).
+func TestCLINoPasswordNoTokenDoesNotPrompt(t *testing.T) {
+	f := newCLIFixPW(t, false, false)
+	code, _, errb := f.runWith(func(e *cli.Env) {
+		e.StdinIsTerminal = true
+		e.ReadPassword = func() (string, error) {
+			t.Error("parola yokken giriş parolası istenmemeli")
+			return "x", nil
+		}
+	}, "status")
+	if code != 4 || !strings.Contains(errb, "llm-router password") {
+		t.Fatalf("beklenen çıkış 4 ve yönlendirme: %d %s", code, errb)
+	}
+}
+
+// Eski sunucuda /admin/api/setup yoktur (401 döner): giriş sırası bundan etkilenmez,
+// yeniden giriş döngüsüne de girmez.
+func TestCLIOldServerWithoutSetupEndpoint(t *testing.T) {
+	f := newCLIFixPW(t, false, true)
+	f.mu.Lock()
+	f.hook = func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
+		if r.Method == "GET" && r.URL.Path == "/admin/api/setup" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return true
+		}
+		return false
+	}
+	f.mu.Unlock()
+	f.env["LLM_ROUTER_ADMIN_PASSWORD"] = f.password
+	if code, out, errb := f.run("status"); code != 0 {
+		t.Fatalf("eski sunucu taklidi: %d %s %s", code, out, errb)
+	}
+}

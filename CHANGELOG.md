@@ -1,5 +1,15 @@
 # Değişiklik Günlüğü
 
+## 4.4.1 — 2026-12-23
+
+İlk parola CLI'den belirlenirken "mevcut parola" sorulması düzeltildi. CLI yeniden yazıldı sayılmaz; yalnız giriş sırası ve `password` komutu değişti.
+
+- **Hata:** CLI, yerel jeton dosyasını (`<veri klasörü>/cli.token`) okuyamayınca (örn. başka veri klasörüne bakınca) parola henüz yokken bile "Yönetim parolası" soruyordu; sonra "`llm-router password` çalıştırın" diyerek kendi komutuna geri yolluyordu.
+- **`llm-router password`:** Parola yoksa giriş yapmadan yalnız "yeni parola + tekrar" ister (kurulum ucu `GET/POST /admin/api/setup` girişsiz çalışır). Parola varsa akış aynı: giriş, mevcut parola, yenisi.
+- **Diğer komutlar:** Parola yokken ve jeton okunamıyorsa (`status`, `tui`, `keys` …) parola sormaz; çıkış kodu 4 ile "`llm-router password` çalıştırın" der. Eski sunucuda (kurulum ucu yok) giriş sırası değişmez.
+- **Testler:** `internal/e2e/cli_test.go` — jetonsuz ilk kurulum, parola yokken parola istememe, eski sunucu taklidi. Bağımsız test ajanı 6 senaryoyu gerçek ikiliyle geçirdi.
+- **Not:** Parola varken ve jeton okunamıyorken `password` komutu aynı parolayı iki kez sorar (önce giriş, sonra "mevcut parola"); eski davranış, değiştirilmedi.
+
 ## 4.4.0 — 2026-12-23
 
 Yönetim parolası artık her kurulumda rastgele üretilip gösterilmiyor; ilk kurulumda kullanıcıdan isteniyor. Her şey web, CLI ve TUI'de birlikte.

@@ -4,7 +4,7 @@
 > yönetim ekranı, adlandırılmış yönlendirme grupları, gerçek maliyet takibi ve
 > katı limit denetimi.
 
-**English documentation: [README.md](README.md)** · **Sürüm: `4.4.0`**
+**English documentation: [README.md](README.md)** · **Sürüm: `4.4.1`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -207,7 +207,7 @@ llm-router
 ### İlk çalıştırma çıktısı
 
 ```
-Tekno LLM Router 4.4.0
+Tekno LLM Router 4.4.1
   Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
@@ -481,7 +481,7 @@ llm-router help [komut]
 
 Genel bayraklar komuttan önce ya da sonra verilir: `-config DOSYA`, `-data KLASÖR`, `--url ADRES`, `--lang tr|en`, `--json` (makine okur çıktı), `--yes` (onay sorma). Çıkış kodları: 0 tamam, 1 hata, 2 kullanım, 3 yönlendiriciye ulaşılamadı, 4 giriş başarısız.
 
-**Giriş.** Yönlendiricinin çalıştığı makinede parola gerekmez (CLI ve Masaüstü + CLI paketleri; Masaüstü paketi jetonu hiç üretmez): sunucu başlarken `<veri klasörü>/cli.token` dosyasına rastgele bir jeton yazar (izin 0600, çıkışta silinir) ve komut satırı onunla giriş yapar. Olmazsa sırayla `LLM_ROUTER_ADMIN_PASSWORD` ortam değişkeni, sonra terminalde gizli parola istemi denenir. `--url` (başka bir yönetim adresi) jeton dosyasını hiç kullanmaz. Yönetim parolası henüz belirlenmediyse `llm-router password` ilk parolayı belirler (mevcut parola sorulmaz). Oturum `<veri klasörü>/cli-session.json` dosyasında (0600) önbelleğe alınır ve sessizce yenilenir. **`providers set-key` anahtarı asla argüman olarak almaz** (kabuk geçmişine ve süreç listesine düşerdi): ekosuz sorar ya da standart girdiden okur.
+**Giriş.** Yönlendiricinin çalıştığı makinede parola gerekmez (CLI ve Masaüstü + CLI paketleri; Masaüstü paketi jetonu hiç üretmez): sunucu başlarken `<veri klasörü>/cli.token` dosyasına rastgele bir jeton yazar (izin 0600, çıkışta silinir) ve komut satırı onunla giriş yapar. Olmazsa sırayla `LLM_ROUTER_ADMIN_PASSWORD` ortam değişkeni, sonra terminalde gizli parola istemi denenir. `--url` (başka bir yönetim adresi) jeton dosyasını hiç kullanmaz. Yönetim parolası henüz belirlenmediyse `llm-router password` ilk parolayı girişsiz belirler (jeton dosyası okunamasa bile mevcut parola sorulmaz); diğer komutlar parola sormak yerine bu komuta yönlendirir. Oturum `<veri klasörü>/cli-session.json` dosyasında (0600) önbelleğe alınır ve sessizce yenilenir. **`providers set-key` anahtarı asla argüman olarak almaz** (kabuk geçmişine ve süreç listesine düşerdi): ekosuz sorar ya da standart girdiden okur.
 
 ### Metin arayüzü (`llm-router tui`)
 

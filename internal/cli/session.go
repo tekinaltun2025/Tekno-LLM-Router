@@ -199,6 +199,11 @@ func (a *Authenticator) freshLogin(ctx context.Context, c *Client) (LoginResult,
 			}
 		}
 	}
+	// Parola henüz belirlenmemişse (taze kurulum) girişin anlamı yok: parola sormak yerine
+	// girişsiz çalışan `llm-router password` komutunu göster.
+	if req, err := c.SetupRequired(ctx); err == nil && req {
+		return LoginResult{}, &LoginError{Msg: "the admin password is not set yet — run `llm-router password` to set it (it needs no login)"}
+	}
 	// 2) ortam değişkeni
 	if pw := a.getenv(passwordEnv); pw != "" {
 		a.Method = "env"
