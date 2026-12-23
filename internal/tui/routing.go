@@ -35,7 +35,28 @@ type routeUI struct {
 
 var routeNameRe = regexp.MustCompile(`^[\p{L}\p{N}._·& -]{1,40}$`)
 
-var routeModes = []string{"fallback", "round_robin", "random"}
+var routeModes = []string{"fallback", "round_robin", "random", "balanced"}
+
+// Yönlendirme nesnesinde bir özel yönlendirmeyi adıyla gösteren alanlar.
+const (
+	refExplicit   = "explicit_fallback_route"
+	refBackground = "background_route"
+)
+
+// refName, başvurunun taslaktaki karşılığını verir: yeniden adlandırılan yönlendirme
+// izlenir, silinene yapılan başvuru boşalır.
+func refName(routing map[string]any, key string, routes []rroute, renames map[string]string) string {
+	n := cli.Str(routing[key])
+	if v, ok := renames[n]; ok {
+		n = v
+	}
+	for _, r := range routes {
+		if r.name == n {
+			return n
+		}
+	}
+	return ""
+}
 
 func normMode(m string) string {
 	if m == "" {
@@ -226,6 +247,20 @@ func (m Model) routingBody() []string {
 		l1 = " " + m.st.Warn("! "+m.T("tui_rt_elsewhere"))
 	}
 	routes := m.curRoutes()
+	// yedek ve arka plan yönlendirmeleri aynı satırda; ek satır düzeni kaydırmaz
+	var renames map[string]string
+	if m.rt.hasDraft {
+		renames = m.rt.renames
+	}
+	ref := func(label, key string) string {
+		return m.T(label) + ": " + nz(refName(m.rinfo.Routing, key, routes, renames))
+	}
+	refs := ref("tui_rt_explicit", refExplicit) + " (f) · " + ref("tui_rt_background", refBackground) + " (b)"
+	if l1 == "" {
+		l1 = " " + m.st.Dim(refs)
+	} else {
+		l1 += m.st.Dim("  " + refs)
+	}
 	lw := m.routeLeftW()
 	rw := m.w - 1 - lw - 3
 	rows := m.routeRows()
@@ -347,7 +382,7 @@ func (m Model) routingBody() []string {
 }
 
 func (m Model) routingHints() []string {
-	base := []string{"t " + m.T("tui_h_quality")}
+	base := []string{"t " + m.T("tui_h_quality"), "f " + m.T("tui_h_explicit"), "b " + m.T("tui_h_background")}
 	if m.routingDirty() {
 		base = append([]string{"s " + m.T("tui_h_save"), "u " + m.T("tui_h_discard")}, base...)
 	}
@@ -407,6 +442,16 @@ func buildRoutingPayload(routing map[string]any, routes []rroute, renames map[st
 		out = append(out, mp)
 	}
 	payload["routes"] = out
+	for _, k := range []string{refExplicit, refBackground} {
+		if _, ok := routing[k]; !ok {
+			continue
+		}
+		if n := refName(routing, k, routes, renames); n != "" {
+			payload[k] = n
+		} else {
+			delete(payload, k)
+		}
+	}
 	return payload
 }
 
@@ -460,6 +505,41 @@ func (m Model) routeNameErr(name string, except int) string {
 	return ""
 }
 
+// pickRef, yedek/arka plan yönlendirmesini seçtirir ve `t` gibi hemen kaydeder.
+// Taslak kirliyken yapılmaz: yazılan nesne sunucudaki yönlendirmelerdir.
+func (m Model) pickRef(key, title string) (Model, tea.Cmd) {
+	if !m.hasRt {
+		return m, nil
+	}
+	if m.routingDirty() {
+		return m.say("warn", m.T("tui_draft_block"))
+	}
+	items := []pickItem{{key: "", label: m.T("tui_none_choice")}}
+	for _, r := range m.baseRoutes() {
+		items = append(items, pickItem{key: r.name, label: r.name})
+	}
+	api := m.api
+	m.dlg = m.pickerDialog(m.T(title), items, m.T("routes_none"), func(m Model, it pickItem) (Model, tea.Cmd) {
+		return m, m.act(func(ctx context.Context) actMsg {
+			info, err := api.Routing(ctx)
+			if err != nil {
+				return actMsg{err: err}
+			}
+			if it.key == "" {
+				delete(info.Routing, key)
+			} else {
+				info.Routing[key] = it.key
+			}
+			if err := api.PutRouting(ctx, info.Routing); err != nil {
+				return actMsg{err: err}
+			}
+			return actMsg{ok: m.T("tui_rt_saved"), reload: true}
+		})
+	})
+	m.dlg.footer = m.T("tui_select_hint")
+	return m, nil
+}
+
 // modelCandidates, yönlendirmeye eklenebilecek (açık sağlayıcının açık, listede olmayan) modellerdir.
 func (m Model) modelCandidates(have []string) []pickItem {
 	enabledProv := map[string]bool{}
@@ -499,6 +579,10 @@ func (m Model) routingKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return m.discardRoutes()
 		}
 		return m.refresh()
+	case "f":
+		return m.pickRef(refExplicit, "tui_rt_explicit")
+	case "b":
+		return m.pickRef(refBackground, "tui_rt_background")
 	case "t":
 		cur := m.rinfo.DefaultTier
 		next := tierOrder[0]

@@ -113,6 +113,26 @@ func (f *fakeAPI) Providers(ctx context.Context) ([]cli.ProviderView, error) {
 func (f *fakeAPI) SetProviderEnabled(ctx context.Context, id string, en bool) error {
 	return f.rec("SetProviderEnabled", id, en)
 }
+func (f *fakeAPI) SetProviderBilling(_ context.Context, id, billing string) error {
+	f.rec("SetProviderBilling:" + id + ":" + billing)
+	return nil
+}
+
+func (f *fakeAPI) SetProviderSessionHeader(_ context.Context, id, header string) error {
+	f.rec("SetProviderSessionHeader:" + id + ":" + header)
+	return nil
+}
+
+func (f *fakeAPI) ClearHealth(_ context.Context, model string) error {
+	f.rec("ClearHealth:" + model)
+	return nil
+}
+
+func (f *fakeAPI) ClearAllHealth(context.Context) error {
+	f.rec("ClearAllHealth")
+	return nil
+}
+
 func (f *fakeAPI) SetProviderSubscription(ctx context.Context, id string, on bool) error {
 	return f.rec("SetProviderSubscription", id, on)
 }

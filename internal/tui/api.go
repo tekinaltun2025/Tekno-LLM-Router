@@ -29,6 +29,10 @@ type API interface {
 	Providers(ctx context.Context) ([]cli.ProviderView, error)
 	SetProviderEnabled(ctx context.Context, id string, enabled bool) error
 	SetProviderSubscription(ctx context.Context, id string, on bool) error
+	SetProviderBilling(ctx context.Context, id, billing string) error
+	SetProviderSessionHeader(ctx context.Context, id, header string) error
+	ClearHealth(ctx context.Context, model string) error
+	ClearAllHealth(ctx context.Context) error
 	SetProviderKey(ctx context.Context, id, key string) (string, error)
 	DeleteProviderKey(ctx context.Context, id string) error
 	TestProvider(ctx context.Context, id, baseURL string, allowPrivate bool) (cli.TestResult, error)

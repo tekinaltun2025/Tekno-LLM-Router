@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -20,12 +21,33 @@ func (r *run) cmdProviders(ctx context.Context) error {
 		return r.providersList(ctx)
 	}
 	switch sub {
-	case "test", "enable", "disable", "set-key", "delete-key", "discover", "subscription":
+	case "test", "enable", "disable", "set-key", "delete-key", "discover", "subscription", "billing", "session-header":
 	default:
 		return usagef("%s", r.T("err_unknown_sub", "providers", sub))
 	}
 	if sub == "subscription" && (len(args) != 2 || (args[1] != "on" && args[1] != "off")) {
 		return usagef("%s", r.T("usage_providers_sub"))
+	}
+	var billing, header string
+	switch sub {
+	case "billing":
+		if len(args) != 2 {
+			return usagef("%s", r.T("usage_providers_billing"))
+		}
+		switch args[1] {
+		case "auto":
+		case "free", "subscription", "credit":
+			billing = args[1]
+		default:
+			return usagef("%s", r.T("usage_providers_billing"))
+		}
+	case "session-header":
+		if len(args) != 2 || args[1] == "" {
+			return usagef("%s", r.T("usage_providers_header"))
+		}
+		if args[1] != "none" {
+			header = args[1]
+		}
 	}
 	if len(args) < 1 {
 		return usagef("%s", r.T("usage_providers_id", sub))
@@ -94,6 +116,28 @@ func (r *run) cmdProviders(ctx context.Context) error {
 			r.println(r.T("provider_subscription_on", id))
 		} else {
 			r.println(r.T("provider_subscription_off", id))
+		}
+		return nil
+	case "billing":
+		if err := c.SetProviderBilling(ctx, id, billing); err != nil {
+			return err
+		}
+		if r.o.json {
+			return r.printJSON(map[string]any{"ok": true, "id": id, "billing": billing})
+		}
+		r.println(r.T("provider_billing_set", id, args[1]))
+		return nil
+	case "session-header":
+		if err := c.SetProviderSessionHeader(ctx, id, header); err != nil {
+			return err
+		}
+		if r.o.json {
+			return r.printJSON(map[string]any{"ok": true, "id": id, "session_header": header})
+		}
+		if header == "" {
+			r.println(r.T("provider_header_cleared", id))
+		} else {
+			r.println(r.T("provider_header_set", id, header))
 		}
 		return nil
 	case "set-key":
@@ -169,20 +213,32 @@ func (r *run) providersList(ctx context.Context) error {
 			on[m.ProviderID()]++
 		}
 	}
+	hasHeader := false
+	for _, p := range provs {
+		hasHeader = hasHeader || p.SessionHeader() != ""
+	}
 	var rows [][]string
 	for _, p := range provs {
 		state := r.style.Dim(r.T("state_off"))
 		if p.Enabled() {
 			state = r.style.Green(r.T("state_on"))
 		}
-		plan := r.style.Dim("-")
-		if p.IsSubscription() {
-			plan = r.T("plan_subscription")
+		plan := p.Plan(r.tr)
+		if plan == "" {
+			plan = r.style.Dim("-")
 		}
-		rows = append(rows, []string{p.ID(), p.Name(), state, r.keyCell(p), fmt.Sprintf("%d/%d", on[p.ID()], total[p.ID()]), plan})
+		row := []string{p.ID(), p.Name(), state, r.keyCell(p), fmt.Sprintf("%d/%d", on[p.ID()], total[p.ID()]), plan}
+		if hasHeader {
+			row = append(row, nz(p.SessionHeader()))
+		}
+		rows = append(rows, row)
 	}
-	r.table([]string{r.T("col_id"), r.T("col_name"), r.T("col_enabled"), r.T("col_key"), r.T("col_models"), r.T("col_plan")}, rows,
-		chart.Left, chart.Left, chart.Left, chart.Left, chart.Right, chart.Left)
+	head := []string{r.T("col_id"), r.T("col_name"), r.T("col_enabled"), r.T("col_key"), r.T("col_models"), r.T("col_plan")}
+	aligns := []chart.Align{chart.Left, chart.Left, chart.Left, chart.Left, chart.Right, chart.Left}
+	if hasHeader {
+		head, aligns = append(head, r.T("col_session_header")), append(aligns, chart.Left)
+	}
+	r.table(head, rows, aligns...)
 	return nil
 }
 
@@ -348,6 +404,8 @@ func (r *run) cmdRoutes(ctx context.Context) error {
 	}
 	switch sub {
 	case "list", "show":
+	case "mode", "fallback", "background":
+		return r.routesEdit(ctx, sub, args)
 	default:
 		return usagef("%s", r.T("err_unknown_sub", "routes", sub))
 	}
@@ -366,27 +424,31 @@ func (r *run) cmdRoutes(ctx context.Context) error {
 		return err
 	}
 	if sub == "show" {
-		name := strings.Join(args, " ")
-		for _, rt := range info.Routes {
-			if !sameName(rt.Name, name) {
-				continue
-			}
-			r.println(r.style.Bold(rt.Name))
-			r.println(r.T("route_mode", routeMode(rt.Mode)))
-			if rt.Prompt != "" {
-				r.println(r.T("route_prompt", rt.Prompt))
-			}
-			for i, m := range rt.Models {
-				r.printf("%3d. %s\n", i+1, m)
-			}
-			if len(rt.Models) == 0 {
-				r.println(r.style.Dim(r.T("route_empty")))
-			}
-			return nil
+		names := make([]string, len(info.Routes))
+		for i, rt := range info.Routes {
+			names[i] = rt.Name
 		}
-		return &cmdError{msg: r.T("err_route_not_found", name)}
+		i, err := r.findRoute(names, strings.Join(args, " "))
+		if err != nil {
+			return err
+		}
+		rt := info.Routes[i]
+		r.println(r.style.Bold(rt.Name))
+		r.println(r.T("route_mode", routeMode(rt.Mode)))
+		if rt.Prompt != "" {
+			r.println(r.T("route_prompt", rt.Prompt))
+		}
+		for i, m := range rt.Models {
+			r.printf("%3d. %s\n", i+1, m)
+		}
+		if len(rt.Models) == 0 {
+			r.println(r.style.Dim(r.T("route_empty")))
+		}
+		return nil
 	}
 	r.println(r.T("default_tier_is", info.DefaultTier))
+	r.println(r.T("route_explicit_is", nz(Str(info.Routing["explicit_fallback_route"]))))
+	r.println(r.T("route_background_is", nz(Str(info.Routing["background_route"]))))
 	r.println()
 	if len(info.Routes) == 0 {
 		r.println(r.T("routes_none"))
@@ -397,6 +459,128 @@ func (r *run) cmdRoutes(ctx context.Context) error {
 		rows = append(rows, []string{rt.Name, routeMode(rt.Mode), fmt.Sprint(len(rt.Models))})
 	}
 	r.table([]string{r.T("col_name"), r.T("col_mode"), r.T("col_models")}, rows, chart.Left, chart.Left, chart.Right)
+	return nil
+}
+
+// foldRoute, Türkçe İ/I/ı harflerini de "i" sayan büyük/küçük harf katlamasıdır.
+var foldRoute = strings.NewReplacer("İ", "i", "I", "i", "ı", "i")
+
+// findRoute, kullanıcının yazdığı yönlendirme adının dizinini verir: önce tam
+// eşleşme, yoksa katlanmış eşleşme; birden çok aday varsa hata.
+func (r *run) findRoute(names []string, typed string) (int, error) {
+	if i := slices.Index(names, typed); i >= 0 {
+		return i, nil
+	}
+	fold := func(s string) string { return strings.ToLower(foldRoute.Replace(s)) }
+	var hits []int
+	var found []string
+	for i, n := range names {
+		if fold(n) == fold(typed) {
+			hits, found = append(hits, i), append(found, n)
+		}
+	}
+	switch len(hits) {
+	case 0:
+		return 0, &cmdError{msg: r.T("err_route_not_found", typed)}
+	case 1:
+		return hits[0], nil
+	}
+	return 0, &cmdError{msg: r.T("err_route_ambiguous", typed, strings.Join(found, ", "))}
+}
+
+// routesEdit, yönlendirme modunu ya da yedek/arka plan yönlendirmesini değiştirir.
+// Yönlendirme nesnesi ham okunup bütünüyle geri yazılır: diğer alanlar korunur.
+func (r *run) routesEdit(ctx context.Context, sub string, args []string) error {
+	var name, mode string
+	clearRef := false
+	switch {
+	case sub == "mode":
+		if len(args) < 2 {
+			return usagef("%s", r.T("usage_routes_mode"))
+		}
+		// yönlendirme adı boşluk içerebilir: son argüman moddur
+		name, mode = strings.Join(args[:len(args)-1], " "), args[len(args)-1]
+		switch mode {
+		case "fallback", "round_robin", "random", "balanced":
+		default:
+			return usagef("%s", r.T("usage_routes_mode"))
+		}
+	case r.fl["clear"] == "true":
+		if len(args) > 0 {
+			return usagef("%s", r.T("usage_routes_ref", sub))
+		}
+		clearRef = true
+	case len(args) < 1:
+		return usagef("%s", r.T("usage_routes_ref", sub))
+	default:
+		name = strings.Join(args, " ")
+	}
+	c, err := r.client(ctx)
+	if err != nil {
+		return err
+	}
+	info, err := c.Routing(ctx)
+	if err != nil {
+		return err
+	}
+	var target map[string]any
+	list, _ := info.Routing["routes"].([]any)
+	names := make([]string, len(list))
+	for i, x := range list {
+		names[i] = Str(Map(x)["name"])
+	}
+	switch {
+	case clearRef:
+	case sub != "mode" && name == "none":
+		// "none" temizleme sözcüğüdür; aynı adda yönlendirme varsa niyet belirsizdir
+		if slices.Contains(names, "none") {
+			return usagef("%s", r.T("err_route_none_ambiguous", sub))
+		}
+		name = ""
+	default:
+		i, err := r.findRoute(names, name)
+		if err != nil {
+			return err
+		}
+		// sunucuya kayıtlı ad yazılır
+		target, name = Map(list[i]), names[i]
+	}
+	key := ""
+	switch sub {
+	case "mode":
+		target["mode"] = mode
+	case "fallback":
+		key = "explicit_fallback_route"
+	default:
+		key = "background_route"
+	}
+	if key != "" {
+		if name == "" {
+			delete(info.Routing, key)
+		} else {
+			info.Routing[key] = name
+		}
+	}
+	if err := c.PutRouting(ctx, info.Routing); err != nil {
+		return err
+	}
+	if r.o.json {
+		out := map[string]any{"ok": true}
+		if key == "" {
+			out["name"], out["mode"] = name, mode
+		} else {
+			out[key] = name
+		}
+		return r.printJSON(out)
+	}
+	switch sub {
+	case "mode":
+		r.println(r.T("route_mode_set", name, mode))
+	case "fallback":
+		r.println(r.T("route_explicit_is", nz(name)))
+	default:
+		r.println(r.T("route_background_is", nz(name)))
+	}
 	return nil
 }
 

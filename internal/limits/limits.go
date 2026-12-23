@@ -121,16 +121,6 @@ func (m *Manager) ReleasePerson(personID string, estimatedTokens int64) {
 // ReleaseProvider, CheckProvider rezervasyonunu (istek sayaçları dâhil) iade
 // eder; istek sağlayıcıya hiç gönderilmediğinde kullanılır.
 func (m *Manager) ReleaseProvider(p config.Provider, estimatedTokens int64) {
-	rpm, rpd, tpm, tpd, monthly := p.RateLimitRPM, p.RateLimitRPD, p.RateLimitTPM, p.RateLimitTPD, p.MonthlyTokenQuota
-	if rpm == 0 {
-		rpm = p.FreeRPM
-	}
-	if rpd == 0 {
-		rpd = p.FreeRPD
-	}
-	if rpm == 0 && rpd == 0 && tpm == 0 && tpd == 0 && monthly == 0 {
-		return // CheckProvider hiçbir şey saymadı
-	}
 	if estimatedTokens < 0 {
 		estimatedTokens = 0
 	}
@@ -146,6 +136,8 @@ func (m *Manager) ReleaseProvider(p config.Provider, estimatedTokens int64) {
 
 // CheckProvider atomically checks configured limits and reserves one request
 // plus estimated tokens. Provider limits are optional; zero means unlimited.
+// Sınırsız sağlayıcı da sayılır: AdjustProvider rezervasyonu düşer ve dengeli
+// yönlendirme tokens_day sayacına bakar.
 func (m *Manager) CheckProvider(p config.Provider, estimatedTokens int64) error {
 	if estimatedTokens < 0 {
 		estimatedTokens = 0
@@ -156,9 +148,6 @@ func (m *Manager) CheckProvider(p config.Provider, estimatedTokens int64) error 
 	}
 	if rpd == 0 {
 		rpd = p.FreeRPD
-	}
-	if rpm == 0 && rpd == 0 && tpm == 0 && tpd == 0 && monthly == 0 {
-		return nil
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

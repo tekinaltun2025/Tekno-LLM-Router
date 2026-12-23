@@ -123,7 +123,14 @@ func (s *Server) importConfig(w http.ResponseWriter, r *http.Request, sc session
 		return
 	}
 	next := body.Payload.Config
-	if err := next.Validate(); err != nil {
+	check := next
+	if body.Mode == "merge" {
+		// Başvurulan yönlendirme dosyada değil, mevcut yapılandırmada olabilir;
+		// hangisinin alınacağına mergeConfig karar verir.
+		check = next.Clone()
+		check.ClearDanglingRoutes()
+	}
+	if err := check.Validate(); err != nil {
 		WriteJSON(w, 400, map[string]any{"error": "yedek doğrulanamadı: " + err.Error()})
 		return
 	}
@@ -298,6 +305,14 @@ func mergeConfig(dst, src *config.Config) {
 			dst.Routing.Rules = append(dst.Routing.Rules, r)
 		}
 	}
+	// Yedek/arka plan yönlendirmesi yalnız mevcut değer boşsa ve ad birleşimde varsa alınır.
+	take := func(cur *string, v string) {
+		if _, ok := dst.CustomRoute(v); *cur == "" && ok {
+			*cur = v
+		}
+	}
+	take(&dst.Routing.ExplicitFallbackRoute, src.Routing.ExplicitFallbackRoute)
+	take(&dst.Routing.BackgroundRoute, src.Routing.BackgroundRoute)
 	dst.Routing.AllowModels = unionStrings(dst.Routing.AllowModels, src.Routing.AllowModels)
 	dst.Routing.DenyModels = unionStrings(dst.Routing.DenyModels, src.Routing.DenyModels)
 }

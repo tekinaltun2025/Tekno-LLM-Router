@@ -159,6 +159,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /admin/api/requests/{id}/content", s.withAuth(s.getContent, false))
 	mux.HandleFunc("GET /admin/api/stats", s.withAuth(s.getStats, false))
 	mux.HandleFunc("GET /admin/api/health", s.withAuth(s.getHealth, false))
+	mux.HandleFunc("DELETE /admin/api/health", s.withAuth(s.clearHealth, true))
 	mux.HandleFunc("GET /admin/api/audit", s.withAuth(s.getAudit, false))
 	mux.HandleFunc("GET /admin/api/events", s.withAuth(s.events, false))
 

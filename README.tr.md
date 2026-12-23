@@ -4,7 +4,7 @@
 > yönetim ekranı, adlandırılmış yönlendirme grupları, gerçek maliyet takibi ve
 > katı limit denetimi.
 
-**English documentation: [README.md](README.md)** · **Sürüm: `4.4.1`**
+**English documentation: [README.md](README.md)** · **Sürüm: `4.5.0`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -207,7 +207,7 @@ llm-router
 ### İlk çalıştırma çıktısı
 
 ```
-Tekno LLM Router 4.4.1
+Tekno LLM Router 4.5.0
   Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
@@ -468,9 +468,11 @@ API anahtarları **duraklatılabilir** (geri alınabilir, anahtar listede kalır
 llm-router status                      # sürüm, çalışma süresi, adresler, bugün / bu ay, sağlık sorunları
 llm-router usage --metric tokens       # günlük ve aylık çubuk grafik, en çok kullanılan model / sağlayıcı / anahtar
 llm-router keys add uygulamam          # ayrıca: list pause resume delete show reset master
-llm-router providers set-key openai    # anahtarı (gizli) sorar; ayrıca: list test enable disable delete-key discover subscription
+llm-router providers set-key openai    # anahtarı (gizli) sorar; ayrıca: list test enable disable delete-key discover subscription billing session-header
 llm-router models disable bir-model    # ayrıca: list enable add hide unhide remove
-llm-router routes show "Hızlı Yol"     # ayrıca: list
+llm-router routes show "Hızlı Yol"     # ayrıca: list mode fallback background
+llm-router routes mode "Hızlı Yol" balanced   # önce ücretsiz, sonra abonelik, yerel, en son kredi
+llm-router status parked               # kotası bitip bekleyen modeller; ayrıca: status unpark <model|all>
 llm-router requests --errors           # ayrıca: requests show <kimlik>
 llm-router settings set language tr    # ayrıca: get; default-tier, ui-mode
 llm-router sharing off                 # ayrıca: status
@@ -491,8 +493,8 @@ Basit panodaki canlı verinin aynısını gösteren tam ekran bir arayüzdür; t
 | --- | --- |
 | 1 Pano | dikkat satırı, günlük grafik (`m` ile istek / token / hata) ve yanında 12 aylık grafik, sekiz sayı kutusu, bu ayın en çok kullanılan model / sağlayıcı / anahtarları, son istekler (`Enter` ayrıntıyı açar), durum şeridi |
 | 2 Anahtarlar | oluştur (`n`, tam anahtar bir kez gösterilir), duraklat / sürdür (`Space`), göster (`g`), yenile (`x`), sil (`d`), master anahtar (`M`) |
-| 3 Sağlayıcılar | aç / kapat (`Space`), anahtar gir (`k`, gizli giriş), anahtarı sil (`K`), bağlantı sına (`t`), model keşfi (`f`), model başına anahtarlar (`Space`), model ekle (`a`), gizle (`-`) ve gizlenenler listesi (`H`: `u`/`Enter` geri getir, `x` kalıcı sil), ücretli abonelik etiketi (`p`) |
-| 4 Yönlendirme | varsayılan kalite (`t`), özel yönlendirmeler (`n e d o`), sıralı modeller (`Shift+↑/↓`, `a` ekle, `d` çıkar, `x` seçili modeli her yerden gizler). Düzenlemeler taslakta kalır: `s` kaydeder, `u` atar; sekmeden ya da uygulamadan çıkarken önce sorulur |
+| 3 Sağlayıcılar | aç / kapat (`Space`), anahtar gir (`k`, gizli giriş), anahtarı sil (`K`), bağlantı sına (`t`), model keşfi (`f`), model başına anahtarlar (`Space`), model ekle (`a`), gizle (`-`) ve gizlenenler listesi (`H`: `u`/`Enter` geri getir, `x` kalıcı sil), ücretli abonelik etiketi (`p`), ücret türü (`b`), oturum başlığı (`o`), beklemeyi kaldır (`c` seçili, `C` tümü) |
+| 4 Yönlendirme | varsayılan kalite (`t`), özel yönlendirmeler (`n e d o`; `o` kipi değiştirir, Dengeli dahil), adıyla çağrılan model için yedek (`f`), küçük işler yönlendirmesi (`b`), sıralı modeller (`Shift+↑/↓`, `a` ekle, `d` çıkar, `x` seçili modeli her yerden gizler). Düzenlemeler taslakta kalır: `s` kaydeder, `u` atar; sekmeden ya da uygulamadan çıkarken önce sorulur |
 | 5 İstekler | canlı tablo, yalnız hatalar (`e`), süzgeç (`/`), denemeler ve sağlayıcının kendi hata metniyle ayrıntı |
 | 6 Ayarlar | dil, varsayılan kalite, paylaşımı kapatma, yönetim parolasını değiştirme, yedek dışa aktarma, sürüm / yollar / bu oturumun nasıl açıldığı |
 

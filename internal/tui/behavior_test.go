@@ -470,7 +470,7 @@ func TestRoutingRouteActions(t *testing.T) {
 	if hh.m.curRoutes()[12].mode != "round_robin" {
 		t.Fatalf("mode: %s", hh.m.curRoutes()[12].mode)
 	}
-	hh.press("o", "o")
+	hh.press("o", "o", "o")
 	if hh.m.curRoutes()[12].mode != "fallback" {
 		t.Fatal("mode cycle")
 	}

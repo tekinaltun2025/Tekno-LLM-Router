@@ -279,7 +279,10 @@ func (m Model) renderDialog() (box []string, x, y int) {
 				content = append(content, "  "+line)
 			}
 		}
-		footer = m.T("tui_picker_hint")
+		footer = d.footer
+		if footer == "" {
+			footer = m.T("tui_picker_hint")
+		}
 		if len(items) > rows {
 			footer = joinNonEmpty(" · ", itoa(pl.cur+1)+"/"+itoa(len(items)), footer)
 		}

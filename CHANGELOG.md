@@ -1,5 +1,22 @@
 # Değişiklik Günlüğü
 
+## 4.5.0 — 2026-12-23
+
+Kota farkındalığı: router artık hangi sağlayıcının bittiğini anlıyor, onu sıfırlanana kadar bekletiyor ve işleri önce ücretsiz, sonra en ucuz sağlayıcıya dağıtıyor. Her şey web, CLI ve TUI'de birlikte.
+
+- **Bekletme:** "Kota doldu", "kredi bitti", "şu saatte sıfırlanır" yanıtları tanınır; model (ya da hesap geneliyse o sağlayıcının tüm modelleri) o saate kadar denenmez. Saat yanıttan okunur (zaman damgası ve UTC farkı, "retry in 2 hours 30 minutes", `Retry-After`); yoksa hesap geneli hatada en az 1 saat, hız sınırında en çok 15 dakika, hiçbir zaman 6 saatten uzun ya da 60 saniyeden kısa değil. Akışta 200 + JSON hata gövdesi de yakalanır. Bekleme yeniden başlatmada korunur.
+- **Ücret türü:** Her sağlayıcıya "ücretsiz / abonelik / kredili" türü verilir (boş = otomatik). Kredili sağlayıcıdaki fiyatı bilinmeyen modeller artık "ücretsiz" değil "kredili (fiyat bilinmiyor)" görünür; adı `:free`, `/free`, `-free` ile biten sıfır fiyatlı modeller ücretsiz sayılır.
+- **Dengeli kip:** Yönlendirmelerde yeni kip. Sıra: ücretsiz → abonelik → yerel model → yüklü kredi. Ücretsizlerde bugün en az kullanılan, abonelik ve kredide en ucuz öne geçer; fiyatı bilinmeyen sona kalır. Aynı konuşma, daha iyi bir sınıf açılmadıkça aynı sağlayıcıda kalır.
+- **Adıyla çağrılan model:** İstek bir modeli adıyla seçse bile o model beklemedeyse, kapalıysa ya da hata verirse seçilen yedek yönlendirmeye geçilir (yanıtta uyarı satırı).
+- **Küçük işler:** Özet, başlık, çeviri, sınıflandırma gibi kısa arka plan işleri ayrı bir yönlendirmeye gönderilebilir. Yalnız sistem iletisi ve son kullanıcı iletisinin ilk/son 300 karakteri taranır; kod içindeki `summarize(` gibi adlar sayılmaz.
+- **Oturum başlığı:** Sağlayıcıya konuşma kimliği başlığı (`session_header`) eklenebilir; Command Code için kendiliğinden gönderilir.
+- **Web:** Sağlayıcı kartında "Ücret türü" ve "Oturum başlığı", "Beklemede" rozetleri; Yönlendirme'de "Dengeli" kipi ve iki seçim kutusu; Genel bakış ve Ayarlar'da sağlık kartında "Beklemeyi kaldır" / "Tüm beklemeleri kaldır".
+- **CLI:** `providers billing`, `providers session-header`, `routes mode`, `routes fallback`, `routes background`, `status parked`, `status unpark`. TUI: Sağlayıcılar `b` `o` `c` `C`, Yönlendirme `f` `b`.
+- **Yönetim API:** `DELETE /admin/api/health[?model=<id>]`; olmayan bir yönlendirmeye verilen yedek/küçük iş ataması kaydetmede 400 döner; birleştirerek içe aktarmada sessizce atlanır ve var olan atamalar korunur.
+- **Testler:** Yeni birim ve uçtan uca testler (bekletme, dengeli sıra, yapışkanlık, içe aktarma, CLI/TUI). Bağımsız test ajanı gerçek ikili ve sahte sağlayıcıyla sınadı; bulduğu sorunlar düzeltilip yeniden sınandı.
+- **Mevcut kurulumlar:** Yeni alanlar boşken davranış 4.4.1 ile aynıdır; hiçbir yönlendirme kendiliğinden "Dengeli" olmaz. **Geri dönüş uyarısı:** yeni alanları içeren bir yapılandırmayı 4.4.1 yükleyemez; geri dönmeden önce alanları boşaltın ya da yedekten dönün.
+- **Bilinen sınırlar:** Her 402 yanıtı o sağlayıcıyı süresi dolana ya da bekleme kaldırılana kadar bekletir. Her şey beklemedeyken dönen 503'te `Retry-After` yoktur. `random` / `round_robin` kiplerinde akışın ilk olayında gelen kota hatası bekletilmez. Adı tam olarak `none` olan yönlendirme yedek olarak atanamaz. UTC dışındaki adlı saat dilimleri UTC sayılır.
+
 ## 4.4.1 — 2026-12-23
 
 İlk parola CLI'den belirlenirken "mevcut parola" sorulması düzeltildi. CLI yeniden yazıldı sayılmaz; yalnız giriş sırası ve `password` komutu değişti.

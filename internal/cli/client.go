@@ -453,9 +453,36 @@ func (c *Client) SetProviderEnabled(ctx context.Context, id string, enabled bool
 	return c.PutProviders(ctx, all)
 }
 
-// SetProviderSubscription, sağlayıcının "Ücretli abonelik" bayrağını değiştirir
-// (SetProviderEnabled gibi: güncel liste çekilir, yalnız bu alan değişir, liste yazılır).
+// SetProviderSubscription, sağlayıcının "Ücretli abonelik" bayrağını değiştirir.
+// Açıkça seçilmiş ücret türü (billing) bayraktan önce geldiği için onunla çelişmez.
 func (c *Client) SetProviderSubscription(ctx context.Context, id string, on bool) error {
+	return c.patchProvider(ctx, id, func(p map[string]any) {
+		p["subscription"] = on
+		switch b := Str(p["billing"]); {
+		case on && b != "":
+			p["billing"] = "subscription"
+		case !on && b == "subscription":
+			delete(p, "billing")
+		}
+	})
+}
+
+// SetProviderBilling, ücret türünü yazar ("" = otomatik); eski abonelik bayrağı da uyar.
+func (c *Client) SetProviderBilling(ctx context.Context, id, billing string) error {
+	return c.patchProvider(ctx, id, func(p map[string]any) {
+		p["billing"] = billing
+		p["subscription"] = billing == "subscription"
+	})
+}
+
+// SetProviderSessionHeader, konuşma kimliği başlığını yazar ("" = yok).
+func (c *Client) SetProviderSessionHeader(ctx context.Context, id, header string) error {
+	return c.patchProvider(ctx, id, func(p map[string]any) { p["session_header"] = header })
+}
+
+// patchProvider, güncel listeyi çekip yalnız bir sağlayıcıyı değiştirir ve listeyi
+// yazar; ham haritalar kullanıldığı için diğer alanlar kaybolmaz.
+func (c *Client) patchProvider(ctx context.Context, id string, patch func(map[string]any)) error {
 	views, err := c.Providers(ctx)
 	if err != nil {
 		return err
@@ -471,7 +498,7 @@ func (c *Client) SetProviderSubscription(ctx context.Context, id string, on bool
 	if target == nil {
 		return &APIError{Status: 404, Message: "provider not found"}
 	}
-	target["subscription"] = on
+	patch(target)
 	return c.PutProviders(ctx, all)
 }
 
@@ -620,6 +647,31 @@ func (c *Client) PutRouting(ctx context.Context, routing map[string]any) error {
 
 func (c *Client) PutDefaultTier(ctx context.Context, tier string) error {
 	return c.Do(ctx, "PUT", apiPrefix+"/routing/default-tier", map[string]any{"tier": tier}, nil)
+}
+
+// --- sağlık ------------------------------------------------------------------------
+
+// Health, modellerin sağlık kayıtlarını verir.
+func (c *Client) Health(ctx context.Context) ([]HealthRow, error) {
+	var out struct {
+		Health []HealthRow `json:"health"`
+	}
+	err := c.Do(ctx, "GET", apiPrefix+"/health", nil, &out)
+	return out.Health, err
+}
+
+// ClearHealth, tek modelin bekletmesini kaldırır. Boş kimlik sunucuda "hepsi"
+// demek olduğu için reddedilir.
+func (c *Client) ClearHealth(ctx context.Context, model string) error {
+	if model == "" {
+		return errors.New("model id is empty")
+	}
+	return c.Do(ctx, "DELETE", apiPrefix+"/health?model="+url.QueryEscape(model), nil, nil)
+}
+
+// ClearAllHealth, bütün modellerin bekletmesini kaldırır.
+func (c *Client) ClearAllHealth(ctx context.Context) error {
+	return c.Do(ctx, "DELETE", apiPrefix+"/health", nil, nil)
 }
 
 // --- istekler --------------------------------------------------------------------

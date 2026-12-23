@@ -794,6 +794,7 @@ func (s *Server) deleteProvider(w http.ResponseWriter, r *http.Request, sc sessi
 				q.AnthropicBaseURL = def.AnthropicBaseURL
 				q.Servers = def.Servers
 				q.ExtraHeaders = def.ExtraHeaders
+				q.SessionHeader = def.SessionHeader
 			}
 			break
 		}

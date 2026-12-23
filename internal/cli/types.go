@@ -234,6 +234,37 @@ func (p ProviderView) Subscription() bool { return Bool(p.Provider["subscription
 // IsSubscription, web'deki isSubscription ile aynıdır: Claude Code köprüsü her zaman abonelik sayılır.
 func (p ProviderView) IsSubscription() bool { return p.Subscription() || p.Kind() == "claudecode" }
 
+// Billing, sağlayıcının ücret türüdür: "" (otomatik), "free", "subscription" ya da "credit".
+func (p ProviderView) Billing() string { return Str(p.Provider["billing"]) }
+
+// SessionHeader, konuşma kimliğinin yazılacağı istek başlığıdır (boş = yok).
+func (p ProviderView) SessionHeader() string { return Str(p.Provider["session_header"]) }
+
+// Plan, ücret türünün gösterilecek adıdır; belirtilmemiş ve abonelik değilse "".
+func (p ProviderView) Plan(tr Translator) string {
+	switch b := p.Billing(); {
+	case b != "":
+		return tr.T("plan_" + b)
+	case p.IsSubscription():
+		return tr.T("plan_subscription")
+	}
+	return ""
+}
+
+// ParkReason, sağlık kaydındaki hata sınıfını düz sözle verir (tanınmıyorsa ham metin).
+func ParkReason(tr Translator, lastError string) string {
+	class, _, _ := strings.Cut(lastError, ":")
+	switch class {
+	case "quota":
+		return tr.T("park_quota")
+	case "balance":
+		return tr.T("park_balance")
+	case "rate":
+		return tr.T("park_rate")
+	}
+	return strings.Join(strings.Fields(lastError), " ") // tek satır: ekran satır sayısı buna bağlı
+}
+
 // KeyOptional: anahtarsız ama isteğe bağlı anahtar kabul eden sağlayıcı (LM Studio;
 // ağdaki Magnitude gibi sunucular Bearer anahtarı ister).
 func (p ProviderView) KeyOptional() bool { return p.AuthNone() && p.Kind() == "lmstudio" }

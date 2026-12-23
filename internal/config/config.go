@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -60,6 +61,10 @@ type Provider struct {
 	MaxConcurrency    int               `json:"max_concurrency,omitempty"`
 	// Subscription: ücretli abonelik (sabit ücret, model başına fiyat yok); arayüz "ücretsiz" yerine bunu gösterir.
 	Subscription bool `json:"subscription,omitempty"`
+	// SessionHeader: sağlayıcıya konuşma kimliğinin gönderileceği istek başlığının adı (boş = gönderme).
+	SessionHeader string `json:"session_header,omitempty"`
+	// Billing: sağlayıcının nasıl ödendiği: "" (otomatik), "free", "subscription" ya da "credit" (ayrıntı router.CostClass).
+	Billing string `json:"billing,omitempty"`
 }
 
 type RouteRule struct {
@@ -73,7 +78,8 @@ type RouteRule struct {
 type CustomRoute struct {
 	Name   string   `json:"name"`
 	Models []string `json:"models"`
-	// fallback = sırayla dene (hata olursa sonraki), round_robin = her istekte sıradaki, random = rastgele
+	// fallback = sırayla dene (hata olursa sonraki), round_robin = her istekte sıradaki, random = rastgele,
+	// balanced = önce ücretsiz, sonra abonelik, sonra yerel, en son kredi (ücretli); ayrıntı router.balance
 	Mode string `json:"mode,omitempty"`
 	// Prompt: bu yönlendirmeye hangi modellerin girmesi gerektiğinin serbest metin tarifi.
 	Prompt string `json:"prompt,omitempty"`
@@ -91,6 +97,10 @@ type Routing struct {
 	MaxFallbacks        int           `json:"max_fallbacks"`
 	OutputReserveTokens int64         `json:"output_reserve_tokens"`
 	BaselineModel       string        `json:"baseline_model"`
+	// ExplicitFallbackRoute: açıkça adı verilen model yanıt veremezse geçilecek yönlendirme (boş = yedek yok).
+	ExplicitFallbackRoute string `json:"explicit_fallback_route,omitempty"`
+	// BackgroundRoute: özel yönlendirmeye gelen küçük, araçsız arka plan işlerinin gideceği yönlendirme.
+	BackgroundRoute string `json:"background_route,omitempty"`
 }
 
 type Budget struct {
@@ -528,6 +538,10 @@ func Load(path string, createIfMissing bool) (*Config, bool, error) {
 			}
 		}
 	}
+	// Elle düzenlenmiş dosyadaki kopuk başvuru açılışı engellemesin.
+	if gone := c.ClearDanglingRoutes(); len(gone) > 0 {
+		log.Printf("config: olmayan yönlendirmeye başvuru yok sayıldı: %s", strings.Join(gone, ", "))
+	}
 	c.Normalize()
 	if retired || needsClaude || c.classified {
 		// Persist one-time migrations and refreshed model classifications.
@@ -653,7 +667,7 @@ func (c *Config) Normalize() {
 	c.classified = c.classifyUnsetModels() || c.classified
 	for i := range c.Routing.Routes {
 		switch c.Routing.Routes[i].Mode {
-		case "fallback", "round_robin", "random":
+		case "fallback", "round_robin", "random", "balanced":
 		default:
 			c.Routing.Routes[i].Mode = "fallback"
 		}
@@ -1085,6 +1099,14 @@ func (c *Config) Validate() error {
 		if p.EnvVar != "" && strings.ContainsAny(p.EnvVar, " \t\n") {
 			return fmt.Errorf("provider %q env var is invalid", p.ID)
 		}
+		if !validSessionHeader(p.SessionHeader) {
+			return fmt.Errorf("provider %q session header %q is invalid", p.ID, p.SessionHeader)
+		}
+		switch p.Billing {
+		case "", "free", "subscription", "credit":
+		default:
+			return fmt.Errorf("provider %q billing %q is invalid (free, subscription, credit or empty)", p.ID, p.Billing)
+		}
 		providers[p.ID] = p
 	}
 	models := map[string]core.Model{}
@@ -1168,7 +1190,55 @@ func (c *Config) Validate() error {
 			seenModel[id] = true
 		}
 	}
+	if n := c.Routing.ExplicitFallbackRoute; n != "" && !routeNames[n] {
+		return fmt.Errorf("explicit_fallback_route: %q adlı yönlendirme yok", n)
+	}
+	if n := c.Routing.BackgroundRoute; n != "" && !routeNames[n] {
+		return fmt.Errorf("background_route: %q adlı yönlendirme yok", n)
+	}
 	return nil
+}
+
+// ClearDanglingRoutes, var olmayan yönlendirmeyi gösteren explicit_fallback_route ve
+// background_route değerlerini boşaltır; temizlenenleri "alan=ad" olarak döner.
+func (c *Config) ClearDanglingRoutes() []string {
+	var gone []string
+	clear := func(field string, v *string) {
+		if _, ok := c.CustomRoute(*v); *v != "" && !ok {
+			gone = append(gone, field+"="+*v)
+			*v = ""
+		}
+	}
+	clear("explicit_fallback_route", &c.Routing.ExplicitFallbackRoute)
+	clear("background_route", &c.Routing.BackgroundRoute)
+	return gone
+}
+
+// validSessionHeader, boş ya da kimlik/taşıma başlıklarını ezmeyen, en çok 64
+// karakterlik geçerli bir HTTP başlık adını kabul eder.
+func validSessionHeader(s string) bool {
+	low := strings.ToLower(s)
+	switch low {
+	case "host", "content-type", "content-length", "cookie", "set-cookie", "connection",
+		"transfer-encoding", "upgrade", "te", "trailer", "user-agent", "accept":
+		return false
+	}
+	if len(s) > 64 || strings.HasPrefix(low, "proxy-") || strings.HasPrefix(low, "accept-") {
+		return false
+	}
+	for _, w := range []string{"api-key", "apikey", "token", "secret", "auth"} {
+		if strings.Contains(low, w) {
+			return false
+		}
+	}
+	for _, r := range s {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+			strings.ContainsRune("!#$%&'*+-.^_`|~", r) {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // ValidRouteName, API'de model alanına yazılacak yönlendirme adını doğrular.

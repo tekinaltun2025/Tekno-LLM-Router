@@ -1387,6 +1387,12 @@ func (s *Store) Health(modelID string) (failures int, until time.Time, lastErr s
 	return failures, until, lastErr, err
 }
 
+// ClearHealth, bir modelin sağlık kaydını siler; modelID boşsa hepsini siler.
+func (s *Store) ClearHealth(modelID string) error {
+	_, err := s.db.Exec(`DELETE FROM provider_health WHERE ? = '' OR model_id = ?`, modelID, modelID)
+	return err
+}
+
 func (s *Store) ListHealth() ([]HealthRow, error) {
 	rows, err := s.db.Query(`SELECT model_id,consecutive_failures,disabled_until,last_error FROM provider_health ORDER BY model_id`)
 	if err != nil {
