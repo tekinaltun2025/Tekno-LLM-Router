@@ -306,6 +306,9 @@ func (m Model) AutoDisabled() bool { return Bool(m["auto_disabled"]) }
 // Hidden, modelin "Gizlenenler" listesinde olduğunu söyler (kapalıdır ve yönlendirmelerde yoktur).
 func (m Model) Hidden() bool { return Bool(m["hidden"]) }
 
+// Free, kullanıcının modeli "ücretsiz" işaretlediğini söyler.
+func (m Model) Free() bool { return Bool(m["free"]) }
+
 // Route, özel bir yönlendirmedir.
 type Route struct {
 	Name   string   `json:"name"`

@@ -4,7 +4,7 @@
 > admin screen, named route groups, real cost tracking and strict limit
 > enforcement.
 
-**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `4.5.0`**
+**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `4.5.1`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -208,7 +208,7 @@ llm-router
 ### First run output
 
 ```
-Tekno LLM Router 4.5.0
+Tekno LLM Router 4.5.1
   Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
@@ -469,7 +469,7 @@ llm-router status                      # version, uptime, addresses, today / thi
 llm-router usage --metric tokens       # daily and monthly bar charts, top models / providers / keys
 llm-router keys add my-app             # also: list pause resume delete show reset master
 llm-router providers set-key openai    # asks for the key (hidden); also: list test enable disable delete-key discover subscription billing session-header
-llm-router models disable some-model   # also: list enable add hide unhide remove
+llm-router models disable some-model   # also: list enable add hide unhide remove free unfree
 llm-router routes show "Fast route"    # also: list mode fallback background
 llm-router routes mode "Fast route" balanced  # free first, then subscription, local, credit last
 llm-router status parked               # models waiting for their quota to reset; also: status unpark <model|all>
@@ -493,7 +493,7 @@ A full-screen interface with the same live data as the Basic dashboard, for term
 | --- | --- |
 | 1 Dashboard | attention line, daily chart (`m` switches requests / tokens / errors) beside the 12-month chart, eight number tiles, this month's top models / providers / keys, latest requests (`Enter` opens the detail), status strip |
 | 2 Keys | create (`n`, the full key is shown once), pause / resume (`Space`), reveal (`g`), reset (`x`), delete (`d`), master key (`M`) |
-| 3 Providers | on / off (`Space`), set key (`k`, hidden input), delete key (`K`), connection test (`t`), discover models (`f`), per-model switches (`Space`), add a model (`a`), hide (`-`) and the hidden list (`H`: `u`/`Enter` restore, `x` delete forever), paid-subscription flag (`p`), billing type (`b`), session header (`o`), clear waiting (`c` selected, `C` all) |
+| 3 Providers | on / off (`Space`), set key (`k`, hidden input), delete key (`K`), connection test (`t`), discover models (`f`), per-model switches (`Space`), add a model (`a`), count a model as free (`z`), hide (`-`) and the hidden list (`H`: `u`/`Enter` restore, `x` delete forever), paid-subscription flag (`p`), billing type (`b`), session header (`o`), clear waiting (`c` selected, `C` all) |
 | 4 Routing | default quality (`t`), custom routes (`n e d o`; `o` cycles the mode, Balanced included), fallback for explicitly named models (`f`), small-jobs route (`b`), ordered models (`Shift+↑/↓`, `a` add, `d` remove, `x` hide the highlighted model everywhere). Edits stay in a draft: `s` saves, `u` discards, and leaving the tab or quitting asks first |
 | 5 Requests | live table, errors only (`e`), filter (`/`), detail with the attempts and the provider's own error text |
 | 6 Settings | language, default quality, turn sharing off, change admin password, export a backup, version / paths / how this session logged in |

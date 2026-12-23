@@ -258,7 +258,7 @@ func (m Model) helpDialog() *dialog {
 			"t  " + m.T("tui_help_prov_t"), "f  " + m.T("tui_help_prov_f"), "Enter →  " + m.T("tui_help_prov_enter"),
 			"Space (" + m.T("tui_models") + ")  " + m.T("tui_help_prov_model"), "a  " + m.T("tui_help_prov_a"), "p  " + m.T("tui_help_prov_p"),
 			"b  " + m.T("tui_help_prov_b"), "o  " + m.T("tui_help_prov_o"), "c (" + m.T("tui_models") + ")  " + m.T("tui_help_prov_c"), "C  " + m.T("tui_help_prov_C"),
-			"-  " + m.T("tui_help_prov_hide"), "H  " + m.T("tui_help_prov_H"), "u  " + m.T("tui_help_prov_unhide"), "x  " + m.T("tui_help_prov_purge"),
+			"z (" + m.T("tui_models") + ")  " + m.T("tui_help_prov_free"), "-  " + m.T("tui_help_prov_hide"), "H  " + m.T("tui_help_prov_H"), "u  " + m.T("tui_help_prov_unhide"), "x  " + m.T("tui_help_prov_purge"),
 			"/  " + m.T("tui_h_filter"), "Esc ←  " + m.T("tui_h_back")}
 	case tabRouting:
 		t = []string{"t  " + m.T("tui_help_rt_t"), "s  " + m.T("tui_help_rt_s"), "u  " + m.T("tui_help_rt_u"),

@@ -315,6 +315,22 @@ func (r *run) cmdModels(ctx context.Context) error {
 		}
 		r.println(r.T("model_"+sub+"_done", id, len(routes)))
 		return nil
+	case "free", "unfree":
+		if len(args) < 1 {
+			return usagef("%s", r.T("usage_models_id", sub))
+		}
+		c, err := r.client(ctx)
+		if err != nil {
+			return err
+		}
+		if err := c.SetModelFree(ctx, args[0], sub == "free"); err != nil {
+			return err
+		}
+		if r.o.json {
+			return r.printJSON(map[string]any{"ok": true, "id": args[0], "free": sub == "free"})
+		}
+		r.println(r.T("model_"+sub+"_done", args[0]))
+		return nil
 	case "enable", "disable":
 		if len(args) < 1 {
 			return usagef("%s", r.T("usage_models_id", sub))
@@ -381,6 +397,9 @@ func (r *run) modelsList(ctx context.Context) error {
 			state = r.style.Yellow(r.T("state_auto_off"))
 		case !m.Enabled():
 			state = r.style.Dim(r.T("state_off"))
+		}
+		if m.Free() {
+			state += " " + r.style.Green(r.T("state_free_mark"))
 		}
 		rows = append(rows, []string{m.ID(), m.ProviderID(), m.Quality(), chart.Compact(Num(m["context_window"])), state})
 	}

@@ -1,5 +1,10 @@
 # Değişiklik Günlüğü
 
+## 4.5.1 — 2026-12-23
+
+- **Modele "ücretsiz" işareti:** kredili ya da abonelikli sağlayıcıdaki ücretsiz modeller (ör. z.ai `glm-4.7-flash`) tek tek ücretsiz sayılabilir; dengeli kipte ücretsizlerle birlikte öne alınır. Web: yönlendirme sayfasında modelin yanındaki `$0` düğmesi. CLI: `models free|unfree <model>`. TUI: Sağlayıcılar → model listesi → `z`. Yerel modellerde etkisi yoktur.
+- Not: işaret kullanıldıktan sonra 4.5.0'a geri dönülürse eski sürüm yapılandırmadaki `free` alanını tanımaz ve açılmaz; dönmeden önce işaretleri kaldırın.
+
 ## 4.5.0 — 2026-12-23
 
 Kota farkındalığı: router artık hangi sağlayıcının bittiğini anlıyor, onu sıfırlanana kadar bekletiyor ve işleri önce ücretsiz, sonra en ucuz sağlayıcıya dağıtıyor. Her şey web, CLI ve TUI'de birlikte.

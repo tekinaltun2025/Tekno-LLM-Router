@@ -589,6 +589,40 @@ func (s *Server) hideCatalogModel(w http.ResponseWriter, r *http.Request, sc ses
 	WriteJSON(w, 200, map[string]any{"ok": true, "routes": routes})
 }
 
+// setModelFree, modelin "ücretsiz" işaretini koyar ya da kaldırır (router.CostClass).
+func (s *Server) setModelFree(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
+	var body struct {
+		ID   string `json:"id"`
+		Free bool   `json:"free"`
+	}
+	if err := decode(r, &body); err != nil {
+		WriteJSON(w, 400, map[string]any{"error": err.Error()})
+		return
+	}
+	found := false
+	err := s.App.Update(func(c *config.Config) error {
+		for i := range c.Models {
+			if c.Models[i].ID == body.ID {
+				c.Models[i].Free, found = body.Free, true
+			}
+		}
+		if !found {
+			return fmt.Errorf("model bulunamadı")
+		}
+		return nil
+	})
+	if err != nil {
+		code := 400
+		if !found {
+			code = 404
+		}
+		WriteJSON(w, code, map[string]any{"error": err.Error()})
+		return
+	}
+	s.App.Store.Audit("admin", "model_free", fmt.Sprintf("model=%s free=%t", body.ID, body.Free))
+	WriteJSON(w, 200, map[string]any{"ok": true})
+}
+
 // unhideCatalogModel, gizli modeli açar ve gizlenirken çıkarıldığı özel yönlendirmelere
 // (hâlâ varsa) geri ekler. Eski kural zincirleri geri yüklenmez.
 func (s *Server) unhideCatalogModel(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
@@ -844,7 +878,15 @@ func (s *Server) putModels(w http.ResponseWriter, r *http.Request, sc sessionCtx
 		return
 	}
 	err := s.App.Update(func(c *config.Config) error {
+		free := map[string]bool{}
+		for _, m := range c.Models {
+			free[m.ID] = m.Free
+		}
 		for i := range body.Models {
+			// "ücretsiz" işareti yalnız models/free ucundan değişir; bayat tablo onu silmesin.
+			if f, ok := free[body.Models[i].ID]; ok {
+				body.Models[i].Free = f
+			}
 			if body.Models[i].Enabled { // tabloda açılan model artık gizli sayılmaz
 				body.Models[i].Hidden = false
 			}
