@@ -62,9 +62,69 @@ function dur(v) { return v ? (v >= 1000 ? (v / 1000).toFixed(1) + "s" : Math.rou
 function safeURL(u) { try { const x = new URL(u); return (x.protocol === "https:" || x.protocol === "http:") ? u : "#"; } catch (_) { return "#"; } }
 function tag(text, cls) { return h("span", { class: "tag " + (cls || ""), text }); }
 // Ücretli abonelik: sağlayıcıda işaretlenmiş ya da yapısı gereği abonelik (Claude Code köprüsü).
-function isSubscription(p) { return !!(p && (p.subscription || p.kind === "claudecode")); }
+// Ücret türü seçilmişse o geçerlidir.
+function isSubscription(p) { return !!(p && (p.billing ? p.billing === "subscription" : p.subscription || p.kind === "claudecode")); }
+// Sağlayıcı rozeti: seçili ücret türü, yoksa eski "ücretli abonelik" etiketi.
+function billingTag(p) {
+  if (p.billing) return tag(t("billing_" + p.billing), p.billing === "free" ? "ok" : "info");
+  return isSubscription(p) ? tag(t("price_free_sub"), "info") : null;
+}
+// Sunucudaki router.isLocal ile aynı: LM Studio ya da adresi yerel/özel ağda olan sağlayıcı.
+function isLocalProvider(p) {
+  if (p.kind === "claudecode") return false;
+  if (p.kind === "lmstudio") return true;
+  const raw = String(p.base_url || "").trim();
+  if (!raw) return false;
+  let host;
+  try { host = new URL(raw.includes("://") ? raw : "http://" + raw).hostname.replace(/\.$/, ""); } catch (_) { return false; }
+  return host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || /^\[f[cd]/.test(host) ||
+    /^(127|10|192\.168|172\.(1[6-9]|2\d|3[01]))(\.\d+)+$/.test(host);
+}
+// Sunucudaki router.CostClass ile aynı sıra: modelin isteği neyle ödediği.
+function costClass(m, p) {
+  const price = m.price || {};
+  const zero = !(price.input_per_mtok > 0) && !(price.output_per_mtok > 0);
+  if (isLocalProvider(p)) return "local";
+  if (isSubscription(p)) return "subscription";
+  if (p.billing === "free") return "free";
+  if (p.billing === "credit") return zero && /(:|\/|-)free$/.test(String(m.upstream_id || m.id).toLowerCase()) ? "free" : "credit";
+  return p.free_tier || zero ? "free" : "credit";
+}
+// Beklemedeki model: router "disabled_until" zamanına kadar atlar (Go'nun sıfır zamanı geçmişte kalır).
+function isParked(x) { return !!(x && x.disabled_until && Date.parse(x.disabled_until) > Date.now()); }
+function parkedUntil(v) { return t("parked_until").replace("{t}", when(v)); }
+function parkReason(x) {
+  const m = /^(quota|balance|rate): /.exec(x.last_error || "");
+  return m ? t("park_" + m[1]) : x.last_error || "";
+}
+// Sağlık kartı (Genel bakış ve Ayarlar). Temizleme sonrası yalnız bu kart yenilenir; sayfadaki diğer girişler korunur.
+function healthCard(data, formatFails) {
+  const rows = data.health || [];
+  const clearPark = async (model) => {
+    try {
+      await api("/admin/api/health" + (model ? "?model=" + encodeURIComponent(model) : ""), "DELETE");
+      toast(t("ok"), "ok");
+      const fresh = await api("/admin/api/health");
+      card.replaceWith(healthCard(Object.assign({}, data, { health: fresh.health }), formatFails)); // kartın ilk biçimi korunur
+    } catch (e) { toast(e.message, "bad"); }
+  };
+  const cells = rows.map((x) => {
+    const parked = isParked(x);
+    return [x.model_id, formatFails ? formatFails(x.consecutive_failures) : x.consecutive_failures,
+      parked ? h("div", {}, tag(t("parked"), "warn"), " " + parkedUntil(x.disabled_until)) : x.disabled_until ? when(x.disabled_until) : "—",
+      parked ? h("span", { title: x.last_error, text: parkReason(x) }) : x.last_error,
+      parked ? h("button", { class: "ghost small", text: t("park_clear"), onclick: () => clearPark(x.model_id) }) : ""];
+  });
+  const stale = data.stale_prices || [];
+  const card = h("div", { class: "card" }, h("h3", { text: t("health") }),
+    rows.some(isParked) ? h("div", { class: "row end" }, h("button", { class: "ghost small", text: t("park_clear_all"),
+      onclick: () => { if (confirm(t("park_clear_all_confirm"))) clearPark(""); } })) : null,
+    simpleTable([t("model"), "Fail", t("disabled_until"), t("last_error"), ""], cells),
+    stale.length ? h("div", { style: "margin-top:10px" }, h("h4", { text: t("stale_price") }), h("ul", {}, stale.map((s) => h("li", { text: s.id + " · " + s.verified_at })))) : null);
+  return card;
+}
 
-window.addEventListener("beforeunload", (e) => { if (state.routeDraft) { e.preventDefault(); e.returnValue = ""; } });
+window.addEventListener("beforeunload", (e) => { if (state.routeDraft || state.routeRefs) { e.preventDefault(); e.returnValue = ""; } });
 
 let toastTimer = null;
 function toast(msg, kind) {
@@ -423,7 +483,6 @@ async function renderOverview() {
       h("h3", { text: t("chart_models") }),
       h("p", { class: "hint", text: t("chart_models_hint") }),
       rankList((ov.models_month || []).map((r) => ({ label: r.key, value: r.requests })), { limit: 10 })));
-  const healthRows = (ov.health || []).map((x) => [x.model_id, num0(x.consecutive_failures), x.disabled_until ? when(x.disabled_until) : "—", x.last_error]);
   const limitRows = (limData.providers || []).filter((r) => r.provider.enabled).slice(0, 8).map((r) => {
     const p = r.provider, u = r.usage || {}, api = (r.api_reported && r.api_reported.payload) || {};
     const remReq = api.requests_remaining !== undefined ? api.requests_remaining : (p.rate_limit_rpd ? Math.max(0, p.rate_limit_rpd - (u.requests_day || 0)) : "—");
@@ -441,7 +500,7 @@ async function renderOverview() {
       h("div", { class: "card" }, h("h3", { text: t("model") }), modelTable),
       h("div", { class: "card" }, h("h3", { text: t("task") }), taskTable)),
     h("div", { class: "grid two", style: "margin-top:14px" },
-      h("div", { class: "card" }, h("h3", { text: t("health") }), simpleTable([t("model"), "Fail", t("disabled_until"), t("last_error")], healthRows)),
+      healthCard({ health: ov.health }, num0),
       h("div", { class: "card" }, h("h3", { text: t("remaining_limits") }),
         h("p", { class: "hint", text: t("claude_note") }),
         simpleTable([t("provider"), t("remaining_requests"), t("remaining_tokens"), t("requests_day"), t("tokens_day"), t("reset")], limitRows),
@@ -994,11 +1053,23 @@ async function renderProviders() {
   const data = await api("/admin/api/providers");
   state.providers = (data.providers || []).map((x) => x);
   const checkData = await api("/admin/api/models/check").catch(() => ({ check: null, minutes: 0 }));
+  const [healthData, modelData] = await Promise.all([
+    api("/admin/api/health").catch(() => ({ health: [] })),
+    api("/admin/api/models").catch(() => ({ models: [] })),
+  ]);
+  // Sağlayıcı → beklemedeki etkin modellerinin en geç dönüş zamanı.
+  const parkedByProvider = {};
+  (healthData.health || []).filter(isParked).forEach((x) => {
+    const m = (modelData.models || []).find((y) => y.id === x.model_id);
+    if (!m || !m.enabled) return;
+    const old = parkedByProvider[m.provider_id];
+    if (!old || Date.parse(x.disabled_until) > Date.parse(old)) parkedByProvider[m.provider_id] = x.disabled_until;
+  });
   const working = [];
   const other = [];
   state.providers.forEach((pv, idx) => (providerIsConfigured(pv) ? working : other).push({ pv, idx }));
-  const cards = working.map(({ pv, idx }) => providerCard(pv, idx, true));
-  const otherCards = other.map(({ pv, idx }) => providerCard(pv, idx, false));
+  const cards = working.map(({ pv, idx }) => providerCard(pv, idx, true, parkedByProvider[pv.provider.id]));
+  const otherCards = other.map(({ pv, idx }) => providerCard(pv, idx, false, parkedByProvider[pv.provider.id]));
   const addForm = h("details", {
       class: "card add-provider",
       open: state.addProviderOpen || undefined,
@@ -1183,7 +1254,7 @@ async function renderProviders() {
       checkBox));
 }
 
-function providerCard(pv, idx, showDelete) {
+function providerCard(pv, idx, showDelete, parked) {
   const p = pv.provider;
   // LM Studio anahtarsızdır ama ağdaki Magnitude gibi bir sunucu anahtar isteyebilir: kutu isteğe bağlı gösterilir.
   const optKey = p.auth_style === "none" && p.kind === "lmstudio";
@@ -1200,7 +1271,9 @@ function providerCard(pv, idx, showDelete) {
   const serversInput = h("input", { value: (p.servers || []).join(", "), placeholder: "provider-a, provider-b" });
   const enabled = h("input", { type: "checkbox", checked: p.enabled });
   const privateBox = h("input", { type: "checkbox", checked: p.allow_private });
-  const subBox = h("input", { type: "checkbox", checked: !!p.subscription });
+  const billSel = selectEl("", [["", t("billing_auto")], ["free", t("billing_free")], ["subscription", t("billing_opt_subscription")], ["credit", t("billing_opt_credit")]],
+    p.billing || (p.subscription ? "subscription" : ""));
+  const sessionInput = h("input", { value: p.session_header || "" });
   const status = h("span", { class: "hint" });
   const persist = async () => {
     p.base_url = baseInput.value.trim();
@@ -1208,7 +1281,11 @@ function providerCard(pv, idx, showDelete) {
     p.servers = serversInput.value.split(",").map((x) => x.trim()).filter(Boolean);
     p.enabled = enabled.checked;
     p.allow_private = privateBox.checked;
-    p.subscription = subBox.checked;
+    if (p.kind !== "claudecode") {
+      p.billing = billSel.value;
+      p.subscription = billSel.value === "subscription";
+    }
+    p.session_header = sessionInput.value.trim();
     await api("/admin/api/providers", "PUT", { providers: state.providers.map((x) => x.provider) });
   };
   // Kutuya yazılıp "Anahtar kaydet"e basılmamış anahtar, sınamadan ÖNCE kaydedilir: yoksa
@@ -1236,7 +1313,7 @@ function providerCard(pv, idx, showDelete) {
     } catch (e) { p.enabled = was; enabled.checked = was; toast(e.message, "bad"); }
   });
   const saveBtn = h("button", { class: "small", text: t("save"), onclick: async () => {
-    const prev = { base_url: p.base_url, env_var: p.env_var, servers: p.servers, enabled: p.enabled, allow_private: p.allow_private, subscription: p.subscription };
+    const prev = { base_url: p.base_url, env_var: p.env_var, servers: p.servers, enabled: p.enabled, allow_private: p.allow_private, subscription: p.subscription, billing: p.billing, session_header: p.session_header };
     try {
       // Özel sağlayıcıda yeni adres önce sınanıp onaylanmalı; Kaydet bunu kendisi yapar.
       const nb = baseInput.value.trim();
@@ -1289,12 +1366,14 @@ function providerCard(pv, idx, showDelete) {
       field(t("key_env"), envInput)),
     p.kind === "openrouter" ? field(t("servers"), serversInput) : null,
     h("div", { class: "grid two", style: "margin-top:10px" },
+      p.kind === "claudecode" ? null : field(t("billing_label"), billSel, t("billing_hint")),
+      field(t("session_header_label"), sessionInput, t("session_header_hint"))),
+    h("div", { class: "grid two", style: "margin-top:10px" },
       field(t("api_key") + (pv.key_present ? " · " + t("key_stored") : ""), keyRow),
       field(t("test_result"), h("div", { class: "row" }, testBtn, status))),
     h("div", { class: "row between", style: "margin-top:8px" },
       h("div", { class: "row" },
         h("label", { class: "switch" }, privateBox, t("allow_private")),
-        p.kind === "claudecode" ? null : h("label", { class: "switch", title: t("sub_hint") }, subBox, t("sub_label")),
         p.source_url ? h("a", { href: safeURL(p.source_url), target: "_blank", rel: "noreferrer", text: t("source") }) : null,
         h("span", { class: "hint", text: (p.verified_at ? t("verified_at") + ": " + p.verified_at : "") })),
       saveBtn));
@@ -1317,7 +1396,8 @@ function providerCard(pv, idx, showDelete) {
   return h("div", { class: "card provider-card" },
     h("div", { class: "row between provider-head" },
       h("div", { class: "row" }, h("h3", { text: p.name }), h("span", { class: "tag", text: p.kind }),
-        isSubscription(p) ? tag(t("price_free_sub"), "info") : null,
+        billingTag(p),
+        parked ? h("span", { class: "tag warn", title: parkedUntil(parked), text: t("parked") }) : null,
         pv.approved ? tag("approved", "ok") : null, keyLine),
       h("div", { class: "row" }, h("label", { class: "switch" }, enabled, t("enabled")), delBtn, editBtn)),
     body);
@@ -1386,7 +1466,17 @@ async function renderRouting() {
   if (state.routeDraft && JSON.stringify(copyRoutes(state.routeDraft)) === JSON.stringify(serverRoutes)) { state.routeDraft = null; state.routeRenames = {}; }
   // Kaydedilmemiş taslak varsa o gösterilir; değişiklikler Kaydet'e basılana kadar sunucuya gitmez.
   const routes = state.routeDraft ? copyRoutes(state.routeDraft) : serverRoutes;
-  const dirty = !!state.routeDraft;
+  // Adı verilen modelin yedeği ve küçük işler yönlendirmesi: değişen alanlar taslakta (state.routeRefs) durur.
+  const serverRefs = { explicit_fallback_route: rt.explicit_fallback_route || "", background_route: rt.background_route || "" };
+  const pruneRefs = (next) => {
+    const changed = Object.entries(next).filter(([k, v]) => v !== serverRefs[k]);
+    return changed.length ? Object.fromEntries(changed) : null;
+  };
+  state.routeRefs = pruneRefs(state.routeRefs || {});
+  const refs = Object.assign({}, serverRefs, state.routeRefs);
+  const dirty = !!(state.routeDraft || state.routeRefs);
+  // Yeniden adlandırılan (to = yeni ad) ya da silinen (to = "") yönlendirmeyi gösteren alanları taşır.
+  const movedRefs = (from, to) => Object.fromEntries(Object.entries(refs).map(([k, v]) => [k, v === from ? to : v]));
   if (!routes.some((r) => r.name === state.selectedRoute)) {
     state.selectedRoute = routes.length ? routes[0].name : "";
   }
@@ -1394,7 +1484,7 @@ async function renderRouting() {
   const validName = (name) => /^[\p{L}\p{N}._·& -]{1,40}$/u.test(name) && name.trim() === name;
 
   // Değişiklik taslağa yazılır; sunucuya yalnız Kaydet ile gider.
-  const persistRoutes = async (next, select) => {
+  const persistRoutes = async (next, select, nextRefs) => {
     if (state.routeBusy) return; // yeniden çizim bitmeden gelen ikinci tıklama eski görünümle çalışmasın
     state.routeBusy = true;
     try {
@@ -1402,18 +1492,19 @@ async function renderRouting() {
       const draft = copyRoutes(next);
       state.routeDraft = JSON.stringify(draft) === JSON.stringify(serverRoutes) ? null : draft;
       if (!state.routeDraft) state.routeRenames = {};
+      if (nextRefs) state.routeRefs = pruneRefs(nextRefs);
       await renderRouting();
     } finally { state.routeBusy = false; }
   };
   const saveRoutes = async () => {
-    if (!state.routeDraft) return true;
+    if (!state.routeDraft && !state.routeRefs) return true;
     try {
       // Yeniden adlandırılan yönlendirmeyi gösteren kural referanslarını da taşı.
       const ren = state.routeRenames || {};
       const fix = (n) => (Object.prototype.hasOwnProperty.call(ren, n) ? ren[n] : n);
       const rules = (rt.rules || []).map((r) => Object.assign({}, r, { primary: fix(r.primary), fallbacks: (r.fallbacks || []).map(fix) }));
-      await api("/admin/api/routing", "PUT", Object.assign({}, rt, { rules, routes: state.routeDraft }));
-      state.routeDraft = null; state.routeRenames = {};
+      await api("/admin/api/routing", "PUT", Object.assign({}, rt, { rules, routes: state.routeDraft || rt.routes || [] }, refs));
+      state.routeDraft = null; state.routeRenames = {}; state.routeRefs = null;
       toast(t("route_saved"), "ok");
       await renderRouting();
       return true;
@@ -1421,7 +1512,7 @@ async function renderRouting() {
   };
   const discardRoutes = async () => {
     if (!window.confirm(t("route_discard_confirm"))) return;
-    state.routeDraft = null; state.routeRenames = {};
+    state.routeDraft = null; state.routeRenames = {}; state.routeRefs = null;
     await renderRouting();
   };
 
@@ -1504,8 +1595,11 @@ async function renderRouting() {
     const inP = Number(p.input_per_mtok || 0);
     const outP = Number(p.output_per_mtok || 0);
     const avg = (inP + outP) / 2;
-    const subscription = !!m && isSubscription(providers.find((x) => x.id === m.provider_id));
+    const prov = m && providers.find((x) => x.id === m.provider_id);
+    const subscription = !!m && isSubscription(prov);
     if (avg === 0) {
+      // Kredili sağlayıcıda 0 fiyat "bilinmiyor" demektir, ücretsiz değildir.
+      if (prov && costClass(m, prov) === "credit") return { key: "normal", label: t("price_credit_unknown"), cls: "warn" };
       if (subscription) return { key: "free", label: t("price_free_sub"), cls: "info" };
       return { key: "free", label: t("price_free"), cls: "ok" };
     }
@@ -1516,7 +1610,7 @@ async function renderRouting() {
   };
 
   const chips = routes.map((r) => {
-    const modeSel = selectEl("", [["fallback", t("mode_fallback")], ["round_robin", t("mode_round_robin")], ["random", t("mode_random")]], r.mode || "fallback");
+    const modeSel = selectEl("", [["fallback", t("mode_fallback")], ["round_robin", t("mode_round_robin")], ["random", t("mode_random")], ["balanced", t("mode_balanced")]], r.mode || "fallback");
     modeSel.style.maxWidth = "300px";
     modeSel.onchange = async () => {
       await persistRoutes(routes.map((x) => x.name === r.name ? Object.assign({}, x, { mode: modeSel.value }) : x), r.name);
@@ -1526,6 +1620,12 @@ async function renderRouting() {
         onclick: () => { state.selectedRoute = r.name; renderRouting(); } }),
       modeSel);
   });
+  const refField = (key, label, none, hint) => {
+    const sel = selectEl("", [["", t(none)]].concat(routes.map((r) => [r.name, r.name])), refs[key]);
+    sel.style.maxWidth = "300px";
+    sel.onchange = async () => { await persistRoutes(routes, undefined, Object.assign({}, refs, { [key]: sel.value })); };
+    return field(t(label), sel, t(hint));
+  };
   const newName = h("input", { placeholder: t("route_name_placeholder"), style: "max-width:220px" });
   const addRouteBtn = h("button", { text: t("add_route"), onclick: async () => {
     const name = newName.value.trim();
@@ -1545,12 +1645,12 @@ async function renderRouting() {
       state.routeRenames[origin] = name;
       if (state.routeSel && state.routeSel[selected.name]) { state.routeSel[name] = state.routeSel[selected.name]; delete state.routeSel[selected.name]; }
     }
-    await persistRoutes(routes.map((r) => r.name === selected.name ? Object.assign({}, r, { name }) : r), name);
+    await persistRoutes(routes.map((r) => r.name === selected.name ? Object.assign({}, r, { name }) : r), name, movedRefs(selected.name, name));
   }}) : null;
   const deleteBtn = selected ? h("button", { class: "ghost small", style: "color:var(--bad)", text: t("delete"), onclick: async () => {
     if (!window.confirm(t("confirm_delete_route"))) return;
     const next = routes.filter((r) => r.name !== selected.name);
-    await persistRoutes(next, next.length ? next[0].name : "");
+    await persistRoutes(next, next.length ? next[0].name : "", movedRefs(selected.name, ""));
   }}) : null;
 
   const move = async (idx, dir) => {
@@ -1637,8 +1737,13 @@ async function renderRouting() {
     const p = (m && m.price) || {};
     return (Number(p.input_per_mtok || 0) + Number(p.output_per_mtok || 0)) / 2;
   };
+  // Kredili sağlayıcıda fiyatı bilinmeyen model ucuz sayılmaz: fiyatlıların arkasına.
+  const unknownPrice = (m) => {
+    const p = providers.find((x) => x.id === m.provider_id);
+    return !!p && !avgPrice(m) && costClass(m, p) === "credit" ? 1 : 0;
+  };
   const SORTS = {
-    cheapest: (a, b) => avgPrice(a) - avgPrice(b),
+    cheapest: (a, b) => unknownPrice(a) - unknownPrice(b) || avgPrice(a) - avgPrice(b),
     priciest: (a, b) => avgPrice(b) - avgPrice(a),
     fastest: (a, b) => ({ fast: 0, normal: 1, slow: 2 }[a.speed] ?? 1) - ({ fast: 0, normal: 1, slow: 2 }[b.speed] ?? 1) || avgPrice(a) - avgPrice(b),
     best: (a, b) => ({ "en-iyi": 0, dengeli: 1, ekonomik: 2 }[a.quality] ?? 3) - ({ "en-iyi": 0, dengeli: 1, ekonomik: 2 }[b.quality] ?? 3) || avgPrice(a) - avgPrice(b),
@@ -1831,7 +1936,7 @@ async function renderRouting() {
       h("summary", {},
         h("span", { class: "rp-head" },
           h("span", { class: "row" }, h("strong", { text: p.name }), h("span", { class: "tag", text: p.kind }),
-            isSubscription(p) ? tag(t("price_free_sub"), "info") : null),
+            billingTag(p)),
           h("button", { class: "ghost small", text: t("fetch_models"), onclick: (e) => {
             e.preventDefault(); e.stopPropagation(); fetchProviderModels(p.id);
           }}))),
@@ -1915,13 +2020,15 @@ async function renderRouting() {
       rules.push({ task, tier, primary: el.value, effort: eff.value,
         fallbacks: fb.value.split(",").map((x) => x.trim()).filter(Boolean) });
     });
-    try { await api("/admin/api/routing", "PUT", Object.assign({}, rt, {
+    const next = Object.assign({}, rt, {
       rules, idle_minutes: Number(idleMin.value),
       max_fallbacks: Number(maxFb.value),
       sensitive_only_local: sensitiveLocal.checked,
       allow_models: allowModels.value.split(",").map((x) => x.trim()).filter(Boolean),
       deny_models: denyModels.value.split(",").map((x) => x.trim()).filter(Boolean),
-      routes: rt.routes || [] }));
+      routes: rt.routes || [] });
+    try { await api("/admin/api/routing", "PUT", next);
+      Object.assign(rt, next); // sonraki Kaydet eski kuralları geri yazmasın
       toast(t("ok"), "ok"); } catch (e) { toast(e.message, "bad"); }
   }});
 
@@ -1984,7 +2091,11 @@ async function renderRouting() {
       selected ? h("div", { class: "row", style: "margin-top:10px" },
         h("span", { class: "hint", text: t("selected_route") + ":" }),
         h("strong", { text: selected.name }),
-        renameBtn, deleteBtn) : null),
+        renameBtn, deleteBtn) : null,
+      routes.some((r) => r.mode === "balanced") ? h("p", { class: "hint", style: "margin-top:8px", text: t("mode_balanced_hint") }) : null,
+      h("div", { class: "grid two", style: "margin-top:12px" },
+        refField("explicit_fallback_route", "explicit_fallback_label", "explicit_fallback_none", "explicit_fallback_hint"),
+        refField("background_route", "background_route_label", "background_route_none", "background_route_hint"))),
     h("div", { class: "grid two", style: "margin-top:14px" },
       h("div", { class: "card" },
         h("div", { class: "row between", style: "flex-wrap:wrap;gap:8px" },
@@ -2690,9 +2801,7 @@ async function renderSettings() {
         h("div", { class: "row", style: "margin-bottom:10px" },
           h("a", { class: "ghost small", href: "/admin/api/rules/export", text: t("rules_export") }), fileInput, importBtn),
         versionTable),
-      h("div", { class: "card" }, h("h3", { text: t("health") }),
-        simpleTable([t("model"), "Fail", t("disabled_until"), t("last_error")], (health.health || []).map((x) => [x.model_id, x.consecutive_failures, x.disabled_until ? when(x.disabled_until) : "—", x.last_error])),
-        (health.stale_prices || []).length ? h("div", { style: "margin-top:10px" }, h("h4", { text: t("stale_price") }), h("ul", {}, health.stale_prices.map((s) => h("li", { text: s.id + " · " + s.verified_at })))) : null)),
+      healthCard(health)),
     h("div", { class: "card", style: "margin-top:14px" }, h("h3", { text: t("audit") }),
       simpleTable([t("time"), "Actor", "Action", t("details")], (audit.audit || []).map((a) => [when(a.ts), a.actor, a.action, a.detail])))
   );

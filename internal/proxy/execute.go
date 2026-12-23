@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -82,6 +83,12 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 		}
 		m, ok := cfg.Model(cand.ModelID)
 		if !ok {
+			continue
+		}
+		if i > 0 && !p.App.Engine.HealthOK(m.ID, time.Now()) {
+			// Bu istek sırasında (ya da karardan sonra) bekletilmiş: sağlayıcıya hiç gitme.
+			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: time.Now().UTC(),
+				Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "parked", Error: "model is parked after an earlier failure"})
 			continue
 		}
 		allowPrivate := false
@@ -176,6 +183,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 				Provider: m.ProviderID, Model: m.ID, OK: false, ErrorClass: "config", Error: err.Error()})
 			continue
 		}
+		provider.ApplySessionHeader(req, target.Provider, core.ConversationKey(parsed))
 		attemptStart := time.Now()
 		resp, err := clientFor(allowPrivate).Do(req)
 		stopConn()
@@ -239,7 +247,10 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 				}
 				class, retry = "reasoning_required", true
 			}
-			if retry {
+			if ex, ok := classifyExhaustion(resp.StatusCode, resp.Header, msg, time.Now()); ok {
+				p.markExhausted(cfg, m, ex, msg)
+				retry = true
+			} else if retry {
 				p.markFailure(m.ID, class, msg)
 			}
 			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
@@ -261,7 +272,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 		}
 
 		// Success at the HTTP level.
-		if parsed.Stream {
+		if parsed.Stream && !jsonErrorInsteadOfStream(resp) {
 			if silent {
 				// Başlıklar istemciye yazılmadan önce ilk SSE olayına bak: hata ise sessizce sıradakine geç.
 				oldBody := resp.Body
@@ -283,7 +294,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 						return
 					}
 					msg := redactSecrets(pk.Msg)
-					p.markFailure(m.ID, "upstream", msg)
+					p.markBodyError(cfg, m, resp, "upstream", msg)
 					attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
 						Provider: m.ProviderID, Model: m.ID, Server: resp.Header.Get("X-Provider"), OK: false,
 						HTTPStatus: resp.StatusCode, ErrorClass: "upstream", Error: msg, DurationMS: peekDur})
@@ -327,7 +338,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 			releaseProv()
 			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
 			msg := redactSecrets(providerErrorMessage(body))
-			p.markFailure(m.ID, "upstream_error_body", msg)
+			p.markBodyError(cfg, m, resp, "upstream_error_body", msg)
 			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
 				Provider: m.ProviderID, Model: m.ID, OK: false, HTTPStatus: resp.StatusCode,
 				ErrorClass: "upstream_error_body", Error: msg, DurationMS: dur})
@@ -455,6 +466,25 @@ func redactSecrets(s string) string {
 	return secretRe.ReplaceAllString(s, "[redacted]")
 }
 
+// jsonErrorInsteadOfStream, akış istenmişken 200 ile düz JSON hata gövdesi gelip
+// gelmediğine bakar. Okunan baytlar her durumda resp.Body'ye geri konur.
+func jsonErrorInsteadOfStream(resp *http.Response) bool {
+	if !strings.Contains(resp.Header.Get("Content-Type"), "application/json") {
+		return false
+	}
+	br := bufio.NewReader(resp.Body)
+	rest, isErr := io.Reader(br), false
+	if b, _ := br.Peek(1); len(b) == 1 && b[0] == '{' { // yanlış etiketlenmiş SSE "data:" ile başlar
+		body, _ := io.ReadAll(io.LimitReader(br, 2<<20))
+		rest, isErr = io.MultiReader(bytes.NewReader(body), br), isErrorBody200(body)
+	}
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{rest, resp.Body}
+	return isErr
+}
+
 // isErrorBody200, HTTP 200 gövdesinin yalnızca bir üst düzey "error" nesnesi
 // taşıyıp kullanım/içerik içermediğini söyler.
 func isErrorBody200(body []byte) bool {
@@ -501,17 +531,19 @@ func providerErrorMessage(body []byte) string {
 }
 
 func (p *Proxy) markFailure(modelID, class, msg string) {
-	failures, until, _, _ := p.App.Store.Health(modelID)
+	failures, until, last, _ := p.App.Store.Health(modelID)
 	failures++
-	var cooldown time.Duration
 	if failures >= 3 {
-		cooldown = time.Minute << (failures - 3)
-		if cooldown > 15*time.Minute {
-			cooldown = 15 * time.Minute
+		// Süren daha uzun bir bekleme (kota/bakiye) kısaltılmaz.
+		if t := time.Now().Add(failureBackoff(failures, maxFailureCooldown)); t.After(until) {
+			until, last = t, ""
 		}
-		until = time.Now().Add(cooldown)
 	}
-	p.App.Store.SetHealth(modelID, failures, until, class+": "+msg)
+	note := class + ": " + msg
+	if until.After(time.Now()) && isParkError(last) {
+		note = last // süren bekleme hâlâ tükenmeden; nedeni silinmesin
+	}
+	p.App.Store.SetHealth(modelID, failures, until, note)
 	if failures >= 3 {
 		p.App.Bus.Publish("health", map[string]any{"model": modelID, "failures": failures, "until": until})
 	}
@@ -598,6 +630,9 @@ func (p *Proxy) streamSuccess(w http.ResponseWriter, r *http.Request, resp *http
 		p.markFailure(m.ID, class, firstNonEmpty(st.Error, errString(err)))
 	} else if status == "ok" {
 		p.markSuccess(m.ID)
+		if m.ID != d.Candidates[0].ModelID {
+			_ = p.App.Engine.RebindAfterFailover(pr.ID, d.SessionID, d.Task, d.Tier, d.Effort, m.ID)
+		}
 	}
 	attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
 		Provider: m.ProviderID, Model: m.ID, Server: resp.Header.Get("X-Provider"), OK: status == "ok",

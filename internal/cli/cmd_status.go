@@ -35,6 +35,18 @@ func (r *run) kv(label string, width int, value string) {
 }
 
 func (r *run) cmdStatus(ctx context.Context) error {
+	if len(r.pos) > 0 {
+		switch r.pos[0] {
+		case "parked":
+			if len(r.pos) > 1 {
+				return usagef("%s", r.T("usage_status_parked"))
+			}
+			return r.statusParked(ctx)
+		case "unpark":
+			return r.statusUnpark(ctx, r.pos[1:])
+		}
+		return usagef("%s", r.T("err_unknown_sub", "status", r.pos[0]))
+	}
 	if r.o.json {
 		return r.dump(ctx, apiPrefix+"/overview")
 	}
@@ -104,6 +116,95 @@ func (r *run) cmdStatus(ctx context.Context) error {
 	r.println(r.style.Bold(r.T("health_problems")))
 	r.table([]string{r.T("col_model"), r.T("col_failures"), r.T("col_paused_for"), r.T("col_last_error")}, rows,
 		chart.Left, chart.Right, chart.Right, chart.Left)
+	return nil
+}
+
+// statusParked, sağlayıcı sınırı/hatası yüzünden bekletilen modelleri listeler.
+func (r *run) statusParked(ctx context.Context) error {
+	c, err := r.client(ctx)
+	if err != nil {
+		return err
+	}
+	health, err := c.Health(ctx)
+	if err != nil {
+		return err
+	}
+	now := r.env.now()
+	out := []map[string]any{}
+	var rows [][]string
+	for _, h := range health {
+		if !h.DisabledUntil.After(now) {
+			continue
+		}
+		reason := ParkReason(r.tr, h.LastError)
+		out = append(out, map[string]any{"model_id": h.ModelID, "reason": reason, "last_error": h.LastError,
+			"until": h.DisabledUntil.Local().Format(time.RFC3339)})
+		rows = append(rows, []string{h.ModelID, reason, r.fmtTime(h.DisabledUntil)})
+	}
+	if r.o.json {
+		return r.printJSON(map[string]any{"parked": out})
+	}
+	if len(rows) == 0 {
+		r.println(r.T("parked_none"))
+		return nil
+	}
+	r.table([]string{r.T("col_model"), r.T("col_reason"), r.T("col_until")}, rows, chart.Left, chart.Left, chart.Left)
+	return nil
+}
+
+// statusUnpark, bir modelin ya da hepsinin bekletmesini kaldırır.
+func (r *run) statusUnpark(ctx context.Context, args []string) error {
+	if len(args) != 1 || args[0] == "" {
+		return usagef("%s", r.T("usage_status_unpark"))
+	}
+	id := args[0]
+	if id == "all" {
+		if err := r.confirm(r.T("confirm_unpark_all")); err != nil {
+			return err
+		}
+	}
+	c, err := r.client(ctx)
+	if err != nil {
+		return err
+	}
+	msg := r.T("unparked_all")
+	if id == "all" {
+		err = c.ClearAllHealth(ctx)
+	} else {
+		var health []HealthRow
+		if health, err = c.Health(ctx); err != nil {
+			return err
+		}
+		found := false
+		for _, h := range health {
+			found = found || h.ModelID == id
+		}
+		msg = r.T("unparked", id)
+		if found {
+			err = c.ClearHealth(ctx, id)
+		} else {
+			// sunucu bilinmeyen kimliğe de "tamam" der; burada ayırt edilir
+			models, merr := c.Models(ctx)
+			if merr != nil {
+				return merr
+			}
+			known := false
+			for _, m := range models {
+				known = known || m.ID() == id
+			}
+			if !known {
+				return &cmdError{msg: r.T("err_model_unknown", id)}
+			}
+			msg = r.T("not_parked", id)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if r.o.json {
+		return r.printJSON(map[string]any{"ok": true, "model": id})
+	}
+	r.println(msg)
 	return nil
 }
 

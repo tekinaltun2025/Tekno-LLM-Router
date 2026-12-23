@@ -43,6 +43,9 @@ func peekFirstEvent(body io.Reader, max int) peekResult {
 			return peekResult{Prefix: buf, Bad: bad, Msg: msg}
 		}
 		if err == io.EOF {
+			if isErrorBody200(buf) { // akış yerine düz JSON hata gövdesi
+				return peekResult{Prefix: buf, Bad: true, Msg: providerErrorMessage(buf)}
+			}
 			return peekResult{Prefix: buf, Bad: true, Msg: "stream ended before the first event"}
 		}
 		if err != nil {

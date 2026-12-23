@@ -3,6 +3,8 @@
 package core
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"sort"
 	"strings"
@@ -345,6 +347,32 @@ type ChatRequest struct {
 	// UserID is the client-supplied stable user/session hint (OpenAI user,
 	// Anthropic metadata.user_id).
 	UserID string
+}
+
+// ConversationKey, isteğin ait olduğu konuşmanın kararlı kimliğidir: istemcinin
+// oturum ipucu, yoksa sistem metni + ilk kullanıcı mesajının özeti, o da yoksa
+// UserID (çoğu istemci her sohbette aynı değeri yollar, bu yüzden en sonda).
+func ConversationKey(p *ChatRequest) string {
+	if p.SessionHint != "" {
+		return p.SessionHint
+	}
+	var first strings.Builder
+	for _, m := range p.Messages {
+		if m.Role != "user" {
+			continue
+		}
+		for _, c := range m.Content {
+			if c.Type == "text" {
+				first.WriteString(c.Text)
+			}
+		}
+		break
+	}
+	if p.System == "" && first.Len() == 0 {
+		return p.UserID
+	}
+	sum := sha256.Sum256([]byte(p.System + "\x00" + first.String()))
+	return "auto-" + hex.EncodeToString(sum[:])[:24]
 }
 
 type Message struct {

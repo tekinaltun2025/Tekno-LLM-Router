@@ -354,6 +354,7 @@ func (r *Registry) TestConnectionWith(ctx context.Context, p config.Provider) (i
 	if err != nil {
 		return 0, err
 	}
+	ApplySessionHeader(req, p, "")
 	resp, err := r.Client(p.AllowPrivate).Do(req)
 	if err != nil {
 		return time.Since(start).Milliseconds(), err
@@ -423,6 +424,7 @@ func (r *Registry) DiscoverModels(ctx context.Context, providerID string) ([]Dis
 	for k, v := range p.ExtraHeaders {
 		req.Header.Set(k, v)
 	}
+	ApplySessionHeader(req, p, "")
 	resp, err := r.Client(p.AllowPrivate).Do(req)
 	if err != nil {
 		return nil, err
@@ -540,6 +542,7 @@ func (r *Registry) ProbeModel(ctx context.Context, providerID, upstreamID string
 			return 0, nil, 0, err
 		}
 		start := time.Now()
+		ApplySessionHeader(req, p, "")
 		resp, err := r.Client(p.AllowPrivate).Do(req)
 		if err != nil {
 			return 0, nil, time.Since(start).Milliseconds(), err
@@ -693,6 +696,7 @@ func (r *Registry) Complete(ctx context.Context, providerID, upstreamID, system,
 	if err != nil {
 		return "", err
 	}
+	ApplySessionHeader(req, p, "")
 	resp, err := r.Client(p.AllowPrivate).Do(req)
 	if err != nil {
 		return "", err

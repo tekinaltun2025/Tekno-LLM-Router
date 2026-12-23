@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"net"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -67,6 +68,12 @@ func (e *Engine) Decide(in Input) (*core.Decision, error) {
 	// Örn. model: "code" → code listesindeki modeller sırayla denenir.
 	if p.Model != "" {
 		if r, ok := cfg.CustomRoute(p.Model); ok {
+			if bg, ok := cfg.CustomRoute(cfg.Routing.BackgroundRoute); ok && bg.Name != r.Name && isSmallBackground(p) {
+				if d, err := e.decideCustomRoute(cfg, in, p, bg, now); err == nil {
+					d.Warnings = append(d.Warnings, fmt.Sprintf("arka plan işi: %q yerine %q yönlendirmesi kullanıldı", r.Name, bg.Name))
+					return d, nil
+				}
+			}
 			return e.decideCustomRoute(cfg, in, p, r, now)
 		}
 	}
@@ -113,6 +120,9 @@ func (e *Engine) Decide(in Input) (*core.Decision, error) {
 	// Manual model always wins and is never overwritten.
 	if manualID != "" {
 		m, ok := resolveManual(cfg, manualID)
+		if fb, has := cfg.CustomRoute(cfg.Routing.ExplicitFallbackRoute); has {
+			return e.decideManualWithFallback(cfg, in, p, manualID, m, ok, fb, task, tier, sessionHint, now)
+		}
 		if !ok {
 			return nil, fmt.Errorf("%w: %q", ErrUnknownModel, manualID)
 		}
@@ -127,7 +137,7 @@ func (e *Engine) Decide(in Input) (*core.Decision, error) {
 		m, ok := cfg.Model(sessions.Model)
 		prov, pok := cfg.Provider(sessions.Provider)
 		if ok && pok && m.Enabled && prov.Enabled && (len(in.AllowModels) == 0 || contains(in.AllowModels, m.ID)) &&
-			e.healthOK(m.ID, now) && e.pinPassesFilters(cfg, in, p, m, sessions.Tier, now) {
+			e.HealthOK(m.ID, now) && e.pinPassesFilters(cfg, in, p, m, sessions.Tier, now) {
 			tier = sessions.Tier
 			task = sessions.Task
 			effort := downshift(sessions.Effort, p.EstTokens, len(p.Tools), p.ImageCount)
@@ -237,6 +247,59 @@ func (e *Engine) pinPassesFilters(cfg *config.Config, in Input, p *core.ChatRequ
 	return len(c) > 0
 }
 
+// isSmallBackground, isteğin araçsız ve küçük bir arka plan işi olduğunu söyler.
+func isSmallBackground(p *core.ChatRequest) bool {
+	task, _ := detectTask(p)
+	return task == core.TaskBackground && p.ToolCount == 0 && p.EstTokens <= 4000
+}
+
+// decideManualWithFallback, elle seçilen modelin arkasına yedek yönlendirmenin
+// adaylarını ekler; model kullanılamıyorsa (bekliyor, kapalı, bilinmiyor…) kararı
+// doğrudan o yönlendirmeye bırakır. Kapalı model de bilerek buraya düşer: iş durmasın.
+func (e *Engine) decideManualWithFallback(cfg *config.Config, in Input, p *core.ChatRequest, manualID string, m core.Model, known bool,
+	route config.CustomRoute, task, tier, sessionHint string, now time.Time) (*core.Decision, error) {
+	why, parked := "bilinmiyor", false
+	if known {
+		why, parked = "beklemede", !e.HealthOK(m.ID, now)
+		if !parked {
+			// Oturum, yedek sıralaması eski oturumu okuduktan sonra yazılır.
+			dry := in
+			dry.NoPersist = true
+			d, err := e.decideManual(cfg, dry, p, m, task, tier, sessionHint, now)
+			if err == nil {
+				tail, _, _ := e.orderRoute(cfg, in, p, route, now)
+				for _, c := range tail {
+					if c.model.ID != m.ID {
+						cc := toCandidate(c, p.Format)
+						cc.Effort = d.Effort
+						d.Candidates = append(d.Candidates, cc)
+					}
+				}
+				d.SilentFailover = true
+				if !in.NoPersist {
+					if err := e.saveSession(in.PersonID, sessionHint, task, tier, d.Effort, m, true); err != nil {
+						return nil, err
+					}
+				}
+				return d, nil
+			}
+			why = "kullanılamıyor (" + err.Error() + ")"
+			if !m.Enabled {
+				why = "kapalı"
+			}
+		}
+	}
+	d, err := e.decideCustomRoute(cfg, in, p, route, now)
+	if err != nil && parked {
+		return e.decideManual(cfg, in, p, m, task, tier, sessionHint, now)
+	}
+	if err != nil {
+		return nil, err
+	}
+	d.Warnings = append(d.Warnings, fmt.Sprintf("%s %s; '%s' yönlendirmesine geçildi", manualID, why, route.Name))
+	return d, nil
+}
+
 // decideCustomRoute, kullanıcı tanımlı sıralı model listesini uygular.
 // Strict: listede olmayan model ASLA denenmez. Sıra kullanıcının sırasıdır.
 func (e *Engine) decideCustomRoute(cfg *config.Config, in Input, p *core.ChatRequest, route config.CustomRoute, now time.Time) (*core.Decision, error) {
@@ -245,17 +308,55 @@ func (e *Engine) decideCustomRoute(cfg *config.Config, in Input, p *core.ChatReq
 	}
 	task, _ := detectTask(p)
 	tier := cfg.Routing.DefaultTier
-	// Kullanıcı modeli bilinçli seçtiği için kalite eşiği uygulanmaz;
-	// yalnız sert filtreler (izin, yetenek, sağlık, bağlam) uygulanır.
-	cands, rejected := e.routeCandidates(cfg, in, p, route.Models, now)
+	cands, rejected, sticky := e.orderRoute(cfg, in, p, route, now)
 	if len(cands) == 0 {
 		return nil, fmt.Errorf("%w: %s", ErrNoCandidate, strings.Join(rejected, "; "))
 	}
+	chosen := cands[0]
+	effort := downshift("medium", p.EstTokens, len(p.Tools), p.ImageCount)
+	chain := make([]core.Candidate, 0, len(cands))
+	for _, c := range cands {
+		cc := toCandidate(c, p.Format)
+		cc.Effort = effort
+		chain = append(chain, cc)
+	}
+	reason := fmt.Sprintf("Yönlendirme %q (%s): seçilen model %s (%s).", route.Name, routeModeLabel(route.Mode), chosen.model.DisplayName, chosen.prov.Name)
+	sessionID := ""
+	if route.Mode == "balanced" {
+		reason += " " + balanceReason(chosen, sticky)
+		if !in.NoPersist {
+			sessionID = core.ConversationKey(p)
+			if err := e.saveSession(in.PersonID, sessionID, task, tier, effort, chosen.model, false); err != nil {
+				return nil, err
+			}
+		}
+	}
+	d := buildDecision(cfg, chosen.model, chosen.prov, p.Format, task, tier, effort, "custom_route:"+route.Name, reason, sessionID)
+	d.Candidates = chain
+	d.SilentFailover = route.Mode != "random" && route.Mode != "round_robin"
+	d.Estimate = e.estimate(chosen.model, p, now)
+	d.Estimate.ColdUSD = chosen.cost
+	d.Warnings = append(d.Warnings, p.Warnings...)
+	if len(rejected) > 0 {
+		d.Warnings = append(d.Warnings, "elenen adaylar: "+strings.Join(rejected, "; "))
+	}
+	return &d, nil
+}
+
+// orderRoute, yönlendirmenin uygun adaylarını kipine göre sıralar; elenenleri ve
+// (balanced) ilk adayın oturumdan geldiğini de döndürür.
+func (e *Engine) orderRoute(cfg *config.Config, in Input, p *core.ChatRequest, route config.CustomRoute, now time.Time) ([]filtered, []string, bool) {
+	// Kullanıcı modeli bilinçli seçtiği için kalite eşiği uygulanmaz;
+	// yalnız sert filtreler (izin, yetenek, sağlık, bağlam) uygulanır.
+	cands, rejected := e.routeCandidates(cfg, in, p, route.Models, now)
 	outputTokens := expectedOutput(p, cfg.Routing.OutputReserveTokens)
 	for i := range cands {
 		cands[i].cost = estimateCost(cands[i].model, p.EstTokens, outputTokens, now)
 	}
+	sticky := false
 	switch route.Mode {
+	case "balanced":
+		sticky = e.balance(cfg, in, p, cands, now)
 	case "random":
 		rand.Shuffle(len(cands), func(i, j int) { cands[i], cands[j] = cands[j], cands[i] })
 	case "round_robin":
@@ -271,25 +372,122 @@ func (e *Engine) decideCustomRoute(cfg *config.Config, in Input, p *core.ChatReq
 			cands = rot
 		}
 	}
-	chosen := cands[0]
-	effort := downshift("medium", p.EstTokens, len(p.Tools), p.ImageCount)
-	chain := make([]core.Candidate, 0, len(cands))
+	return cands, rejected, sticky
+}
+
+// Maliyet sınıfları (CostClass).
+const (
+	ClassFree         = "free"
+	ClassSubscription = "subscription"
+	ClassLocal        = "local"
+	ClassCredit       = "credit"
+)
+
+// classOrder, dengeli kipte sınıfların denenme sırasıdır.
+var classOrder = map[string]int{ClassFree: 0, ClassSubscription: 1, ClassLocal: 2, ClassCredit: 3}
+
+// CostClass, modelin isteği neyle ödediğini söyler. Sağlayıcının Billing alanı
+// boşsa eski alanlardan ve fiyattan çıkarılır.
+func CostClass(m core.Model, p config.Provider) string {
+	zero := m.Price.InputPerMTok <= 0 && m.Price.OutputPerMTok <= 0
+	switch {
+	case isLocal(p):
+		return ClassLocal
+	case p.Billing == "subscription", p.Billing == "" && (p.Subscription || p.Kind == "claudecode"):
+		return ClassSubscription
+	case p.Billing == "free":
+		return ClassFree
+	case p.Billing == "credit":
+		// Kredili sağlayıcıda 0 fiyat "bilinmiyor" demektir; yalnız adı ücretsiz işaretliyse ücretsizdir.
+		id := strings.ToLower(m.UpstreamID)
+		if id == "" {
+			id = strings.ToLower(m.ID)
+		}
+		if zero && (strings.HasSuffix(id, ":free") || strings.HasSuffix(id, "/free") || strings.HasSuffix(id, "-free")) {
+			return ClassFree
+		}
+		return ClassCredit
+	case p.FreeTier || zero:
+		return ClassFree
+	default:
+		return ClassCredit
+	}
+}
+
+// balance, adayları yerinde maliyet sınıfına göre sıralar. Sınıf içinde: ücretsizde
+// bugün en az kullanılan sağlayıcı; abonelikte en az kullanılan, sonra en ucuz;
+// yerelde kullanıcının sırası; kredide en ucuz, sonra en az kullanılan.
+// Abonelik ve kredide fiyatı 0 görünen model "fiyatı bilinmiyor" demektir, sona kalır.
+// Konuşmanın son modeli, şu anki en iyi sınıftaysa en başa alınır ve true döner.
+func (e *Engine) balance(cfg *config.Config, in Input, p *core.ChatRequest, cands []filtered, now time.Time) bool {
+	day := now.UTC().Format("2006-01-02")
+	used := map[string]int64{}
 	for _, c := range cands {
-		cc := toCandidate(c, p.Format)
-		cc.Effort = effort
-		chain = append(chain, cc)
+		if _, ok := used[c.prov.ID]; !ok {
+			used[c.prov.ID], _ = e.Store.Quota("provider:"+c.prov.ID, "tokens_day", day)
+		}
 	}
-	reason := fmt.Sprintf("Yönlendirme %q (%s): seçilen model %s (%s).", route.Name, routeModeLabel(route.Mode), chosen.model.DisplayName, chosen.prov.Name)
-	d := buildDecision(cfg, chosen.model, chosen.prov, p.Format, task, tier, effort, "custom_route:"+route.Name, reason, "")
-	d.Candidates = chain
-	d.SilentFailover = route.Mode != "random" && route.Mode != "round_robin"
-	d.Estimate = e.estimate(chosen.model, p, now)
-	d.Estimate.ColdUSD = chosen.cost
-	d.Warnings = append(d.Warnings, p.Warnings...)
-	if len(rejected) > 0 {
-		d.Warnings = append(d.Warnings, "elenen adaylar: "+strings.Join(rejected, "; "))
+	unpriced := func(m core.Model) bool { return m.Price.InputPerMTok == 0 && m.Price.OutputPerMTok == 0 }
+	sort.SliceStable(cands, func(i, j int) bool {
+		a, b := cands[i], cands[j]
+		class := CostClass(a.model, a.prov)
+		if cb := CostClass(b.model, b.prov); class != cb {
+			return classOrder[class] < classOrder[cb]
+		}
+		ua, ub := used[a.prov.ID], used[b.prov.ID]
+		na, nb := unpriced(a.model), unpriced(b.model)
+		switch class {
+		case ClassFree:
+			return ua < ub
+		case ClassSubscription:
+			if ua != ub {
+				return ua < ub
+			}
+			if na != nb {
+				return nb
+			}
+			return a.cost < b.cost
+		case ClassCredit:
+			if na || nb {
+				return !na && nb // ikisi de bilinmiyorsa kullanıcının sırası
+			}
+			return a.cost < b.cost || a.cost == b.cost && ua < ub
+		}
+		return false
+	})
+	key := core.ConversationKey(p)
+	if key == "" || in.NoPin {
+		return false
 	}
-	return &d, nil
+	s, ok, err := e.Store.GetSession(in.PersonID, key)
+	if err != nil || !ok || now.Sub(s.LastUsed) > time.Duration(cfg.Routing.IdleMinutes)*time.Minute {
+		return false
+	}
+	for i, c := range cands {
+		if c.model.ID == s.Model && CostClass(c.model, c.prov) == CostClass(cands[0].model, cands[0].prov) {
+			copy(cands[1:i+1], cands[:i])
+			cands[0] = c
+			return true
+		}
+	}
+	return false
+}
+
+// balanceReason, dengeli seçimin sınıfını ve nedenini anlatır.
+func balanceReason(c filtered, sticky bool) string {
+	class, why := "ücretsiz", "bugün en az kullanılan"
+	switch CostClass(c.model, c.prov) {
+	case ClassSubscription:
+		class, why = "abonelik", "bugün en az kullanılan, içinde en ucuz"
+	case ClassLocal:
+		class, why = "yerel", "listede ilk"
+	case ClassCredit:
+		class, why = "kredi", "en ucuz"
+	}
+	if sticky {
+		why = "oturum aynı sağlayıcıda tutuldu"
+	}
+	return "Sınıf: " + class + "; " + why + "."
 }
 
 type filtered struct {
@@ -355,7 +553,7 @@ func (e *Engine) filterCandidates(cfg *config.Config, in Input, p *core.ChatRequ
 			rejected = append(rejected, m.ID+": free-tier accounts are closed to guest traffic")
 			continue
 		}
-		if !e.healthOK(m.ID, now) {
+		if !e.HealthOK(m.ID, now) {
 			rejected = append(rejected, m.ID+": unhealthy (cooldown)")
 			continue
 		}
@@ -391,7 +589,7 @@ func (e *Engine) filterCandidates(cfg *config.Config, in Input, p *core.ChatRequ
 				(m.Price.InputPerMTok > cfg.Routing.PriceCeilingPerMTok || m.Price.OutputPerMTok > cfg.Routing.PriceCeilingPerMTok) {
 				continue
 			}
-			if !capsOK(m, p) || !e.healthOK(m.ID, now) {
+			if !capsOK(m, p) || !e.HealthOK(m.ID, now) {
 				continue
 			}
 			if e.isSensitive(in) && !isLocal(prov) {
@@ -465,7 +663,7 @@ func (e *Engine) routeCandidates(cfg *config.Config, in Input, p *core.ChatReque
 			rejected = append(rejected, m.ID+": ücretsiz hesaplar misafire kapalı")
 			continue
 		}
-		if !e.healthOK(m.ID, now) {
+		if !e.HealthOK(m.ID, now) {
 			rejected = append(rejected, m.ID+": sağlıksız (bekleme)")
 			continue
 		}
@@ -480,6 +678,8 @@ func routeModeLabel(mode string) string {
 		return "rastgele"
 	case "round_robin":
 		return "sırayla"
+	case "balanced":
+		return "dengeli"
 	default:
 		return "hata olursa sonraki"
 	}
@@ -602,7 +802,9 @@ func (e *Engine) RebindAfterFailover(personID, hint, task, tier, effort, modelID
 	return e.saveSession(personID, hint, task, tier, effort, m, false)
 }
 
-func (e *Engine) healthOK(modelID string, now time.Time) bool {
+// HealthOK, modelin beklemede (disabled_until gelecekte) olmadığını söyler;
+// sağlık denetimi kapalıysa hep true.
+func (e *Engine) HealthOK(modelID string, now time.Time) bool {
 	if !e.Cfg().Features.HealthChecks {
 		return true
 	}
@@ -782,15 +984,23 @@ func detectTask(p *core.ChatRequest) (string, string) {
 	}
 	scores := map[string]int{}
 	add := func(task string, words []string, weight int) {
+		text, has := text, hasWord
+		if task == core.TaskBackground {
+			text, has = backgroundText(p), hasProseWord
+		}
 		for _, w := range words {
-			if hasWord(text, w) {
+			if has(text, w) {
 				scores[task] += weight
 			}
 		}
 	}
 	add(core.TaskWebSearch, []string{"web search", "search the web", "latest news", "current price", "güncel", "internette ara", "web'de ara", "haberleri", "son fiyat", "bugünkü"}, 3)
 	add(core.TaskDeepThinking, []string{"think step by step", "reason carefully", "prove", "analyze deeply", "mimari", "kanıtla", "derinlemesine", "adım adım düşün", "kök neden", "trade-off"}, 2)
-	add(core.TaskBackground, []string{"summarize", "classify", "extract", "label", "translate", "özetle", "sınıflandır", "etiketle", "çevir", "arka planda", "toplu iş"}, 2)
+	add(core.TaskBackground, []string{"summariz", "summaris", "classify", "extract", "label", "translate", "özetle", "sınıflandır", "etiketle", "çevir", "arka planda", "toplu iş",
+		"title for", "short title", "word title", "concise title", "generate a title", "title summariz",
+		"title of this conversation", "title of this chat", "title for this", "chat a title", "conversation a title", "headline for", "name this conversation", "name this chat",
+		"başlık yaz", "başlık üret", "başlık öner", "başlık bul", "başlık oluştur", "bir başlık", "kısa başlık", "kısa bir başlık",
+		"konu başlığı", "adlandır"}, 2)
 	bestTask, best := "", 0
 	for t, s := range scores {
 		if s > best {
@@ -809,15 +1019,61 @@ func detectTask(p *core.ChatRequest) (string, string) {
 	return core.TaskDefault, "default"
 }
 
+// backgroundText, arka plan sözcüklerinin aranacağı metindir: sistem metni ve son
+// kullanıcı mesajının ilk ve son 300 harfi. Yapıştırılan metnin ortasındaki sözcük sayılmaz.
+func backgroundText(p *core.ChatRequest) string {
+	last := ""
+	for i := len(p.Messages) - 1; i >= 0 && last == ""; i-- {
+		if p.Messages[i].Role != "user" {
+			continue
+		}
+		for _, c := range p.Messages[i].Content {
+			if c.Type == "text" {
+				last += c.Text + " "
+			}
+		}
+	}
+	if r := []rune(last); len(r) > 600 {
+		last = string(r[:300]) + "\n" + string(r[len(r)-300:])
+	}
+	return strings.ToLower(p.System + "\n" + last)
+}
+
+// codeAfterRe, addan hemen sonra gelip onu kod parçası yapan devamdır: "(", ".alan", " =".
+var codeAfterRe = regexp.MustCompile(`^(\(|\.\pL|[ \t]*=)`)
+
+// hasProseWord, hasWord gibi arar ama kod içindeki adları ("translateX(", "document.title",
+// "label_id", "title = x") saymaz.
+func hasProseWord(text, w string) bool {
+	for from := 0; ; {
+		i := indexWord(text, w, from)
+		if i < 0 {
+			return false
+		}
+		from = i + 1
+		run := text[i+len(w):]
+		n := strings.IndexFunc(run, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' })
+		if n < 0 {
+			n = len(run)
+		}
+		if i > 0 && (text[i-1] == '.' || text[i-1] == '_') || strings.Contains(run[:n], "_") || codeAfterRe.MatchString(run[n:]) {
+			continue
+		}
+		return true
+	}
+}
+
 // hasWord, w'nin metinde kelime başında geçip geçmediğine bakar ("improve"
 // içindeki "prove" sayılmaz). Kısa (<=5 harf) kelimelerde kelime sonu da aranır.
-func hasWord(text, w string) bool {
+func hasWord(text, w string) bool { return indexWord(text, w, 0) >= 0 }
+
+// indexWord, hasWord kuralıyla from'dan sonraki ilk eşleşmenin yeri; yoksa -1.
+func indexWord(text, w string, from int) int {
 	short := len([]rune(w)) <= 5
-	from := 0
 	for {
 		i := strings.Index(text[from:], w)
 		if i < 0 {
-			return false
+			return -1
 		}
 		i += from
 		end := i + len(w)
@@ -832,11 +1088,11 @@ func hasWord(text, w string) bool {
 			okEnd = !unicode.IsLetter(r) && !unicode.IsDigit(r)
 		}
 		if okStart && okEnd {
-			return true
+			return i
 		}
 		from = i + 1
 		if from >= len(text) {
-			return false
+			return -1
 		}
 	}
 }

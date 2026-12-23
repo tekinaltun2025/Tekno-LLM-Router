@@ -190,7 +190,12 @@ func (m Model) tabHints() string {
 			parts = []string{"Space " + m.T("tui_h_model_toggle"), "- " + m.T("tui_h_hide"), "a " + m.T("tui_h_addmodel"), "H " + m.T("tui_h_hidden"), "/ " + m.T("tui_h_filter"), "←/Esc " + m.T("tui_h_back")}
 		default:
 			// dar terminalde sondakiler atılır: yeni/az bilinen tuşlar öne alındı
-			parts = []string{"Space " + m.T("tui_h_on_off"), "a " + m.T("tui_h_addmodel"), "p " + m.T("tui_h_plan"), "H " + m.T("tui_h_hidden"), "k " + m.T("tui_h_setkey"), "K " + m.T("tui_h_delkey"), "t " + m.T("tui_h_test"), "f " + m.T("tui_h_discover"), "→ " + m.T("tui_h_models")}
+			parts = []string{"Space " + m.T("tui_h_on_off"), "a " + m.T("tui_h_addmodel"), "p " + m.T("tui_h_plan"), "H " + m.T("tui_h_hidden"), "k " + m.T("tui_h_setkey"), "K " + m.T("tui_h_delkey"), "t " + m.T("tui_h_test"), "f " + m.T("tui_h_discover"), "b " + m.T("tui_h_billing"), "o " + m.T("tui_h_header"), "→ " + m.T("tui_h_models")}
+		}
+		if m.prov.focus == 1 && len(m.parked("")) > 0 {
+			parts = append([]string{"c " + m.T("tui_h_unpark"), "C " + m.T("tui_h_unpark_all")}, parts...)
+		} else if len(m.parked("")) > 0 {
+			parts = append([]string{"C " + m.T("tui_h_unpark_all")}, parts...)
 		}
 	case tabRouting:
 		parts = m.routingHints()

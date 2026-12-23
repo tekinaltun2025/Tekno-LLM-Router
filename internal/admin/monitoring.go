@@ -152,6 +152,18 @@ func (s *Server) getHealth(w http.ResponseWriter, r *http.Request, sc sessionCtx
 	WriteJSON(w, 200, map[string]any{"health": rows, "stale_prices": stales})
 }
 
+// clearHealth, bekletilen modelleri yeniden denenebilir yapar (?model= tek model, yoksa hepsi).
+func (s *Server) clearHealth(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
+	id := r.URL.Query().Get("model")
+	if err := s.App.Store.ClearHealth(id); err != nil {
+		WriteJSON(w, 500, map[string]any{"error": err.Error()})
+		return
+	}
+	s.App.Bus.Publish("health", map[string]any{"model": id, "failures": 0, "until": time.Time{}})
+	s.App.Store.Audit("admin", "health_clear", "model="+id)
+	WriteJSON(w, 200, map[string]any{"ok": true})
+}
+
 func (s *Server) getAudit(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	limit := clampInt(parseInt(r.URL.Query().Get("limit"), 200), 1, 1000)
 	rows, _ := s.App.Store.ListAudit(limit)
@@ -256,23 +268,42 @@ func (s *Server) exportRules(w http.ResponseWriter, r *http.Request, sc sessionC
 
 func (s *Server) importRules(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	var body struct {
-		Routing config.Routing `json:"routing"`
-		Note    string         `json:"note"`
+		Routing struct {
+			config.Routing
+			// İşaretçi: dosyada hiç olmayan alan boş değerden ayrılsın.
+			ExplicitFallbackRoute *string `json:"explicit_fallback_route"`
+			BackgroundRoute       *string `json:"background_route"`
+		} `json:"routing"`
+		Note string `json:"note"`
 	}
 	if err := decode(r, &body); err != nil {
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
-	if err := validRouting(body.Routing); err != nil {
+	rt := body.Routing.Routing
+	if err := validRouting(rt); err != nil {
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
-	err := s.App.Update(func(c *config.Config) error { c.Routing = body.Routing; return nil })
+	err := s.App.Update(func(c *config.Config) error {
+		// Dosyada olmayan alan, gösterdiği yönlendirme duruyorsa korunur.
+		rt.ExplicitFallbackRoute, rt.BackgroundRoute = c.Routing.ExplicitFallbackRoute, c.Routing.BackgroundRoute
+		c.Routing = rt
+		c.ClearDanglingRoutes()
+		if v := body.Routing.ExplicitFallbackRoute; v != nil {
+			c.Routing.ExplicitFallbackRoute = *v
+		}
+		if v := body.Routing.BackgroundRoute; v != nil {
+			c.Routing.BackgroundRoute = *v
+		}
+		rt = c.Routing
+		return nil
+	})
 	if err != nil {
 		WriteJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
-	b, _ := json.Marshal(body.Routing)
+	b, _ := json.Marshal(rt)
 	_ = s.App.Store.SaveRules(string(b), "import: "+body.Note)
 	s.App.Store.Audit("admin", "rules_import", body.Note)
 	WriteJSON(w, 200, map[string]any{"ok": true})

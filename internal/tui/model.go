@@ -238,7 +238,7 @@ func (m Model) fetchCmds(t tab) []tea.Cmd {
 	case tabKeys:
 		return []tea.Cmd{c(func(ctx context.Context) tea.Msg { v, err := api.People(ctx); return peopleMsg{v, err} })}
 	case tabProviders:
-		return []tea.Cmd{pr, md}
+		return []tea.Cmd{ov, pr, md} // ov: bekletilen modeller
 	case tabRouting:
 		return []tea.Cmd{rt, md, pr}
 	case tabRequests:
