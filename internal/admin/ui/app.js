@@ -2051,10 +2051,13 @@ async function renderRouting() {
     const ver = h("input", { value: m.verified_at || "", style: "width:110px" });
     const en = h("input", { type: "checkbox", checked: m.enabled });
     const caps = h("input", { value: (m.capabilities || []).join(", "), style: "min-width:220px" });
+    const win = h("input", { type: "number", min: "0", step: "1", value: m.context_window || "", placeholder: t("context_unknown"), style: "width:120px" });
+    win.dataset.model = m.id;
+    win.dataset.f = "win";
     [src, ver, en, caps].forEach((x) => { x.dataset.model = m.id; });
     src.dataset.f = "src"; ver.dataset.f = "ver"; en.dataset.f = "en"; caps.dataset.f = "caps";
     return h("tr", {}, h("td", { class: "mono", text: m.id }), h("td", { text: m.quality }),
-      h("td", { text: m.context_window }), h("td", {}, caps), h("td", {}, src), h("td", {}, ver),
+      h("td", {}, win), h("td", {}, caps), h("td", {}, src), h("td", {}, ver),
       h("td", {}, m.stale ? tag(t("stale"), "warn") : tag("OK", "ok")), h("td", {}, en));
   });
   const saveModels = h("button", { text: t("save_models"), onclick: async () => {
@@ -2063,6 +2066,7 @@ async function renderRouting() {
       m.source_url = get("src").value.trim();
       m.verified_at = get("ver").value.trim();
       m.enabled = get("en").checked;
+      m.context_window = Math.max(0, Math.round(Number(get("win").value) || 0)); // boş = bilinmiyor
       m.capabilities = get("caps").value.toLowerCase().split(/[\s,]+/).filter(Boolean);
       return m;
     });
@@ -2621,9 +2625,9 @@ async function renderPlayground() {
           h("dl", { class: "kv" },
             h("dt", { text: t("input") }), h("dd", { text: d.estimate.input_tokens }),
             h("dt", { text: t("output") }), h("dd", { text: d.estimate.output_tokens }),
-            h("dt", { text: t("context") }), h("dd", { text: m ? m.context_window : "—" }),
+            h("dt", { text: t("context") }), h("dd", { text: m ? m.context_window || t("context_unknown") : "—" }),
             h("dt", { text: t("limit_status") }), h("dd", { text: t("limit_note_short") })),
-          m ? h("p", { class: "hint", text: m.display_name + " · " + (m.quality || "") + " · " + (m.context_window || "") }) : null)));
+          m ? h("p", { class: "hint", text: m.display_name + " · " + (m.quality || "") + " · " + (m.context_window || t("context_unknown")) }) : null)));
       if ((d.warnings || []).length) {
         out.appendChild(h("div", { class: "card" }, h("h3", { text: t("warnings") }), h("ul", {}, d.warnings.map((w) => h("li", { text: w })))));
       }

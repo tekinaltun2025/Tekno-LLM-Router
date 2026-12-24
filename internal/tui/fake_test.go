@@ -169,6 +169,10 @@ func (f *fakeAPI) HideModel(ctx context.Context, id string) ([]string, error) {
 func (f *fakeAPI) UnhideModel(ctx context.Context, id string) ([]string, error) {
 	return []string{"chat"}, f.rec("UnhideModel", id)
 }
+func (f *fakeAPI) SetModelContext(_ context.Context, id string, tokens int64) error {
+	return f.rec("SetModelContext", id, strconv.FormatInt(tokens, 10))
+}
+
 func (f *fakeAPI) SetModelFree(_ context.Context, id string, free bool) error {
 	return f.rec("SetModelFree", id, strconv.FormatBool(free))
 }

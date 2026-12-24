@@ -15,7 +15,7 @@ import (
 	"github.com/tekinaltun/llm-router/internal/core"
 )
 
-const Version = 2 // 2: modellere ses/video/pdf yetenekleri tahmini eklendi
+const Version = 3 // 2: ses/video/pdf yetenek tahmini; 3: uydurma 32K bağlam 0 (bilinmiyor) oldu
 
 // Official source URLs. Every seeded price row carries the URL and the date it
 // was checked. Prices are never taken from memory: see docs/PRICES.md.
@@ -570,8 +570,20 @@ func (c *Config) Save(path string) error {
 	return os.Rename(tmp, path)
 }
 
+// resetGuessedContext, eski sürümlerin bağlam bildirmeyen modellere yazdığı 32768
+// varsayılanını 0'a (bilinmiyor) çeker. Yalnız keşfedilen ve elle eklenen kayıtlar.
+func (c *Config) resetGuessedContext() {
+	for i := range c.Models {
+		m := &c.Models[i]
+		if m.ContextWindow == 32_768 && (m.Notes == "Added manually." || strings.HasPrefix(m.Notes, "Discovered from ")) {
+			m.ContextWindow = 0
+		}
+	}
+}
+
 func (c *Config) Normalize() {
 	needMediaCaps := c.Version < 2
+	needContextReset := c.Version < 3
 	if c.Version == 0 {
 		c.Version = Version
 	}
@@ -651,6 +663,11 @@ func (c *Config) Normalize() {
 	c.ensureToolCaps()
 	if needMediaCaps {
 		c.ensureMediaCaps()
+		c.Version = Version
+		c.classified = true
+	}
+	if needContextReset {
+		c.resetGuessedContext()
 		c.Version = Version
 		c.classified = true
 	}
@@ -1117,8 +1134,8 @@ func (c *Config) Validate() error {
 		if _, ok := providers[m.ProviderID]; !ok {
 			return fmt.Errorf("model %q references unknown provider %q", m.ID, m.ProviderID)
 		}
-		if m.ContextWindow <= 0 {
-			return fmt.Errorf("model %q has no context window", m.ID)
+		if m.ContextWindow < 0 {
+			return fmt.Errorf("model %q has a negative context window", m.ID)
 		}
 		if m.Price.InputPerMTok < 0 || m.Price.OutputPerMTok < 0 ||
 			m.Price.CacheReadPerMTok < 0 || m.Price.CacheWritePerMTok < 0 {

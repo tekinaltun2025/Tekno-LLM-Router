@@ -174,7 +174,7 @@ func (e *Engine) Decide(in Input) (*core.Decision, error) {
 	}
 	cands, rejected := e.filterCandidates(cfg, in, p, rule, tier, now)
 	if len(cands) == 0 {
-		return nil, fmt.Errorf("%w: %s", ErrNoCandidate, strings.Join(rejected, "; "))
+		return nil, &NoCandidateError{Rejected: rejected}
 	}
 	outputTokens := expectedOutput(p, cfg.Routing.OutputReserveTokens)
 	for i := range cands {
@@ -215,6 +215,7 @@ func (e *Engine) Decide(in Input) (*core.Decision, error) {
 	if in.ForceTier != "" {
 		d.Warnings = append(d.Warnings, "bütçe koruması: oturum sabitlemesi geçersiz kılındı")
 	}
+	d.Rejected = rejected
 	if len(rejected) > 0 {
 		d.Warnings = append(d.Warnings, "elenen adaylar: "+strings.Join(rejected, "; "))
 	}
@@ -310,7 +311,7 @@ func (e *Engine) decideCustomRoute(cfg *config.Config, in Input, p *core.ChatReq
 	tier := cfg.Routing.DefaultTier
 	cands, rejected, sticky := e.orderRoute(cfg, in, p, route, now)
 	if len(cands) == 0 {
-		return nil, fmt.Errorf("%w: %s", ErrNoCandidate, strings.Join(rejected, "; "))
+		return nil, &NoCandidateError{Rejected: rejected}
 	}
 	chosen := cands[0]
 	effort := downshift("medium", p.EstTokens, len(p.Tools), p.ImageCount)
@@ -337,6 +338,7 @@ func (e *Engine) decideCustomRoute(cfg *config.Config, in Input, p *core.ChatReq
 	d.Estimate = e.estimate(chosen.model, p, now)
 	d.Estimate.ColdUSD = chosen.cost
 	d.Warnings = append(d.Warnings, p.Warnings...)
+	d.Rejected = rejected
 	if len(rejected) > 0 {
 		d.Warnings = append(d.Warnings, "elenen adaylar: "+strings.Join(rejected, "; "))
 	}

@@ -418,6 +418,9 @@ func (s *Server) discoverModels(ctx context.Context, p config.Provider) (discove
 				for i := range c.Models {
 					if c.Models[i].ProviderID == p.ID && c.Models[i].UpstreamID == dm.ID {
 						c.Models[i].DisplayName = name
+						if c.Models[i].ContextWindow == 0 && dm.Context > 0 {
+							c.Models[i].ContextWindow = dm.Context
+						}
 					}
 				}
 				continue
@@ -443,11 +446,12 @@ func (s *Server) discoverModels(ctx context.Context, p config.Provider) (discove
 // newCatalogModel, keşfedilen ya da elle eklenen bir model için katalog kaydı üretir.
 // Yetenek, kalite ve hız model adından tahmin edilir; fiyat bilinmez (boş).
 func newCatalogModel(c *config.Config, p config.Provider, upstreamID, name string, ctxWindow int64, source, note string) core.Model {
-	if ctxWindow <= 0 {
-		ctxWindow = 32_768
+	// 0 = bağlam bilinmiyor: yönlendirici eleme yapmaz (uydurma 32K büyük istekleri eliyordu).
+	if ctxWindow < 0 {
+		ctxWindow = 0
 	}
 	maxOut := int64(8_192)
-	if ctxWindow < maxOut {
+	if ctxWindow > 0 && ctxWindow < maxOut {
 		maxOut = ctxWindow
 	}
 	quality, speed := config.ClassifyModel(upstreamID + " " + name)

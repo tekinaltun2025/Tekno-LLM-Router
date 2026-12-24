@@ -442,6 +442,8 @@ type Decision struct {
 	// SilentFailover: özel yönlendirmede "Hata olursa sonrakine geç" modu; her sağlayıcı
 	// hatası sessizce sıradaki modele geçer, istemci sağlayıcı hata metnini görmez.
 	SilentFailover bool `json:"silent_failover,omitempty"`
+	// Rejected, elenen adayların "kimlik: neden" listesi (kısa 503 nedeni için).
+	Rejected []string `json:"-"`
 }
 
 type Candidate struct {

@@ -586,6 +586,26 @@ func (c *Client) SetModelEnabled(ctx context.Context, id string, enabled bool) e
 	return c.PutModels(ctx, models)
 }
 
+// SetModelContext, modelin bağlam penceresini değiştirir (0 = bilinmiyor).
+func (c *Client) SetModelContext(ctx context.Context, id string, tokens int64) error {
+	models, err := c.Models(ctx)
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, m := range models {
+		if m.ID() == id {
+			m["context_window"] = tokens
+			found = true
+		}
+		delete(m, "stale") // GET'e özgü hesaplanmış alan
+	}
+	if !found {
+		return &APIError{Status: 404, Message: "model not found"}
+	}
+	return c.PutModels(ctx, models)
+}
+
 // SetModelFree, modelin "ücretsiz" işaretini koyar ya da kaldırır (web: "$0" düğmesi).
 func (c *Client) SetModelFree(ctx context.Context, id string, free bool) error {
 	return c.Do(ctx, "POST", apiPrefix+"/models/free", map[string]any{"id": id, "free": free}, nil)

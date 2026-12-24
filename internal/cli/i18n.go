@@ -184,6 +184,9 @@ var dictTR = map[string]string{
 	"state_free_mark":             "$0",
 	"model_free_done":             "Model ücretsiz sayılacak: %s (yerel modellerde etkisi yoktur)",
 	"model_unfree_done":           "Ücretsiz işareti kaldırıldı: %s",
+	"usage_models_context":        "kullanım: llm-router models context <model-kimliği> <token sayısı | 0 = bilinmiyor>",
+	"model_context_done":          "Bağlam değiştirildi: %s = %d (0 = bilinmiyor)",
+	"context_unknown":             "bilinmiyor",
 	"col_plan":                    "PLAN",
 	"plan_subscription":           "ücretli abonelik",
 	"route_mode":                  "Mod: %s",
@@ -222,7 +225,7 @@ Komutlar:
   usage                  günlük/aylık çubuk grafik, en çok kullanılanlar
   keys                   API anahtarları (list add pause resume delete show reset master)
   providers              sağlayıcılar (list test enable disable set-key delete-key discover subscription billing session-header)
-  models                 modeller (list add enable disable hide unhide remove free unfree)
+  models                 modeller (list add enable disable hide unhide remove free unfree context)
   routes                 özel yönlendirmeler (list show mode fallback background)
   requests               son istekler; requests show <kimlik>
   settings               ayarlar (get set)
@@ -247,7 +250,7 @@ Genel bayraklar (komuttan önce ya da sonra):
 	"help_usage":     "llm-router usage [--days N] [--metric requests|tokens|errors]\n  Günlük (en çok 30 gün) ve aylık çubuk grafik; bu ayın en çok kullanılan modelleri, sağlayıcıları, anahtarları.",
 	"help_keys":      "llm-router keys [list]\nllm-router keys add <ad>\nllm-router keys pause|resume <ad|kimlik>\nllm-router keys delete|reset <ad|kimlik>   (onay ister)\nllm-router keys show <ad|kimlik>\nllm-router keys master [--reset]",
 	"help_providers": "llm-router providers [list]\nllm-router providers test|enable|disable|discover <kimlik>\nllm-router providers set-key <kimlik>   (anahtar istemden ya da stdin'den okunur, komut satırından asla)\nllm-router providers delete-key <kimlik>   (onay ister)\nllm-router providers subscription <kimlik> on|off   (\"Ücretli abonelik\" işareti)\nllm-router providers billing <kimlik> auto|free|subscription|credit   (ücret türü)\nllm-router providers session-header <kimlik> <Başlık-Adı|none>   (konuşma kimliği başlığı)",
-	"help_models":    "llm-router models [list] [--provider KİMLİK] [--all] [--hidden]\nllm-router models enable|disable <model-kimliği>\nllm-router models add <sağlayıcı-kimliği> <model-kimliği> [--name AD]   (listede çıkmayan modeli elle ekler)\nllm-router models hide|unhide <model-kimliği>   (gizle: kapatır, yönlendirmelerden çıkarır; geri getir: açar, yönlendirmelere koyar)\nllm-router models remove <model-kimliği>   (kalıcı siler, onay ister; geri getirmek için add)\nllm-router models free|unfree <model-kimliği>   (ücretsiz say: kredili/abonelikli sağlayıcıdaki ücretsiz modeli öne alır; $0 ile gösterilir)",
+	"help_models":    "llm-router models [list] [--provider KİMLİK] [--all] [--hidden]\nllm-router models context <model-kimliği> <token|0>\nllm-router models enable|disable <model-kimliği>\nllm-router models add <sağlayıcı-kimliği> <model-kimliği> [--name AD]   (listede çıkmayan modeli elle ekler)\nllm-router models hide|unhide <model-kimliği>   (gizle: kapatır, yönlendirmelerden çıkarır; geri getir: açar, yönlendirmelere koyar)\nllm-router models remove <model-kimliği>   (kalıcı siler, onay ister; geri getirmek için add)\nllm-router models free|unfree <model-kimliği>   (ücretsiz say: kredili/abonelikli sağlayıcıdaki ücretsiz modeli öne alır; $0 ile gösterilir)",
 	"help_routes":    "llm-router routes [list]\nllm-router routes show <ad>\nllm-router routes mode <ad> fallback|round_robin|random|balanced\nllm-router routes fallback <ad|none|--clear>   (açıkça istenen model cevap veremezse kullanılacak yönlendirme)\nllm-router routes background <ad|none|--clear>   (arka plan istekleri için yönlendirme)",
 	"help_requests":  "llm-router requests [--limit N] [--errors]\nllm-router requests show <kimlik>",
 	"help_settings":  "llm-router settings [get]\nllm-router settings set language tr|en | default-tier <kalite> | ui-mode basic|advanced",
@@ -413,6 +416,9 @@ var dictEN = map[string]string{
 	"state_free_mark":             "$0",
 	"model_free_done":             "Model is now counted as free: %s (no effect on local models)",
 	"model_unfree_done":           "Free mark removed: %s",
+	"usage_models_context":        "usage: llm-router models context <model-id> <tokens | 0 = unknown>",
+	"model_context_done":          "Context window changed: %s = %d (0 = unknown)",
+	"context_unknown":             "unknown",
 	"col_plan":                    "PLAN",
 	"plan_subscription":           "paid subscription",
 	"route_mode":                  "Mode: %s",
@@ -451,7 +457,7 @@ Commands:
   usage                  daily/monthly bar charts, top models/providers/keys
   keys                   API keys (list add pause resume delete show reset master)
   providers              providers (list test enable disable set-key delete-key discover subscription billing session-header)
-  models                 models (list add enable disable hide unhide remove free unfree)
+  models                 models (list add enable disable hide unhide remove free unfree context)
   routes                 custom routes (list show mode fallback background)
   requests               recent requests; requests show <id>
   settings               settings (get set)
@@ -476,7 +482,7 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 server not reachable, 4 login failed`,
 	"help_usage":     "llm-router usage [--days N] [--metric requests|tokens|errors]\n  Daily (up to 30 days) and monthly bar charts; this month's top models, providers and keys.",
 	"help_keys":      "llm-router keys [list]\nllm-router keys add <name>\nllm-router keys pause|resume <name|id>\nllm-router keys delete|reset <name|id>   (asks for confirmation)\nllm-router keys show <name|id>\nllm-router keys master [--reset]",
 	"help_providers": "llm-router providers [list]\nllm-router providers test|enable|disable|discover <id>\nllm-router providers set-key <id>   (key is read from a prompt or stdin, never from the command line)\nllm-router providers delete-key <id>   (asks for confirmation)\nllm-router providers subscription <id> on|off   (\"Paid subscription\" mark)\nllm-router providers billing <id> auto|free|subscription|credit   (how it is paid)\nllm-router providers session-header <id> <Header-Name|none>   (conversation id header)",
-	"help_models":    "llm-router models [list] [--provider ID] [--all] [--hidden]\nllm-router models enable|disable <model-id>\nllm-router models add <provider-id> <model-id> [--name NAME]   (adds a model the provider list does not show)\nllm-router models hide|unhide <model-id>   (hide: turns it off and removes it from routes; unhide: turns it on and puts it back)\nllm-router models remove <model-id>   (permanent delete, asks first; use add to restore it)\nllm-router models free|unfree <model-id>   (count as free: tries a free model of a prepaid/subscription provider first; shown as $0)",
+	"help_models":    "llm-router models [list] [--provider ID] [--all] [--hidden]\nllm-router models context <model-id> <tokens|0>\nllm-router models enable|disable <model-id>\nllm-router models add <provider-id> <model-id> [--name NAME]   (adds a model the provider list does not show)\nllm-router models hide|unhide <model-id>   (hide: turns it off and removes it from routes; unhide: turns it on and puts it back)\nllm-router models remove <model-id>   (permanent delete, asks first; use add to restore it)\nllm-router models free|unfree <model-id>   (count as free: tries a free model of a prepaid/subscription provider first; shown as $0)",
 	"help_routes":    "llm-router routes [list]\nllm-router routes show <name>\nllm-router routes mode <name> fallback|round_robin|random|balanced\nllm-router routes fallback <name|none|--clear>   (route used when an explicitly requested model cannot answer)\nllm-router routes background <name|none|--clear>   (route for background requests)",
 	"help_requests":  "llm-router requests [--limit N] [--errors]\nllm-router requests show <id>",
 	"help_settings":  "llm-router settings [get]\nllm-router settings set language tr|en | default-tier <quality> | ui-mode basic|advanced",

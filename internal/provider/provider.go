@@ -278,6 +278,22 @@ func (r *Registry) TestConnection(ctx context.Context, providerID string) (int64
 	return r.TestConnectionWith(ctx, p)
 }
 
+// probeRank: açık model (2), kapalı (1), gizli (0).
+func probeRank(m core.Model) int {
+	switch {
+	case m.Hidden:
+		return 0
+	case !m.Enabled:
+		return 1
+	}
+	return 2
+}
+
+func freeModel(m core.Model) bool {
+	id := strings.ToLower(m.UpstreamID)
+	return m.Free || strings.HasSuffix(id, ":free") || strings.HasSuffix(id, "/free") || strings.HasSuffix(id, "-free")
+}
+
 // TestConnectionWith, kayıtlı olmayan (düzenlenmiş) bir sağlayıcı tanımını sınar;
 // kaydetmeden önce yeni adresi denemek için.
 func (r *Registry) TestConnectionWith(ctx context.Context, p config.Provider) (int64, error) {
@@ -287,7 +303,15 @@ func (r *Registry) TestConnectionWith(ctx context.Context, p config.Provider) (i
 		if m.ProviderID != p.ID {
 			continue
 		}
-		if pick.ID == "" || m.Price.InputPerMTok < pick.Price.InputPerMTok {
+		// Ücretsiz model önce: kredisi bitmiş hesapta ücretli modeli denemek 402 verip
+		// sağlayıcının açılmasını engelliyordu. Fiyat bilinmeyince (0) en ucuz seçimi yetmez.
+		// Sıra: açık > kapalı > gizli; eşitlikte ücretsiz, sonra en ucuz.
+		better := pick.ID == "" || probeRank(m) > probeRank(pick)
+		if pick.ID != "" && probeRank(m) == probeRank(pick) {
+			better = (freeModel(m) && !freeModel(pick)) ||
+				(freeModel(m) == freeModel(pick) && m.Price.InputPerMTok < pick.Price.InputPerMTok)
+		}
+		if better {
 			pick = m
 		}
 	}
