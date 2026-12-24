@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/tekinaltun/llm-router/internal/cli/chart"
@@ -315,6 +316,26 @@ func (r *run) cmdModels(ctx context.Context) error {
 		}
 		r.println(r.T("model_"+sub+"_done", id, len(routes)))
 		return nil
+	case "context":
+		if len(args) < 2 {
+			return usagef("%s", r.T("usage_models_context"))
+		}
+		n, err := strconv.ParseInt(args[1], 10, 64)
+		if err != nil || n < 0 {
+			return usagef("%s", r.T("usage_models_context"))
+		}
+		c, err := r.client(ctx)
+		if err != nil {
+			return err
+		}
+		if err := c.SetModelContext(ctx, args[0], n); err != nil {
+			return err
+		}
+		if r.o.json {
+			return r.printJSON(map[string]any{"ok": true, "id": args[0], "context_window": n})
+		}
+		r.println(r.T("model_context_done", args[0], n))
+		return nil
 	case "free", "unfree":
 		if len(args) < 1 {
 			return usagef("%s", r.T("usage_models_id", sub))
@@ -401,7 +422,11 @@ func (r *run) modelsList(ctx context.Context) error {
 		if m.Free() {
 			state += " " + r.style.Green(r.T("state_free_mark"))
 		}
-		rows = append(rows, []string{m.ID(), m.ProviderID(), m.Quality(), chart.Compact(Num(m["context_window"])), state})
+		window := r.T("context_unknown")
+		if n := Num(m["context_window"]); n > 0 {
+			window = chart.Compact(n)
+		}
+		rows = append(rows, []string{m.ID(), m.ProviderID(), m.Quality(), window, state})
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i][0] < rows[j][0] })
 	r.table([]string{r.T("col_id"), r.T("col_provider"), r.T("col_quality"), r.T("col_context"), r.T("col_state")}, rows,

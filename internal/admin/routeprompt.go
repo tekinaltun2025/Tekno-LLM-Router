@@ -60,8 +60,12 @@ func modelLine(m core.Model) string {
 	} else {
 		price = "ücretsiz/abonelik"
 	}
-	return fmt.Sprintf("%s | %s | kalite=%s hız=%s fiyat(1M)=%s bağlam=%d | %s",
-		m.ID, m.DisplayName, m.Quality, m.Speed, price, m.ContextWindow, strings.Join(m.Capabilities, ","))
+	window := "bilinmiyor"
+	if m.ContextWindow > 0 {
+		window = fmt.Sprintf("%d", m.ContextWindow)
+	}
+	return fmt.Sprintf("%s | %s | kalite=%s hız=%s fiyat(1M)=%s bağlam=%s | %s",
+		m.ID, m.DisplayName, m.Quality, m.Speed, price, window, strings.Join(m.Capabilities, ","))
 }
 
 func parseIDArray(text string) []string {
@@ -165,7 +169,7 @@ func (sp promptSpec) match(m core.Model, prov config.Provider) bool {
 	if len(sp.Quality) > 0 && !inList(m.Quality, sp.Quality) {
 		return false
 	}
-	if sp.MinContext > 0 && m.ContextWindow < int64(sp.MinContext) {
+	if sp.MinContext > 0 && m.ContextWindow > 0 && m.ContextWindow < int64(sp.MinContext) {
 		return false
 	}
 	for _, c := range sp.Capabilities {

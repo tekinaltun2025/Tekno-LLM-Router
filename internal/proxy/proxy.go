@@ -131,6 +131,7 @@ func (p *Proxy) handle(w http.ResponseWriter, r *http.Request, format string, re
 
 	d, model, err := p.plan(parsed, principal, sensitive, reqID, source)
 	if err != nil {
+		p.recordNoRoute(principal, parsed, reqID, started, source, err)
 		p.writePlanError(w, format, err, reqID)
 		return
 	}
@@ -211,6 +212,22 @@ func limitOutputEstimate(p *core.ChatRequest, fallback int64) int64 {
 	return out
 }
 
+// recordNoRoute, aday kalmayan isteği tam eleme listesiyle istek kaydına yazar;
+// istemciye yalnız kısa neden gider.
+func (p *Proxy) recordNoRoute(pr *Principal, parsed *core.ChatRequest, reqID string, started time.Time, source string, err error) {
+	if !errors.Is(err, router.ErrNoCandidate) {
+		return
+	}
+	rec := core.RequestRecord{ID: reqID, TS: started, PersonID: pr.ID, PersonName: pr.Name, AppID: pr.Kind,
+		Source: source, InboundFormat: parsed.Format, Provider: "-", Model: parsed.Model, Stream: parsed.Stream,
+		Status: "error", HTTPStatus: 503, Error: err.Error()}
+	if e := p.App.Store.InsertRequest(rec); e != nil {
+		p.App.Store.Audit("router", "record_error", e.Error())
+		return
+	}
+	p.App.Bus.Publish("request", rec)
+}
+
 func (p *Proxy) writePlanError(w http.ResponseWriter, format string, err error, reqID string) {
 	w.Header().Set("X-LLM-Request-Id", reqID)
 	switch {
@@ -220,7 +237,13 @@ func (p *Proxy) writePlanError(w http.ResponseWriter, format string, err error, 
 		errors.Is(err, limits.ErrPersonDailyTokens), errors.Is(err, limits.ErrPersonMonthlyTokens):
 		WriteError(w, format, 429, "person_limit_reached", err.Error(), limits.RetryAfter())
 	case errors.Is(err, router.ErrNoCandidate):
-		WriteError(w, format, 503, "no_route", err.Error(), 30)
+		msg := err.Error()
+		var nc *router.NoCandidateError
+		if errors.As(err, &nc) {
+			msg = "Uygun model yok: " + router.FormatCounts(router.ReasonCounts(nc.Rejected)) +
+				". Ayrıntı router yönetim ekranındaki istek kaydında."
+		}
+		WriteError(w, format, 503, "no_route", msg, 30)
 	default:
 		WriteError(w, format, 400, "routing_error", err.Error(), 0)
 	}
@@ -394,6 +417,7 @@ func (p *Proxy) handleGemini(w http.ResponseWriter, r *http.Request, requireAuth
 	started := time.Now().UTC()
 	d, m, err := p.plan(parsed, principal, isSensitiveRequest(r), reqID, source)
 	if err != nil {
+		p.recordNoRoute(principal, parsed, reqID, started, source, err)
 		p.writePlanError(w, core.FormatGemini, err, reqID)
 		return
 	}
@@ -522,6 +546,10 @@ func (p *Proxy) usageMe(w http.ResponseWriter, r *http.Request, requireAuth bool
 	}
 	day, month := p.App.Budget.PersonSpent(pr.ID)
 	requests, _ := p.App.Store.ListRequests(store.RequestFilter{Limit: 50, PersonID: pr.ID})
+	// Hata ayrıntısı model/sağlayıcı adı ve upstream metni taşır; yalnız yönetim ekranında görünür.
+	for i := range requests {
+		requests[i].Error = ""
+	}
 	WriteJSON(w, 200, map[string]any{
 		"person": pr.Name, "id": pr.ID, "day_usd": day, "month_usd": month,
 		"daily_limit": pr.Person.DailyUSD, "monthly_limit": pr.Person.MonthlyUSD,

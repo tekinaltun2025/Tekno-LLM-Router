@@ -44,6 +44,7 @@ type API interface {
 	HideModel(ctx context.Context, id string) ([]string, error)
 	UnhideModel(ctx context.Context, id string) ([]string, error)
 	SetModelFree(ctx context.Context, id string, free bool) error
+	SetModelContext(ctx context.Context, id string, tokens int64) error
 	RemoveModel(ctx context.Context, id string) ([]string, error)
 
 	Routing(ctx context.Context) (cli.RoutingInfo, error)

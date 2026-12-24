@@ -18,6 +18,7 @@ import (
 	"github.com/tekinaltun/llm-router/internal/config"
 	"github.com/tekinaltun/llm-router/internal/core"
 	"github.com/tekinaltun/llm-router/internal/provider"
+	"github.com/tekinaltun/llm-router/internal/router"
 	"github.com/tekinaltun/llm-router/internal/store"
 )
 
@@ -38,7 +39,8 @@ type execResult struct {
 	clientCode string
 }
 
-// routeExhaustedMsg, sessiz geçiş modunda tüm adaylar tükenince istemciye dönen tek mesajdır.
+// routeExhaustedMsg, sessiz geçiş modunda tüm adaylar tükenince istemciye dönen mesajdır;
+// sonuna yalnız sayılardan oluşan kısa neden (exhaustedReason) eklenir.
 const routeExhaustedMsg = "Bu yönlendirmedeki modellerin hiçbiri yanıt veremedi. Ayrıntı router yönetim ekranındaki istek kaydında."
 
 // silentExhausted, sonucu istemciye genel 503 route_exhausted döndürecek şekilde işaretler;
@@ -74,6 +76,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 
 	silent := d.SilentFailover
 	reasoningTried := map[string]bool{}
+	dropEffort := map[string]bool{} // yalnız bu istek: reasoning_effort'u reddeden model
 	for i := 0; i < len(d.Candidates); i++ {
 		cand := d.Candidates[i]
 		lastBody = nil // önceki adayın gövdesi bu denemeye karışmasın
@@ -173,6 +176,16 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 			// Yalnız bağlantı süresi sınırlanır; bağlandıktan sonraki yavaş yanıt kesilmez.
 			ctx, cancel, stopConn = withConnectLimit(ctx, cancel)
 		}
+		sentEffort := false
+		if target.Format == core.FormatOpenAI {
+			if stripped, had := withoutReasoningEffort(bodyUp); had {
+				if dropEffort[m.ID] {
+					bodyUp = stripped
+				} else {
+					sentEffort = true
+				}
+			}
+		}
 		req, err := p.App.Registry.Build(ctx, target, parsed.Format, bodyUp, parsed.Stream)
 		if err != nil {
 			cancel()
@@ -247,6 +260,15 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 				}
 				class, retry = "reasoning_required", true
 			}
+			if resp.StatusCode == 400 && sentEffort && strings.Contains(msg, "reasoning_effort") {
+				// Sohbet şablonu bu değeri tanımıyor: alanı çıkarıp aynı modeli bir kez yeniden dene.
+				dropEffort[m.ID] = true
+				attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
+					Provider: m.ProviderID, Model: m.ID, OK: false, HTTPStatus: 400,
+					ErrorClass: "invalid_request", Error: msg, DurationMS: dur})
+				i--
+				continue
+			}
 			if ex, ok := classifyExhaustion(resp.StatusCode, resp.Header, msg, time.Now()); ok {
 				p.markExhausted(cfg, m, ex, msg)
 				retry = true
@@ -265,6 +287,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 			result.httpStatus, result.errMsg = clientError(resp.StatusCode, msg)
 			if silent {
 				result.silentExhausted(msg)
+				result.clientMsg += exhaustedReason(d.Rejected, attempts)
 			}
 			result.attempts = len(attempts)
 			p.finish(w, parsed, pr, d, m, reqID, started, source, result, attempts)
@@ -424,9 +447,61 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 	result.httpStatus, result.errMsg = clientError(status, redactSecrets(msg))
 	if silent {
 		result.silentExhausted(redactSecrets(msg))
+		result.clientMsg += exhaustedReason(d.Rejected, attempts)
 	}
 	result.attempts = len(attempts)
 	p.finish(w, parsed, pr, d, lastModel, reqID, started, source, result, attempts)
+}
+
+// withoutReasoningEffort, OpenAI gövdesinden reasoning_effort alanını çıkarır.
+func withoutReasoningEffort(body []byte) ([]byte, bool) {
+	if !bytes.Contains(body, []byte(`"reasoning_effort"`)) {
+		return body, false // büyük gövdeyi boşuna ayrıştırma
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(body, &obj) != nil {
+		return body, false
+	}
+	if _, ok := obj["reasoning_effort"]; !ok {
+		return body, false
+	}
+	delete(obj, "reasoning_effort")
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return body, false
+	}
+	return out, true
+}
+
+// attemptLabels: istek kaydındaki hata sınıfı -> istemciye söylenecek kısa etiket.
+var attemptLabels = map[string]string{
+	"parked": "beklemede", "quota": "kota/bakiye", "rate_limit": "hız sınırı",
+	"upstream": "sunucu hatası", "upstream_error_body": "sunucu hatası",
+	"upstream_auth": "erişim hatası", "timeout": "zaman aşımı", "transport": "bağlantı hatası",
+	"invalid_request": "istek reddedildi", "reasoning_required": "istek reddedildi",
+}
+
+// exhaustedReason, elenen adayları ve denenen modellerin son hata sınıfını sayar.
+// Model/sağlayıcı adı ve sağlayıcı metni taşımaz.
+func exhaustedReason(rejected []string, attempts []store.Attempt) string {
+	counts := router.ReasonCounts(rejected)
+	last := map[string]string{}
+	for _, a := range attempts {
+		if !a.OK {
+			last[a.Model] = a.ErrorClass
+		}
+	}
+	for _, class := range last {
+		label := attemptLabels[class]
+		if label == "" {
+			label = "diğer"
+		}
+		counts[label]++
+	}
+	if len(counts) == 0 {
+		return ""
+	}
+	return " Neden: " + router.FormatCounts(counts) + "."
 }
 
 // needsReasoning, reasoning_content isteyen model kimliklerini hatırlar (süreç ömrü boyunca).

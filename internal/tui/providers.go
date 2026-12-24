@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"sort"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -308,7 +309,11 @@ func (m Model) provBody() []string {
 	}
 	avail := rw - 2 - 2 // simge + boşluklar
 	tailOf := func(md cli.Model, v int) string {
-		ctx := chart.Pad(chart.Compact(cli.Num(md["context_window"])), 6, chart.Right)
+		window := "?" // bağlam bilinmiyor
+		if n := cli.Num(md["context_window"]); n > 0 {
+			window = chart.Compact(n)
+		}
+		ctx := chart.Pad(window, 6, chart.Right)
 		switch v {
 		case 0:
 			return cell(md.Quality(), 9, chart.Left) + " " + ctx
@@ -431,6 +436,10 @@ func (m Model) provKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 					}
 					return actMsg{ok: m.T("model_unfree_done", id), reload: true}
 				})
+			}
+		case "w":
+			if !m.prov.showHidden && m.prov.ml.cur < len(models) {
+				return m.provEditContext(models[m.prov.ml.cur])
 			}
 		case "u", "enter":
 			if m.prov.showHidden && m.prov.ml.cur < len(models) {
@@ -659,6 +668,27 @@ func (m Model) provAddModel() (Model, tea.Cmd) {
 					return actMsg{err: err}
 				}
 				return actMsg{ok: m.T("model_added", md.ID()), reload: true}
+			})
+		})
+	return m, nil
+}
+
+// provEditContext, seçili modelin bağlam penceresini sorar (0 = bilinmiyor).
+func (m Model) provEditContext(md cli.Model) (Model, tea.Cmd) {
+	api, id := m.api, md.ID()
+	current := strconv.FormatInt(int64(cli.Num(md["context_window"])), 10)
+	m.dlg = m.formDialog(m.T("tui_context_title", id), m.T("tui_context_note"),
+		[]string{m.T("tui_context_label")}, []bool{false}, []string{current},
+		func(m Model, v []string) (Model, tea.Cmd) {
+			n, err := strconv.ParseInt(strings.TrimSpace(v[0]), 10, 64)
+			if err != nil || n < 0 {
+				return m.say("bad", m.T("tui_context_bad"))
+			}
+			return m, m.act(func(ctx context.Context) actMsg {
+				if err := api.SetModelContext(ctx, id, n); err != nil {
+					return actMsg{err: err}
+				}
+				return actMsg{ok: m.T("model_context_done", id, n), reload: true}
 			})
 		})
 	return m, nil

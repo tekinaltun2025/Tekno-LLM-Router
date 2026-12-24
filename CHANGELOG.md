@@ -1,5 +1,14 @@
 # Değişiklik Günlüğü
 
+## 4.5.2 — 2026-12-24
+
+- **Bağlamı bilinmeyen modeller artık elenmiyor:** sağlayıcı bağlam boyutunu bildirmiyorsa router 32K uydurmuyor, "bilinmiyor" (0) yazıyor. Eskiden otomatik bulunan ya da elle eklenen ve 32768 kalmış kayıtlar ilk açılışta düzelir; sonradan yazdığınız 32768 korunur.
+- **Bağlam değeri değiştirilebiliyor:** web (Gelişmiş kip → Yönlendirme → "Gelişmiş: eski 5×3 tablo ve model bilgileri" → Bağlam → "Model tablosunu kaydet"), CLI `llm-router models context <model> <sayı | 0>`, TUI Sağlayıcılar ekranında model listesinde `w`.
+- **`reasoning_effort` reddi:** model bu alanı 400 ile reddederse aynı model alan olmadan bir kez yeniden denenir.
+- **503 mesajı kısa nedeni yazıyor** (yalnız sayılar: kapalı, bağlam aşıldı, beklemede vb.). Tam liste istek kaydında (yönetim ekranı); kişi anahtarıyla bakılan `/v1/usage/me` artık hata ayrıntısı döndürmüyor. Yönlendirme önerisi de bağlamı bilinmeyen modeli elemiyor.
+- **Bağlantı testi ücretsiz modeli seçiyor:** kredisi bitmiş sağlayıcı (ör. Kilo) paralı model denendiği için artık açılamaz kalmıyor. Açık model varken kapalı ya da gizli model sınamada kullanılmıyor.
+- Not: yapılandırma sürümü 3 oldu. 4.5.1'e geri dönülecekse güncellemeden önce alınan `config.json` yedeği de geri konmalıdır.
+
 ## 4.5.1 — 2026-12-23
 
 - **Modele "ücretsiz" işareti:** kredili ya da abonelikli sağlayıcıdaki ücretsiz modeller (ör. z.ai `glm-4.7-flash`) tek tek ücretsiz sayılabilir; dengeli kipte ücretsizlerle birlikte öne alınır. Web: yönlendirme sayfasında modelin yanındaki `$0` düğmesi. CLI: `models free|unfree <model>`. TUI: Sağlayıcılar → model listesi → `z`. Yerel modellerde etkisi yoktur.

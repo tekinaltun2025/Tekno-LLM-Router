@@ -199,7 +199,7 @@ func TestSilentFailoverAllFailReturnsGeneric503(t *testing.T) {
 		t.Fatalf("%d %s", resp.StatusCode, body)
 	}
 	code, msg := errorShape(t, body)
-	if code != "route_exhausted" || msg != wantExhausted {
+	if code != "route_exhausted" || !strings.HasPrefix(msg, wantExhausted) {
 		t.Fatalf("kod %q mesaj %q", code, msg)
 	}
 	noLeak(t, resp, body, secretText, "UPSTREAM-500-TEXT")
@@ -218,7 +218,7 @@ func TestSilentFailoverLastCandidate400IsGeneric503(t *testing.T) {
 	setRoute(t, h, "", a) // boş mod = fallback sayılır
 	resp, body := h.post(t, "/v1/chat/completions", openAIBody("sf", false), nil)
 	code, msg := errorShape(t, body)
-	if resp.StatusCode != 503 || code != "route_exhausted" || msg != wantExhausted {
+	if resp.StatusCode != 503 || code != "route_exhausted" || !strings.HasPrefix(msg, wantExhausted) {
 		t.Fatalf("%d %s", resp.StatusCode, body)
 	}
 	noLeak(t, resp, body, secretText)
@@ -282,7 +282,7 @@ func TestSilentFailoverStreamLastCandidateErrorIs503(t *testing.T) {
 	setRoute(t, h, "fallback", a)
 	resp, body := h.post(t, "/v1/chat/completions", openAIBody("sf", true), nil)
 	code, msg := errorShape(t, body)
-	if resp.StatusCode != 503 || code != "route_exhausted" || msg != wantExhausted {
+	if resp.StatusCode != 503 || code != "route_exhausted" || !strings.HasPrefix(msg, wantExhausted) {
 		t.Fatalf("%d %s", resp.StatusCode, body)
 	}
 	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
