@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,7 @@ type claudeQuota struct {
 	Plan      string         `json:"plan,omitempty"`
 	Windows   []claudeWindow `json:"windows,omitempty"`
 	FetchedAt string         `json:"fetched_at,omitempty"`
+	Login     bool           `json:"-"` // hata giriş eksikliğinden
 }
 
 // refreshGap: ?refresh=1 ile zorlanan yenilemeler arasındaki en kısa süre.
@@ -94,7 +96,7 @@ func fetchClaudeQuota(force bool) claudeQuota {
 	token, plan, err := readClaudeToken()
 	q.Plan = plan
 	if err != nil {
-		q.Error = err.Error()
+		q.Error, q.Login = err.Error(), true
 		return finish()
 	}
 	req, _ := http.NewRequest(http.MethodGet, "https://api.anthropic.com/api/oauth/usage", nil)
@@ -109,6 +111,7 @@ func fetchClaudeQuota(force bool) claudeQuota {
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != 200 {
+		q.Login = resp.StatusCode == 401 || resp.StatusCode == 403
 		q.Error = fmt.Sprintf("Kota uçu HTTP %d döndü (resmî olmayan uç değişmiş olabilir)", resp.StatusCode)
 		return finish()
 	}
@@ -139,7 +142,8 @@ func fetchClaudeQuota(force bool) claudeQuota {
 	return finish()
 }
 
-// getQuotas: Claude abonelik kotası + elle girilen kotalar + sağlayıcı başına ölçülen kullanım.
+// getQuotas: Claude abonelik kotası + elle girilen kotalar + sağlayıcı başına ölçülen kullanım
+// + otomatik kota durumu (auto, providers).
 func (s *Server) getQuotas(w http.ResponseWriter, r *http.Request, sc sessionCtx) {
 	cfg := s.App.Config()
 	type usage struct {
@@ -157,7 +161,7 @@ func (s *Server) getQuotas(w http.ResponseWriter, r *http.Request, sc sessionCtx
 		use = append(use, usage{ID: p.ID, Name: p.Name, Kind: p.Kind, RequestsDay: u.RequestsDay,
 			TokensDay: u.TokensDay, TokensMonth: u.TokensMonth, RequestsMin: u.RequestsMinute})
 	}
-	// Üç dış kaynak paralel sorgulanır; biri yavaşsa diğerlerini beklemez.
+	// Dış kaynaklar paralel sorgulanır; biri yavaşsa diğerlerini beklemez.
 	force := r.URL.Query().Get("refresh") == "1"
 	var cl claudeQuota
 	var cc, bl extQuota
@@ -166,12 +170,23 @@ func (s *Server) getQuotas(w http.ResponseWriter, r *http.Request, sc sessionCtx
 	go func() { defer wg.Done(); cl = fetchClaudeQuota(force) }()
 	go func() { defer wg.Done(); cc = s.fetchCommandCodeQuota(force) }()
 	go func() { defer wg.Done(); bl = fetchBailianQuota(force) }()
+	if force {
+		wg.Add(1)
+		go func() { defer wg.Done(); s.App.Quota.Refresh(r.Context()) }()
+	}
 	wg.Wait()
+	// Token Plan sağlayıcısı varsa panelin giriş komutu da onun bölgesine göre olur.
+	if i := slices.IndexFunc(cfg.Providers, func(p config.Provider) bool { return p.Enabled && isTokenPlan(p) }); i >= 0 && (bl.State == "missing" || bl.State == "login") {
+		bl.Hint = tokenPlanLoginHint(cfg.Providers[i])
+	}
+	lastRun := rfc3339(s.App.Quota.LastRun())
 	WriteJSON(w, 200, map[string]any{
 		"claude":      cl,
 		"commandcode": cc,
 		"bailian":     bl,
 		"manual":      cfg.Quotas, "usage": use,
+		"auto":      map[string]any{"interval_minutes": s.App.Quota.Interval(), "last_run": lastRun},
+		"providers": s.quotaProviders(),
 	})
 }
 

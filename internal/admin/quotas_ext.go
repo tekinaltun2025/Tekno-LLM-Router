@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tekinaltun/llm-router/internal/guard"
+	"github.com/tekinaltun/llm-router/internal/quota"
 )
 
 // extField, dış kaynaktan gelen yanıtın düzleştirilmiş bir satırıdır.
@@ -76,6 +77,8 @@ type extQuota struct {
 	Provider  string     `json:"provider,omitempty"`
 	Fields    []extField `json:"fields,omitempty"`
 	FetchedAt string     `json:"fetched_at,omitempty"`
+	// TokenPlan: yuvarlanmamış ham yanıttan okunan pencereler (yalnız kota yöneticisi için).
+	TokenPlan []quota.Window `json:"-"`
 }
 
 var (
@@ -192,14 +195,20 @@ func fetchBailianQuota(force bool) extQuota {
 			}
 			continue
 		}
-		if e, ok := raw["error"].(map[string]any); ok {
-			msg, _ := e["message"].(string)
-			if strings.Contains(strings.ToLower(msg), "console access token") {
-				q.State, q.Error = "login", "Bailian CLI'de konsol girişi yapılmamış"
-				q.Hint = "bl auth login --console --config token-plan"
-				return done()
-			}
+		// Süresi dolmuş oturum, errorCode içinde "NotLogined" döner.
+		expired := bytes.Contains(so.Bytes(), []byte("NotLogined")) || bytes.Contains(se.Bytes(), []byte("NotLogined"))
+		e, failed := raw["error"].(map[string]any)
+		msg, _ := e["message"].(string)
+		if expired || strings.Contains(strings.ToLower(msg), "console access token") {
+			q.State, q.Error = "login", "Bailian CLI'de konsol girişi yapılmamış"
+			q.Hint = tokenPlanLogin
+			return done()
+		}
+		if failed {
 			continue
+		}
+		if sub[1] == "token-plan" {
+			q.TokenPlan = tokenPlanWindows(raw)
 		}
 		var rows []extField
 		flatten("", raw, 0, &rows)

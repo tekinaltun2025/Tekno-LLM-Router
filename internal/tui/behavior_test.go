@@ -30,7 +30,7 @@ func TestTabSwitching(t *testing.T) {
 		t.Fatalf("tab: %d", hh.m.tab)
 	}
 	hh.press("shift+tab", "shift+tab")
-	if hh.m.tab != tabSettings {
+	if hh.m.tab != numTabs-1 {
 		t.Fatalf("shift+tab wrap: %d", hh.m.tab)
 	}
 	// sekmeye geçince o sekmenin verisi çekilir

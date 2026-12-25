@@ -1,5 +1,19 @@
 # Değişiklik Günlüğü
 
+## 4.6.0 — 2026-12-25
+
+Otomatik kota takibi: router desteklenen sağlayıcıların kalan kotasını ve ücretsiz model listesini düzenli olarak sorgular, ekranda gösterir ve sırayı buna göre ayarlar.
+
+- **Sorgulananlar:** OpenRouter, Command Code, Z.ai, TokenRouter, Kilo, Claude (o makinede Claude Code girişi gerekir), Alibaba Token Plan (`bl` konsol girişi gerekir). Diğerlerinde (ör. Google, Groq) kota bittiği ancak sağlayıcı hata verince anlaşılır.
+- **Sıraya etkisi:** kotası biten model kapatılmaz ve elenmez, sıranın sonuna alınır; kota gelince yerine döner. Azalan kota dengeli kipte kendi sınıfının sonuna geçer. Bilinmeyen ya da eski bilgi hiçbir şeyi değiştirmez.
+- **Ücretsiz modeller:** sorgulanan ücretsiz listesi, router'da zaten ekli modellerin sınıfını belirler. Yeni çıkan ücretsiz modeller kendiliğinden eklenmez.
+- **Web:** Genel bakışta kota satırları (kalan, yenilenme, bakiye), "Yenile", denetim aralığı.
+- **CLI / TUI:** `llm-router quota [--refresh] [--json]`, `llm-router quota interval <dakika|0>`; TUI'de 7. sekme (`r` yeniler).
+- **Yönetim API:** `GET /admin/api/quotas[?refresh=1]`, `PUT /admin/api/quotas/settings`.
+- **Ayar:** denetim aralığı varsayılan 10 dakika (0 = kapalı, 5–1440). `config.json` biçimi değişmedi; 4.5.2'ye dönülebilir.
+- Eksi bakiye `-$0.42` biçiminde yazılır.
+- **Testler:** yeni birim testleri ve bağımsız test ajanı denetimi. Sağlayıcı yanıtları sahte veriyle sınandı; **gerçek anahtarla doğrulanmadı** — kurduktan sonra bakiyeleri gerçek hesaplarla karşılaştırın.
+
 ## 4.5.2 — 2026-12-24
 
 - **Bağlamı bilinmeyen modeller artık elenmiyor:** sağlayıcı bağlam boyutunu bildirmiyorsa router 32K uydurmuyor, "bilinmiyor" (0) yazıyor. Eskiden otomatik bulunan ya da elle eklenen ve 32768 kalmış kayıtlar ilk açılışta düzelir; sonradan yazdığınız 32768 korunur.

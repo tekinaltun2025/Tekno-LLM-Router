@@ -240,6 +240,9 @@ func (s *Server) putProviders(w http.ResponseWriter, r *http.Request, sc session
 	}
 	s.dropOrphanSecrets(current.Providers, body.Providers)
 	s.App.Store.Audit("admin", "providers_update", "")
+	if providersWoken(current.Providers, s.App.Config().Providers) {
+		s.refreshQuota()
+	}
 	WriteJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -263,6 +266,7 @@ func (s *Server) putProviderKey(w http.ResponseWriter, r *http.Request, sc sessi
 		return
 	}
 	s.App.Store.Audit("admin", "provider_key_set", "provider="+id)
+	s.refreshQuota()
 	WriteJSON(w, 200, map[string]any{"ok": true, "key_hint": hint})
 }
 
@@ -270,6 +274,7 @@ func (s *Server) deleteProviderKey(w http.ResponseWriter, r *http.Request, sc se
 	id := r.PathValue("id")
 	s.App.Registry.DeleteSecret(id)
 	s.App.Store.Audit("admin", "provider_key_deleted", "provider="+id)
+	s.refreshQuota()
 	WriteJSON(w, 200, map[string]any{"ok": true})
 }
 

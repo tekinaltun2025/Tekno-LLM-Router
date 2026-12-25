@@ -16,6 +16,7 @@ import (
 
 	"github.com/tekinaltun/llm-router/internal/config"
 	"github.com/tekinaltun/llm-router/internal/core"
+	"github.com/tekinaltun/llm-router/internal/quota"
 	"github.com/tekinaltun/llm-router/internal/store"
 )
 
@@ -28,6 +29,8 @@ type Engine struct {
 	Cfg   func() *config.Config
 	Store *store.Store
 	Now   func() time.Time
+	// Quota: sağlayıcı kotası ve ücretsiz liste (nil = etkisi yok). Açılışta bir kez atanır.
+	Quota quota.View
 
 	rrMu sync.Mutex
 	rr   map[string]int
@@ -68,7 +71,9 @@ func (e *Engine) Decide(in Input) (*core.Decision, error) {
 	// Örn. model: "code" → code listesindeki modeller sırayla denenir.
 	if p.Model != "" {
 		if r, ok := cfg.CustomRoute(p.Model); ok {
-			if bg, ok := cfg.CustomRoute(cfg.Routing.BackgroundRoute); ok && bg.Name != r.Name && isSmallBackground(p) {
+			if bg, ok := cfg.CustomRoute(cfg.Routing.BackgroundRoute); ok && bg.Name != r.Name && isSmallBackground(p) &&
+				// Arka plan listesinin kotası bittiyse, istenen listede kotalı aday varken oraya sapılmaz.
+				(e.Quota == nil || e.hasQuota(cfg, in, p, bg, now) || !e.hasQuota(cfg, in, p, r, now)) {
 				if d, err := e.decideCustomRoute(cfg, in, p, bg, now); err == nil {
 					d.Warnings = append(d.Warnings, fmt.Sprintf("arka plan işi: %q yerine %q yönlendirmesi kullanıldı", r.Name, bg.Name))
 					return d, nil
@@ -138,6 +143,20 @@ func (e *Engine) Decide(in Input) (*core.Decision, error) {
 		prov, pok := cfg.Provider(sessions.Provider)
 		if ok && pok && m.Enabled && prov.Enabled && (len(in.AllowModels) == 0 || contains(in.AllowModels, m.ID)) &&
 			e.HealthOK(m.ID, now) && e.pinPassesFilters(cfg, in, p, m, sessions.Tier, now) {
+			if e.quotaEmpty(cfg, m.ID) {
+				// Kotası biten modele çakılı kalma; kotalı aday yoksa oturum sürer.
+				alt := in
+				alt.NoPin, alt.NoPersist = true, true
+				if d, err := e.Decide(alt); err == nil && !e.quotaEmpty(cfg, d.ModelID) {
+					keepLast(d, m, prov, p.Format)
+					if first, ok := cfg.Model(d.ModelID); ok && !in.NoPersist {
+						if err := e.saveSession(in.PersonID, sessionHint, d.Task, d.Tier, d.Effort, first, false); err != nil {
+							return nil, err
+						}
+					}
+					return d, nil
+				}
+			}
 			tier = sessions.Tier
 			task = sessions.Task
 			effort := downshift(sessions.Effort, p.EstTokens, len(p.Tools), p.ImageCount)
@@ -182,7 +201,12 @@ func (e *Engine) Decide(in Input) (*core.Decision, error) {
 	}
 	// B4: after hard filters and the quality threshold, choose the cheapest
 	// healthy candidate; the remaining candidates become the fallback chain.
-	sort.SliceStable(cands, func(i, j int) bool { return cands[i].cost < cands[j].cost })
+	sort.SliceStable(cands, func(i, j int) bool {
+		if a, b := cands[i].empty(), cands[j].empty(); a != b {
+			return b
+		}
+		return cands[i].cost < cands[j].cost
+	})
 	chosen := cands[0]
 	effort := downshift(rule.Effort, p.EstTokens, len(p.Tools), p.ImageCount)
 	maxFB := cfg.Routing.MaxFallbacks
@@ -194,8 +218,9 @@ func (e *Engine) Decide(in Input) (*core.Decision, error) {
 	c0.Effort = effort
 	chain = append(chain, c0)
 	for _, c := range cands[1:] {
-		if len(chain) > maxFB {
-			break
+		// Kotası bitenler sınıra takılıp düşmez (hepsi bittiyse sınır eskisi gibidir).
+		if len(chain) > maxFB && (!c.empty() || chosen.empty()) {
+			continue
 		}
 		cc := toCandidate(c, p.Format)
 		cc.Effort = effort
@@ -215,6 +240,7 @@ func (e *Engine) Decide(in Input) (*core.Decision, error) {
 	if in.ForceTier != "" {
 		d.Warnings = append(d.Warnings, "bütçe koruması: oturum sabitlemesi geçersiz kılındı")
 	}
+	d.Warnings = append(d.Warnings, quotaWarnings(cands)...)
 	d.Rejected = rejected
 	if len(rejected) > 0 {
 		d.Warnings = append(d.Warnings, "elenen adaylar: "+strings.Join(rejected, "; "))
@@ -256,7 +282,8 @@ func isSmallBackground(p *core.ChatRequest) bool {
 
 // decideManualWithFallback, elle seçilen modelin arkasına yedek yönlendirmenin
 // adaylarını ekler; model kullanılamıyorsa (bekliyor, kapalı, bilinmiyor…) kararı
-// doğrudan o yönlendirmeye bırakır. Kapalı model de bilerek buraya düşer: iş durmasın.
+// doğrudan o yönlendirmeye bırakır. Kotası biten model de, yedekte kotalı aday varsa,
+// o yönlendirmenin sonuna alınır. Kapalı model de bilerek buraya düşer: iş durmasın.
 func (e *Engine) decideManualWithFallback(cfg *config.Config, in Input, p *core.ChatRequest, manualID string, m core.Model, known bool,
 	route config.CustomRoute, task, tier, sessionHint string, now time.Time) (*core.Decision, error) {
 	why, parked := "bilinmiyor", false
@@ -267,8 +294,18 @@ func (e *Engine) decideManualWithFallback(cfg *config.Config, in Input, p *core.
 			dry := in
 			dry.NoPersist = true
 			d, err := e.decideManual(cfg, dry, p, m, task, tier, sessionHint, now)
+			if err == nil && e.quotaEmpty(cfg, m.ID) && e.hasQuota(cfg, in, p, route, now) {
+				if rd, rerr := e.decideCustomRoute(cfg, in, p, route, now); rerr == nil {
+					prov, _ := cfg.Provider(m.ProviderID)
+					keepLast(rd, m, prov, p.Format)
+					rd.Warnings = append(rd.Warnings, fmt.Sprintf("%s kotası bitmiş; '%s' yönlendirmesine geçildi, model sona alındı", manualID, route.Name))
+					return rd, nil
+				}
+			}
 			if err == nil {
 				tail, _, _ := e.orderRoute(cfg, in, p, route, now)
+				prov, _ := cfg.Provider(m.ProviderID)
+				d.Warnings = append(d.Warnings, quotaWarnings(append([]filtered{e.annotate(m, prov)}, tail...))...)
 				for _, c := range tail {
 					if c.model.ID != m.ID {
 						cc := toCandidate(c, p.Format)
@@ -338,6 +375,7 @@ func (e *Engine) decideCustomRoute(cfg *config.Config, in Input, p *core.ChatReq
 	d.Estimate = e.estimate(chosen.model, p, now)
 	d.Estimate.ColdUSD = chosen.cost
 	d.Warnings = append(d.Warnings, p.Warnings...)
+	d.Warnings = append(d.Warnings, quotaWarnings(cands)...)
 	d.Rejected = rejected
 	if len(rejected) > 0 {
 		d.Warnings = append(d.Warnings, "elenen adaylar: "+strings.Join(rejected, "; "))
@@ -356,22 +394,30 @@ func (e *Engine) orderRoute(cfg *config.Config, in Input, p *core.ChatRequest, r
 		cands[i].cost = estimateCost(cands[i].model, p.EstTokens, outputTokens, now)
 	}
 	sticky := false
+	// Kotası bitenler zaten sonda; karıştırma ve dönüş yalnız öndekilere uygulanır.
+	head := cands
+	for i, c := range cands {
+		if i > 0 && c.empty() && !cands[0].empty() {
+			head = cands[:i]
+			break
+		}
+	}
 	switch route.Mode {
 	case "balanced":
 		sticky = e.balance(cfg, in, p, cands, now)
 	case "random":
-		rand.Shuffle(len(cands), func(i, j int) { cands[i], cands[j] = cands[j], cands[i] })
+		rand.Shuffle(len(head), func(i, j int) { head[i], head[j] = head[j], head[i] })
 	case "round_robin":
 		e.rrMu.Lock()
 		start := e.rr[route.Name]
 		e.rr[route.Name] = start + 1
 		e.rrMu.Unlock()
-		if len(cands) > 0 {
-			start %= len(cands)
+		if len(head) > 0 {
+			start %= len(head)
 			rot := make([]filtered, 0, len(cands))
-			rot = append(rot, cands[start:]...)
-			rot = append(rot, cands[:start]...)
-			cands = rot
+			rot = append(rot, head[start:]...)
+			rot = append(rot, head[:start]...)
+			cands = append(rot, cands[len(head):]...)
 		}
 	}
 	return cands, rejected, sticky
@@ -388,6 +434,9 @@ const (
 // classOrder, dengeli kipte sınıfların denenme sırasıdır.
 var classOrder = map[string]int{ClassFree: 0, ClassSubscription: 1, ClassLocal: 2, ClassCredit: 3}
 
+// classLabels, sınıfların kullanıcıya gösterilen adlarıdır.
+var classLabels = map[string]string{ClassFree: "ücretsiz", ClassSubscription: "abonelik", ClassLocal: "yerel", ClassCredit: "kredi"}
+
 // CostClass, modelin isteği neyle ödediğini söyler. Sağlayıcının Billing alanı
 // boşsa eski alanlardan ve fiyattan çıkarılır.
 func CostClass(m core.Model, p config.Provider) string {
@@ -403,11 +452,7 @@ func CostClass(m core.Model, p config.Provider) string {
 		return ClassFree
 	case p.Billing == "credit":
 		// Kredili sağlayıcıda 0 fiyat "bilinmiyor" demektir; yalnız adı ücretsiz işaretliyse ücretsizdir.
-		id := strings.ToLower(m.UpstreamID)
-		if id == "" {
-			id = strings.ToLower(m.ID)
-		}
-		if zero && (strings.HasSuffix(id, ":free") || strings.HasSuffix(id, "/free") || strings.HasSuffix(id, "-free")) {
+		if zero && freeName(m) {
 			return ClassFree
 		}
 		return ClassCredit
@@ -418,11 +463,119 @@ func CostClass(m core.Model, p config.Provider) string {
 	}
 }
 
-// balance, adayları yerinde maliyet sınıfına göre sıralar. Sınıf içinde: ücretsizde
+// freeName, modelin adının ücretsiz işaretli olduğunu söyler.
+func freeName(m core.Model) bool {
+	id := strings.ToLower(m.UpstreamID)
+	if id == "" {
+		id = strings.ToLower(m.ID)
+	}
+	return strings.HasSuffix(id, ":free") || strings.HasSuffix(id, "/free") || strings.HasSuffix(id, "-free")
+}
+
+// Class, CostClass'ın sağlayıcının güncel ücretsiz listesiyle düzeltilmiş hâlidir.
+// Liste bilinmiyorsa sonuç CostClass ile aynıdır.
+func (e *Engine) Class(m core.Model, p config.Provider) string {
+	class := CostClass(m, p)
+	if e == nil || e.Quota == nil || class == ClassLocal || m.Free || m.UpstreamID == "" {
+		return class
+	}
+	free, known := e.Quota.Free(p.ID, strings.ToLower(m.UpstreamID))
+	switch {
+	case !known:
+		return class
+	case free:
+		return ClassFree
+	case class == ClassFree && p.Billing != "free" && (p.Billing != "" || !p.FreeTier):
+		return ClassCredit // fiyatı ya da adı ücretsiz görünüyor ama listede yok
+	}
+	return class
+}
+
+// annotate, adayın sınıfını ve kota durumunu bir kez okur: durum karar sırasında
+// değişse de sıralama tutarlı kalır.
+func (e *Engine) annotate(m core.Model, p config.Provider) filtered {
+	f := filtered{model: m, prov: p, class: e.Class(m, p), state: quota.Unknown}
+	if e.Quota != nil && f.class != ClassLocal {
+		f.state, f.note = e.Quota.State(p.ID, f.class)
+		if f.state == quota.Unknown && f.class == ClassFree && e.assumedFree(m, p) {
+			// Aslında paralı olabilir: hesabın bilinen ödeme yollarından en iyisine bakılır.
+			f.state, f.note = e.Quota.State(p.ID, ClassCredit)
+			if s, note := e.Quota.State(p.ID, ClassSubscription); f.state == quota.Unknown || s == quota.OK || s == quota.Low && f.state == quota.Empty {
+				f.state, f.note = s, note
+			}
+		}
+	}
+	return f
+}
+
+// assumedFree, ücretsiz sınıftaki modelin yalnız fiyatı 0 göründüğü için orada olduğunu söyler.
+func (e *Engine) assumedFree(m core.Model, p config.Provider) bool {
+	if m.Free || p.Billing != "" || p.FreeTier || freeName(m) {
+		return false
+	}
+	_, known := e.Quota.Free(p.ID, strings.ToLower(m.UpstreamID))
+	return !known
+}
+
+// empty, adayın kotasının bittiğini söyler.
+func (f filtered) empty() bool { return f.state == quota.Empty }
+
+// quotaEmpty, modelin kotasının şu an bitmiş göründüğünü söyler.
+func (e *Engine) quotaEmpty(cfg *config.Config, modelID string) bool {
+	m, ok := cfg.Model(modelID)
+	prov, pok := cfg.Provider(m.ProviderID)
+	return ok && pok && e.annotate(m, prov).empty()
+}
+
+// emptyLast, kotası biten adayları sırayı bozmadan sona alır. Hiçbiri elenmez: kota
+// bilgisi yanlış ya da eski olabilir, öndekiler başarısız olursa yine denenirler.
+func emptyLast(cands []filtered) []filtered {
+	sort.SliceStable(cands, func(i, j int) bool { return !cands[i].empty() && cands[j].empty() })
+	return cands
+}
+
+// quotaWarnings, sona alınan adayları nedenleriyle anlatır (sıralanmış liste bekler).
+func quotaWarnings(cands []filtered) []string {
+	if len(cands) > 0 && cands[0].empty() {
+		return []string{"adayların hepsinin kotası bitmiş görünüyor; yine de denenecek"}
+	}
+	var out []string
+	for _, c := range cands {
+		if c.empty() {
+			w := c.model.ID + ": kota bitti, sona alındı (" + classLabels[c.class] + ")"
+			if c.note != "" {
+				w += ": " + c.note
+			}
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// keepLast, kotası biten modeli zincirde yoksa sonuna ekler.
+func keepLast(d *core.Decision, m core.Model, prov config.Provider, inbound string) {
+	for _, c := range d.Candidates {
+		if c.ModelID == m.ID {
+			return
+		}
+	}
+	c := toCandidate(filtered{model: m, prov: prov}, inbound)
+	c.Effort = d.Effort
+	d.Candidates = append(d.Candidates, c)
+}
+
+// hasQuota, yönlendirmede kotası bitmemiş uygun aday olup olmadığını söyler.
+func (e *Engine) hasQuota(cfg *config.Config, in Input, p *core.ChatRequest, route config.CustomRoute, now time.Time) bool {
+	c, _ := e.routeCandidates(cfg, in, p, route.Models, now)
+	return len(c) > 0 && !c[0].empty()
+}
+
+// balance, adayları yerinde maliyet sınıfına göre sıralar. Kotası bitenler en sona,
+// azalanlar sınıfının sonuna kalır. Sınıf içinde: ücretsizde
 // bugün en az kullanılan sağlayıcı; abonelikte en az kullanılan, sonra en ucuz;
 // yerelde kullanıcının sırası; kredide en ucuz, sonra en az kullanılan.
 // Abonelik ve kredide fiyatı 0 görünen model "fiyatı bilinmiyor" demektir, sona kalır.
-// Konuşmanın son modeli, şu anki en iyi sınıftaysa en başa alınır ve true döner.
+// Konuşmanın son modeli, şu anki en iyi sınıftaysa (ve kotası öndekinden kötü değilse) en başa alınır ve true döner.
 func (e *Engine) balance(cfg *config.Config, in Input, p *core.ChatRequest, cands []filtered, now time.Time) bool {
 	day := now.UTC().Format("2006-01-02")
 	used := map[string]int64{}
@@ -434,13 +587,18 @@ func (e *Engine) balance(cfg *config.Config, in Input, p *core.ChatRequest, cand
 	unpriced := func(m core.Model) bool { return m.Price.InputPerMTok == 0 && m.Price.OutputPerMTok == 0 }
 	sort.SliceStable(cands, func(i, j int) bool {
 		a, b := cands[i], cands[j]
-		class := CostClass(a.model, a.prov)
-		if cb := CostClass(b.model, b.prov); class != cb {
-			return classOrder[class] < classOrder[cb]
+		if a.empty() != b.empty() {
+			return b.empty()
+		}
+		if a.class != b.class {
+			return classOrder[a.class] < classOrder[b.class]
+		}
+		if la, lb := a.state == quota.Low, b.state == quota.Low; la != lb {
+			return lb
 		}
 		ua, ub := used[a.prov.ID], used[b.prov.ID]
 		na, nb := unpriced(a.model), unpriced(b.model)
-		switch class {
+		switch a.class {
 		case ClassFree:
 			return ua < ub
 		case ClassSubscription:
@@ -468,7 +626,8 @@ func (e *Engine) balance(cfg *config.Config, in Input, p *core.ChatRequest, cand
 		return false
 	}
 	for i, c := range cands {
-		if c.model.ID == s.Model && CostClass(c.model, c.prov) == CostClass(cands[0].model, cands[0].prov) {
+		if c.model.ID == s.Model && c.class == cands[0].class && c.empty() == cands[0].empty() &&
+			(c.state == quota.Low) == (cands[0].state == quota.Low) {
 			copy(cands[1:i+1], cands[:i])
 			cands[0] = c
 			return true
@@ -479,25 +638,28 @@ func (e *Engine) balance(cfg *config.Config, in Input, p *core.ChatRequest, cand
 
 // balanceReason, dengeli seçimin sınıfını ve nedenini anlatır.
 func balanceReason(c filtered, sticky bool) string {
-	class, why := "ücretsiz", "bugün en az kullanılan"
-	switch CostClass(c.model, c.prov) {
+	why := "bugün en az kullanılan"
+	switch c.class {
 	case ClassSubscription:
-		class, why = "abonelik", "bugün en az kullanılan, içinde en ucuz"
+		why = "bugün en az kullanılan, içinde en ucuz"
 	case ClassLocal:
-		class, why = "yerel", "listede ilk"
+		why = "listede ilk"
 	case ClassCredit:
-		class, why = "kredi", "en ucuz"
+		why = "en ucuz"
 	}
 	if sticky {
 		why = "oturum aynı sağlayıcıda tutuldu"
 	}
-	return "Sınıf: " + class + "; " + why + "."
+	return "Sınıf: " + classLabels[c.class] + "; " + why + "."
 }
 
 type filtered struct {
 	model core.Model
 	prov  config.Provider
 	cost  float64
+	class string // Engine.Class
+	state quota.State
+	note  string // state'in kısa nedeni
 }
 
 func (e *Engine) filterCandidates(cfg *config.Config, in Input, p *core.ChatRequest, rule config.RouteRule, tier string, now time.Time) ([]filtered, []string) {
@@ -565,7 +727,7 @@ func (e *Engine) filterCandidates(cfg *config.Config, in Input, p *core.ChatRequ
 			rejected = append(rejected, m.ID+": quality "+m.Quality+" below "+tier)
 			continue
 		}
-		out = append(out, filtered{model: m, prov: prov})
+		out = append(out, e.annotate(m, prov))
 	}
 	// If every candidate was rejected only because of the quality threshold,
 	// fall back to the best available rather than failing the request. This is
@@ -605,13 +767,13 @@ func (e *Engine) filterCandidates(cfg *config.Config, in Input, p *core.ChatRequ
 			if m.ContextWindow > 0 && p.EstTokens+int64(cfg.Routing.OutputReserveTokens) > m.ContextWindow {
 				continue
 			}
-			out = append(out, filtered{model: m, prov: prov})
+			out = append(out, e.annotate(m, prov))
 		}
 		if len(out) > 0 {
 			rejected = append(rejected, "quality threshold relaxed; cheapest available model chosen")
 		}
 	}
-	return out, rejected
+	return emptyLast(out), rejected
 }
 
 // routeCandidates, özel yönlendirme listesine sert filtreleri uygular.
@@ -671,9 +833,9 @@ func (e *Engine) routeCandidates(cfg *config.Config, in Input, p *core.ChatReque
 			rejected = append(rejected, m.ID+": sağlıksız (bekleme)")
 			continue
 		}
-		out = append(out, filtered{model: m, prov: prov})
+		out = append(out, e.annotate(m, prov))
 	}
-	return out, rejected
+	return emptyLast(out), rejected
 }
 
 func routeModeLabel(mode string) string {

@@ -4,7 +4,7 @@
 > yönetim ekranı, adlandırılmış yönlendirme grupları, gerçek maliyet takibi ve
 > katı limit denetimi.
 
-**English documentation: [README.md](README.md)** · **Sürüm: `4.5.2`**
+**English documentation: [README.md](README.md)** · **Sürüm: `4.6.0`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -207,7 +207,7 @@ llm-router
 ### İlk çalıştırma çıktısı
 
 ```
-Tekno LLM Router 4.5.2
+Tekno LLM Router 4.6.0
   Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
@@ -473,6 +473,7 @@ llm-router models disable bir-model    # ayrıca: list enable add hide unhide re
 llm-router routes show "Hızlı Yol"     # ayrıca: list mode fallback background
 llm-router routes mode "Hızlı Yol" balanced   # önce ücretsiz, sonra abonelik, yerel, en son kredi
 llm-router status parked               # kotası bitip bekleyen modeller; ayrıca: status unpark <model|all>
+llm-router quota --refresh             # sağlayıcı başına kalan kota; ayrıca: quota interval <dakika|0>
 llm-router requests --errors           # ayrıca: requests show <kimlik>
 llm-router settings set language tr    # ayrıca: get; default-tier, ui-mode
 llm-router sharing off                 # ayrıca: status
@@ -540,6 +541,10 @@ Yönetim → **Limitler**. Sağlayıcı ve kişi başına:
 
 Denetim atomiktir ve sağlayıcı çağrısından **önce** yapılır. Limit dolduğunda
 sıradaki izinli yedeğe geçilir; yoksa `429` + `Retry-After` döner.
+
+### Otomatik kota takibi
+
+Router, OpenRouter, Command Code, Z.ai, TokenRouter, Kilo, Claude (router makinesinde Claude Code girişi gerekir) ve Alibaba Token Plan (`bl` konsol girişi gerekir) için kalan kotayı ve ücretsiz model listesini 10 dakikada bir sorgular (ayarlanabilir, 0 = kapalı). Kotası biten model kapatılmaz: sıranın sonuna alınır, kota gelince yerine döner. Ücretsiz listesi yalnız eklediğiniz modellerin sınıfını belirler. Diğer sağlayıcılarda kota bittiği hata gelince anlaşılır. Genel bakış sayfasında, `llm-router quota` komutunda ve TUI'nin 7. sekmesinde görünür.
 
 ---
 

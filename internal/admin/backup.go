@@ -241,6 +241,10 @@ func (s *Server) importConfig(w http.ResponseWriter, r *http.Request, sc session
 		}
 		restoredPeople++
 	}
+	// Anahtarlar geri yazıldıktan sonra sorulur.
+	if providersWoken(cur.Providers, final.Providers) || restoredSecrets > 0 {
+		s.refreshQuota()
+	}
 	s.App.Store.Audit("admin", "config_import", fmt.Sprintf("mode=%s providers=%d people=%d skipped=%d", body.Mode, restoredSecrets, restoredPeople, skippedPeople))
 	out := map[string]any{
 		"ok": true, "providers": restoredSecrets, "people": restoredPeople, "people_skipped": skippedPeople, "mode": body.Mode,

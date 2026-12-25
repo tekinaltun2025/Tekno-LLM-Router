@@ -45,12 +45,15 @@ type Server struct {
 
 	done     chan struct{}
 	doneOnce sync.Once
+
+	quotaCtx context.Context // mu ile korunur; nil = kota döngüsü çalışmıyor
 }
 
 func New(app *state.App, gate *guard.Gate) *Server {
 	s := &Server{App: app, approvals: map[string]time.Time{}, done: make(chan struct{})}
 	s.gate.Store(gate)
 	s.lastCheck = s.loadLastCheck()
+	s.registerQuotaSources()
 	// Master API anahtarı her zaman hazır olsun (yoksa oluşturulur).
 	_, _, _ = s.ensureMaster(false)
 	go s.modelCheckScheduler()
@@ -131,6 +134,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /admin/api/limits", s.withAuth(s.getLimits, false))
 	mux.HandleFunc("GET /admin/api/quotas", s.withAuth(s.getQuotas, false))
 	mux.HandleFunc("PUT /admin/api/quotas", s.withAuth(s.putQuotas, true))
+	mux.HandleFunc("PUT /admin/api/quotas/settings", s.withAuth(s.putQuotaSettings, true))
 	mux.HandleFunc("PUT /admin/api/limits", s.withAuth(s.putLimits, true))
 
 	mux.HandleFunc("GET /admin/api/sharing", s.withAuth(s.getSharing, false))
@@ -545,6 +549,9 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request, sc sessionCtx
 	}
 	s.dropOrphanSecrets(cur.Providers, next.Providers)
 	s.App.Store.Audit("admin", "config_replace", "")
+	if providersWoken(cur.Providers, s.App.Config().Providers) {
+		s.refreshQuota()
+	}
 	WriteJSON(w, 200, map[string]any{"ok": true})
 }
 

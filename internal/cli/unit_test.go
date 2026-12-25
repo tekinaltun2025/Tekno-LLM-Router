@@ -64,7 +64,7 @@ func TestI18nUsedKeysExist(t *testing.T) {
 	}
 	// Dinamik anahtarlar: help_<komut>, metric_<ad>
 	for _, c := range []string{"status", "usage", "keys", "providers", "models", "routes", "requests", "settings",
-		"sharing", "backup", "password", "login", "logout", "api", "tui", "help", "version"} {
+		"sharing", "backup", "password", "login", "logout", "api", "tui", "help", "version", "quota"} {
 		if _, ok := dictTR["help_"+c]; !ok {
 			t.Errorf("missing help_%s", c)
 		}

@@ -31,6 +31,7 @@ type fakeAPI struct {
 	detail  cli.RequestDetail
 	me      cli.Me
 	share   cli.SharingStatus
+	quota   cli.QuotaReport
 
 	putRouting map[string]any
 	events     func(ctx context.Context) (<-chan cli.Event, error)
@@ -218,6 +219,10 @@ func (f *fakeAPI) Events(ctx context.Context) (<-chan cli.Event, error) {
 	ch := make(chan cli.Event)
 	go func() { <-ctx.Done(); close(ch) }()
 	return ch, nil
+}
+
+func (f *fakeAPI) Quotas(_ context.Context, refresh bool) (cli.QuotaReport, error) {
+	return f.quota, f.rec("Quotas", refresh)
 }
 
 // --- veri üreticileri ------------------------------------------------------------

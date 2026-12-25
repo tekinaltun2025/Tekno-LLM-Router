@@ -4,7 +4,7 @@
 > admin screen, named route groups, real cost tracking and strict limit
 > enforcement.
 
-**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `4.5.2`**
+**Türkçe doküman: [README.tr.md](README.tr.md)** · **Sürüm / Version: `4.6.0`**
 
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)]()
@@ -208,7 +208,7 @@ llm-router
 ### First run output
 
 ```
-Tekno LLM Router 4.5.2
+Tekno LLM Router 4.6.0
   Edition: Desktop + CLI
   API    : http://127.0.0.1:8787/v1
   Admin  : http://127.0.0.1:8788
@@ -473,6 +473,7 @@ llm-router models disable some-model   # also: list enable add hide unhide remov
 llm-router routes show "Fast route"    # also: list mode fallback background
 llm-router routes mode "Fast route" balanced  # free first, then subscription, local, credit last
 llm-router status parked               # models waiting for their quota to reset; also: status unpark <model|all>
+llm-router quota --refresh             # remaining quota per provider; also: quota interval <minutes|0>
 llm-router requests --errors           # also: requests show <id>
 llm-router settings set language en    # also: get; default-tier, ui-mode
 llm-router sharing off                 # also: status
@@ -539,6 +540,10 @@ Admin → **Limits**. Per provider and per person:
 
 Enforcement is atomic and happens **before** the provider call. When a limit is
 hit, the next allowed fallback is used; if none, `429` with `Retry-After`.
+
+### Automatic quota tracking
+
+The router polls remaining quota and free-model lists every 10 minutes (configurable, 0 = off) for OpenRouter, Command Code, Z.ai, TokenRouter, Kilo, Claude (needs a Claude Code login on the router machine) and Alibaba Token Plan (needs a `bl` console login). A model whose quota is used up is not disabled: it moves to the end of the order and comes back when quota returns. Free lists only reclassify models you already added. Other providers are detected as exhausted when they return an error. See the Overview page, `llm-router quota`, or TUI tab 7.
 
 ---
 

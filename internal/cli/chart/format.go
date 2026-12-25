@@ -41,7 +41,10 @@ func Tokens(n int64) string { return Compact(float64(n)) }
 // USD, dolar tutarını yazar: 0 → $0; çok küçük tutarlarda 4 ondalık, küçüklerde
 // 2 ondalık, 1000 üstünde binlik kısaltma yok (tam sayı).
 func USD(v float64) string {
-	a := math.Abs(v)
+	if v < 0 {
+		return "-" + USD(-v)
+	}
+	a := v
 	switch {
 	case a == 0:
 		return "$0"

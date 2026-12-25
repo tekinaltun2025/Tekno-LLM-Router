@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/tekinaltun/llm-router/internal/admin"
@@ -41,6 +42,11 @@ type running struct {
 	ln   net.Listener
 }
 
+// quotaLoop: kota döngüsü yalnız gerçek sunucuda çalışır. Testlerde kapalıdır:
+// her yapılandırmaya etkin bir claudecode sağlayıcısı eklenir ve döngü gerçek
+// ~/.claude girişiyle dışarıya istek atardı.
+var quotaLoop = !testing.Testing()
+
 type Runtime struct {
 	App   *state.App
 	Proxy *proxy.Proxy
@@ -51,6 +57,7 @@ type Runtime struct {
 	closed  bool
 
 	autoOffTimer *time.Timer
+	stopQuota    context.CancelFunc // mu ile korunur
 }
 
 func New(app *state.App) *Runtime {
@@ -81,6 +88,11 @@ func (r *Runtime) Start() error {
 			r.mu.Unlock()
 			return err
 		}
+	}
+	if quotaLoop {
+		ctx, cancel := context.WithCancel(context.Background())
+		r.stopQuota = cancel
+		r.Admin.StartQuota(ctx)
 	}
 	r.mu.Unlock()
 	r.App.SetConfigHook(func(c *config.Config) error { return r.Apply() })
@@ -515,6 +527,9 @@ func (r *Runtime) Close() {
 	r.closed = true
 	if r.autoOffTimer != nil {
 		r.autoOffTimer.Stop()
+	}
+	if r.stopQuota != nil {
+		r.stopQuota()
 	}
 	if r.Admin != nil {
 		r.Admin.Close()

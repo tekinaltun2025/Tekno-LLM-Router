@@ -1,16 +1,18 @@
 package proxy
 
 import (
+	"bytes"
+	"encoding/json"
 	"math"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // Windows'ta saat dilimi verisi yok: Google günlük kotası Los Angeles gece yarısında sıfırlanır
 
 	"github.com/tekinaltun/llm-router/internal/config"
 	"github.com/tekinaltun/llm-router/internal/core"
-	"github.com/tekinaltun/llm-router/internal/router"
 )
 
 // exhaustion, sağlayıcının "kota/bakiye/hız sınırı bitti" cevabının özetidir.
@@ -80,6 +82,62 @@ func classifyExhaustion(status int, h http.Header, msg string, now time.Time) (e
 	return ex, true
 }
 
+// applyGoogle, Google'ın google.rpc.QuotaFailure ayrıntısı varsa beklemeyi ona göre
+// düzeltir: günlük sınır Pasifik saatiyle gece yarısı, dakikalık sınır retryDelay kadar
+// sonra açılır. Gövde nesne, tek öğeli dizi ya da SSE olayı olabilir.
+func (ex *exhaustion) applyGoogle(body []byte, now time.Time) {
+	at := bytes.IndexByte(body, '{')
+	if at < 0 {
+		return
+	}
+	var b struct {
+		Error struct {
+			Details []struct {
+				Type       string `json:"@type"`
+				Violations []struct {
+					QuotaID string `json:"quotaId"`
+				} `json:"violations"`
+				RetryDelay string `json:"retryDelay"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	if json.NewDecoder(bytes.NewReader(body[at:])).Decode(&b) != nil {
+		return
+	}
+	var day, minute bool
+	var delay time.Duration
+	for _, d := range b.Error.Details {
+		switch {
+		case strings.HasSuffix(d.Type, "google.rpc.QuotaFailure"):
+			for _, v := range d.Violations {
+				day = day || strings.Contains(v.QuotaID, "PerDay")
+				minute = minute || strings.Contains(v.QuotaID, "PerMinute")
+			}
+		case strings.HasSuffix(d.Type, "google.rpc.RetryInfo"):
+			delay, _ = time.ParseDuration(d.RetryDelay)
+		}
+	}
+	switch {
+	case day: // retryDelay burada da gelir ama günlük sınırı açmaz
+		ex.kind, ex.until, ex.exact = "quota", pacificMidnight(now), true
+	case minute:
+		ex.kind = "rate"
+		if delay > 0 && delay <= maxFailureCooldown {
+			ex.until, ex.exact = now.Add(delay), true
+		}
+	}
+}
+
+// pacificMidnight, now'dan sonraki ilk Los Angeles gece yarısıdır.
+func pacificMidnight(now time.Time) time.Time {
+	loc, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		loc = time.FixedZone("PST", -8*3600) // saat dilimi verisi yok (Windows): yazın en çok 1 saat geç
+	}
+	y, m, d := now.In(loc).Date()
+	return time.Date(y, m, d+1, 0, 0, 0, 0, loc)
+}
+
 // resetTime, "reset" sözcüğünden sonraki açık zamanı okur; saat farkı (+03:00)
 // yazılmamışsa UTC sayılır. Geçmişteki ve 32 günden uzak zamanlar yok sayılır.
 func resetTime(msg string, now time.Time) (time.Time, bool) {
@@ -147,8 +205,9 @@ func wordDuration(s string) time.Duration {
 }
 
 // markBodyError, HTTP 200 ile gelen hatayı tükenme ya da sıradan arıza olarak işaretler.
-func (p *Proxy) markBodyError(cfg *config.Config, m core.Model, resp *http.Response, class, msg string) {
+func (p *Proxy) markBodyError(cfg *config.Config, m core.Model, resp *http.Response, class, msg string, body []byte) {
 	if ex, ok := classifyExhaustion(resp.StatusCode, resp.Header, msg, time.Now()); ok {
+		ex.applyGoogle(body, time.Now())
 		p.markExhausted(cfg, m, ex, msg)
 		return
 	}
@@ -156,7 +215,7 @@ func (p *Proxy) markBodyError(cfg *config.Config, m core.Model, resp *http.Respo
 }
 
 // markExhausted, tükenen modeli sıfırlanma zamanına kadar bekletir. Hesap geneli
-// tükenmede aynı sağlayıcının aynı maliyet sınıfındaki (router.CostClass) açık
+// tükenmede aynı sağlayıcının aynı maliyet sınıfındaki (router.Engine.Class) açık
 // modelleri de birlikte bekletilir.
 func (p *Proxy) markExhausted(cfg *config.Config, m core.Model, ex exhaustion, msg string) {
 	now := time.Now()
@@ -179,9 +238,9 @@ func (p *Proxy) markExhausted(cfg *config.Config, m core.Model, ex exhaustion, m
 	}
 	ids := []string{m.ID}
 	if prov, ok := cfg.Provider(m.ProviderID); ok && ex.account {
-		class := router.CostClass(m, prov)
+		class := p.App.Engine.Class(m, prov)
 		for _, o := range cfg.Models {
-			if o.ID != m.ID && o.Enabled && o.ProviderID == m.ProviderID && router.CostClass(o, prov) == class {
+			if o.ID != m.ID && o.Enabled && o.ProviderID == m.ProviderID && p.App.Engine.Class(o, prov) == class {
 				ids = append(ids, o.ID)
 			}
 		}

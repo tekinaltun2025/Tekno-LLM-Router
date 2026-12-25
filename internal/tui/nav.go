@@ -7,7 +7,7 @@ import (
 )
 
 // captureInput, metin yazılan bir giriş açıksa (süzgeç) onu verir; bu sırada genel
-// tuşlar (q, 1-6...) devre dışıdır.
+// tuşlar (q, 1-7...) devre dışıdır.
 func (m Model) captureInput() *input {
 	switch {
 	case m.tab == tabProviders && m.prov.filtering:
@@ -36,7 +36,7 @@ func (m Model) onKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	switch k {
 	case "q":
 		return m.tryQuit()
-	case "1", "2", "3", "4", "5", "6":
+	case "1", "2", "3", "4", "5", "6", "7":
 		return m.gotoTab(tab(k[0] - '1'))
 	case "tab":
 		return m.gotoTab((m.tab + 1) % numTabs)
@@ -46,6 +46,9 @@ func (m Model) onKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.dlg = m.helpDialog()
 		return m, nil
 	case "r":
+		if m.tab == tabQuota {
+			return m.quotaPoll()
+		}
 		return m.refresh()
 	}
 	return m.tabKey(msg)
@@ -65,6 +68,8 @@ func (m Model) tabKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m.reqKey(msg)
 	case tabSettings:
 		return m.setKey(msg)
+	case tabQuota:
+		return m.quotaKey(msg)
 	}
 	return m, nil
 }
@@ -155,6 +160,8 @@ func (m Model) onWheel(msg tea.MouseWheelMsg) (Model, tea.Cmd) {
 		if m.rqFollowing() {
 			m = m.rqFlush()
 		}
+	case tabQuota:
+		m = m.quotaScroll(d)
 	}
 	return m, nil
 }
@@ -238,7 +245,7 @@ func (m Model) onClick(msg tea.MouseClickMsg) (Model, tea.Cmd) {
 // helpDialog, görünen sekmenin tüm tuşlarını listeler.
 func (m Model) helpDialog() *dialog {
 	g := []string{
-		"1-6, Tab, Shift+Tab   " + m.T("tui_help_tabs"),
+		"1-7, Tab, Shift+Tab   " + m.T("tui_help_tabs"),
 		"↑ ↓  j k  PgUp PgDn   " + m.T("tui_help_move"),
 		"Enter                 " + m.T("tui_help_enter"),
 		"Esc                   " + m.T("tui_help_esc"),
@@ -269,6 +276,8 @@ func (m Model) helpDialog() *dialog {
 		t = []string{"Enter  " + m.T("tui_h_detail"), "e  " + m.T("tui_help_rq_e"), "/  " + m.T("tui_help_rq_filter"), "Home  " + m.T("tui_help_rq_home")}
 	case tabSettings:
 		t = []string{"Enter  " + m.T("tui_h_change")}
+	case tabQuota:
+		t = []string{"r  " + m.T("tui_help_quota_r"), "↑ ↓ PgUp PgDn Home End  " + m.T("tui_h_scroll")}
 	}
 	lines := []string{m.st.Bold(m.T("tui_help_tab_keys", m.T(tabKeysI18n[m.tab])))}
 	lines = append(lines, t...)

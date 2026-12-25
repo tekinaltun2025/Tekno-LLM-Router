@@ -12,6 +12,7 @@ import (
 	"github.com/tekinaltun/llm-router/internal/config"
 	"github.com/tekinaltun/llm-router/internal/limits"
 	"github.com/tekinaltun/llm-router/internal/provider"
+	"github.com/tekinaltun/llm-router/internal/quota"
 	"github.com/tekinaltun/llm-router/internal/ratelimit"
 	"github.com/tekinaltun/llm-router/internal/router"
 	"github.com/tekinaltun/llm-router/internal/secure"
@@ -139,6 +140,7 @@ type App struct {
 	Limiter  *ratelimit.Limiter
 	Bus      *Bus
 	Share    *ShareGate
+	Quota    *quota.Manager // sorgu döngüsünü (Run) sunucu başlatır
 
 	Started time.Time
 	Version string
@@ -160,6 +162,11 @@ func New(cfg *config.Config, cfgPath, dataDir string, st *store.Store, v *secure
 	a.cfg = cfg
 	a.Registry = provider.New(a.Config, st, v)
 	a.Engine = router.New(a.Config, st)
+	a.Quota = quota.NewManager(a.Config, st, func(p config.Provider) (string, error) {
+		key, _, err := a.Registry.Secret(p)
+		return key, err
+	})
+	a.Engine.Quota = a.Quota
 	a.Budget = budget.New(st)
 	a.Limits = limits.New(st)
 	a.Limiter = ratelimit.New()
