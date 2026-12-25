@@ -175,3 +175,15 @@ func TestQuotaTabRound2(t *testing.T) {
 		t.Fatalf("absent classes must not show as unknown:\n%s", hh.text())
 	}
 }
+
+// Giriş komutu en dar ekranda da bölünmez; kopyalanınca çalışmalı.
+func TestQuotaTabKeepsLoginCommandWhole(t *testing.T) {
+	const cmd = "bl auth login --oauth --console-site international"
+	api := richAPI()
+	api.quota = quotaReport()
+	api.quota.Providers = []cli.ProviderQuota{{ID: "tp", Name: "Alibaba Cloud", Status: "login", Source: "api",
+		Note: "Bailian CLI'de konsol girişi yapılmamış: " + cmd}}
+	hh := newHarness(t, api, 80, 24)
+	hh.press("7")
+	hh.mustContain(cmd)
+}

@@ -147,6 +147,8 @@ func (m Model) quotaLines() []string {
 		out = append(out, "", " "+m.sectionTitle(chart.Truncate(name, m.w-2)),
 			"   "+m.quotaColor(cli.QuotaWorst(p), cli.QuotaStates(m.tr, p)), "   "+m.st.Dim(info))
 		if note := cli.QuotaNote(m.tr, p); note != "" {
+			// Giriş komutu kopyalanabilsin diye kendi satırında başlar.
+			note = strings.Replace(note, ": bl auth login", ":\nbl auth login", 1)
 			for _, l := range wrapText(note, m.w-4) {
 				out = append(out, "   "+m.st.Dim(l))
 			}
