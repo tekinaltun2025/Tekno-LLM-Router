@@ -698,6 +698,14 @@ window.I18N = {
     b_q_cc_free: "Ücretsiz kredi",
     b_q_cc_sandbox: "Sandbox kullanımı",
     b_q_cc_reset: "Sandbox sıfırlanma",
+    qa_title: "Sağlayıcı kota durumu", qa_interval: "Otomatik denetim", qa_off: "Kapalı",
+    qa_exact: "kesin", qa_measured: "ölçülen", qa_unknown: "bilinmiyor",
+    qa_ok: "tamam", qa_low: "azalıyor", qa_empty: "bitti",
+    qa_end_free: "ücretsiz modeller sona alındı", qa_end_subscription: "abonelik modelleri sona alındı", qa_end_credit: "kredi modelleri sona alındı", qa_end_paid: "ücretli modeller sona alındı", qa_pending: "sorgulanacak",
+    qa_low_free: "ücretsiz kota", qa_low_subscription: "abonelik kotası", qa_low_credit: "kredi",
+    qa_free_models: "ücretsiz model", qa_last_check: "Son kontrol", qa_none: "Etkin sağlayıcı yok.",
+    qa_day: "Günlük pencere", qa_month: "Aylık pencere", qa_balance: "Bakiye", qa_free_day: "Günlük ücretsiz istek",
+    qa_left: "Kalan", qa_credits: "kredi",
   },
   en: {
     app_title: "Tekno LLM Router",
@@ -1398,5 +1406,13 @@ window.I18N = {
     b_q_cc_free: "Free credits",
     b_q_cc_sandbox: "Sandbox usage",
     b_q_cc_reset: "Sandbox resets",
+    qa_title: "Provider quota status", qa_interval: "Auto check", qa_off: "Off",
+    qa_exact: "exact", qa_measured: "measured", qa_unknown: "unknown",
+    qa_ok: "ok", qa_low: "running low", qa_empty: "used up",
+    qa_end_free: "free models moved to the end", qa_end_subscription: "subscription models moved to the end", qa_end_credit: "credit models moved to the end", qa_end_paid: "paid models moved to the end", qa_pending: "pending",
+    qa_low_free: "free quota", qa_low_subscription: "subscription quota", qa_low_credit: "credit",
+    qa_free_models: "free models", qa_last_check: "Last check", qa_none: "No enabled provider.",
+    qa_day: "Daily window", qa_month: "Monthly window", qa_balance: "Balance", qa_free_day: "Daily free requests",
+    qa_left: "Left", qa_credits: "credits",
   }
 };

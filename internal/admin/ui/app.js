@@ -674,11 +674,89 @@ function cmdBlock(cmd) {
 
 function bailianBlock(b, basic) {
   if (b.ok) return basic ? extBasic(b.fields, null) : [extRows(b.fields), h("p", { class: "hint", text: t("quota_ali_cli_note") })];
-  if (b.state === "login") return [h("p", { class: "hint", text: t(basic ? "b_q_ali_login" : "quota_ali_login") }), cmdBlock(b.hint || "bl auth login --console --config token-plan")];
+  if (b.state === "login") return [h("p", { class: "hint", text: t(basic ? "b_q_ali_login" : "quota_ali_login") }), cmdBlock(b.hint || "bl auth login --console")];
   if (b.state === "missing") return basic
-    ? [h("div", { class: "empty", text: t("quota_ali_missing") }), cmdBlock("bl auth login --console --config token-plan")]
-    : [h("div", { class: "empty", text: t("quota_ali_missing") }), h("p", { class: "hint", text: t("quota_ali_howto") }), cmdBlock("bl auth login --console --config token-plan")];
+    ? [h("div", { class: "empty", text: t("quota_ali_missing") }), cmdBlock(b.hint || "bl auth login --console")]
+    : [h("div", { class: "empty", text: t("quota_ali_missing") }), h("p", { class: "hint", text: t("quota_ali_howto") }), cmdBlock(b.hint || "bl auth login --console")];
   return [h("p", { class: "hint bad", text: b.error || t("no_data") })];
+}
+
+// --- otomatik kota durumu: etkin sağlayıcı başına tek satır ---
+
+// Kota penceresinin ölçeri: yüzde ya da kalan/limit; limit yoksa yalnız değer (çubuk çizilmez).
+function quotaWindowMeter(w) {
+  const labels = { five_hour: t("quota_5h"), week: t("quota_7d"), week_opus: t("quota_7d") + " · Opus", week_sonnet: t("quota_7d") + " · Sonnet",
+    day: t("qa_day"), month: t("qa_month"), balance: t("qa_balance"), free_day: t("qa_free_day") };
+  const unit = { usd: "USD", cny: "CNY", requests: t("requests"), tokens: t("tokens"), credits: t("qa_credits") }[w.unit] || "";
+  const fmt = (v) => num(+Number(v).toFixed(2));
+  const has = (v) => v !== undefined && v !== null;
+  let frac = null, val = "—";
+  if (w.key === "balance" && has(w.remaining)) {
+    // Bakiyede asıl bilgi kalan tutardır (eksiye de düşebilir), yalnız "%100 kullanıldı" değil.
+    if (has(w.used_percent)) frac = w.used_percent / 100;
+    else if (w.limit > 0) frac = 1 - w.remaining / w.limit;
+    val = t("qa_left") + " " + fmt(w.remaining) + (w.limit > 0 ? " / " + fmt(w.limit) : "") + " " + unit;
+  } else if (has(w.used_percent)) {
+    frac = w.used_percent / 100;
+    const n = Math.floor(w.used_percent); // aşağı yuvarla: %99,9 "bitti" görünmesin
+    val = t("quota_used") + " " + (state.lang === "tr" ? "%" + n : n + "%");
+  } else if (has(w.remaining)) {
+    if (w.limit > 0) frac = 1 - w.remaining / w.limit;
+    val = t("qa_left") + " " + fmt(w.remaining) + (w.limit > 0 ? " / " + fmt(w.limit) : "") + " " + unit;
+  } else if (has(w.used)) {
+    if (w.limit > 0) frac = w.used / w.limit;
+    val = t("quota_used") + " " + fmt(w.used) + (w.limit > 0 ? " / " + fmt(w.limit) : "") + " " + unit;
+  }
+  return meter(labels[w.key] || w.key, frac, val.trim(), w.resets_at ? resetIn(w.resets_at) : "");
+}
+
+function quotaAutoRow(p, intervalMin) {
+  const windows = p.windows || [];
+  // Sunucudaki bayatlık sınırı: aralığın 3 katı, en az 30 dk.
+  const age = Date.now() - Date.parse(p.fetched_at || 0);
+  const stale = age < -300000 || age > Math.max(3 * intervalMin, 30) * 60000; // -5 dk: tarayıcı saati payı
+  const badge = p.status === "pending" ? tag(t("qa_pending"))
+    : p.source === "measured" ? tag(t("qa_measured"), "info")
+    : p.status === "ok" && windows.length && !stale ? tag(t("qa_exact"), "ok") : tag(t("qa_unknown"));
+  const states = p.states || {};
+  const marks = [];
+  // states yalnız sağlayıcıda bulunan sınıfları taşır.
+  const paid = states.subscription === "empty" && states.credit === "empty";
+  if (paid) marks.push(tag(t("qa_empty") + ": " + t("qa_end_paid"), "bad"));
+  ["free", "subscription", "credit"].forEach((c) => {
+    if (states[c] === "empty") { if (!paid || c === "free") marks.push(tag(t("qa_empty") + ": " + t("qa_end_" + c), "bad")); }
+    else if (states[c] === "low") marks.push(tag(t("qa_low") + ": " + t("qa_low_" + c), "warn"));
+  });
+  if (!marks.length && Object.values(states).includes("ok")) marks.push(tag(t("qa_ok"), "ok"));
+  const problem = p.status === "login" || p.status === "error";
+  return h("div", { class: "qp-row" },
+    h("div", { class: "qp-head" },
+      h("span", { class: "qp-name", text: p.name || p.id }), badge, marks,
+      p.free_models === null || p.free_models === undefined ? null : h("span", { class: "hint", text: num(p.free_models) + " " + t("qa_free_models") }),
+      p.fetched_at ? h("span", { class: "hint qp-when", text: t("qa_last_check") + ": " + when(p.fetched_at) }) : null),
+    windows.length ? h("div", { class: "qp-meters" }, windows.map(quotaWindowMeter)) : null,
+    p.note ? h("p", { class: "hint" + (problem ? " bad" : ""), text: p.note }) : null,
+    p.source === "measured" ? h("p", { class: "hint qm-measured", text: t("quota_measured") + ": " + num0(p.requests_day) + " " + t("requests") + " · " + num0(p.tokens_day) + " " + t("tokens") + " (" + t("today") + ")" }) : null);
+}
+
+function quotaAutoPanel(data, reload) {
+  const interval = data.auto ? data.auto.interval_minutes : 0;
+  const mins = [0, 5, 10, 30, 60];
+  if (!mins.includes(interval)) mins.push(interval); // komut satırından verilmiş başka bir değer
+  const select = selectEl("quota-interval", mins.map((m) => [String(m), m ? m + " " + t("quota_m") : t("qa_off")]), String(interval));
+  select.addEventListener("change", async () => {
+    select.blur(); // odak kalırsa kendiliğinden yenileme durur
+    try {
+      await api("/admin/api/quotas/settings", "PUT", { interval_minutes: Number(select.value) });
+      toast(t("ok"), "ok");
+    } catch (e) { toast(e.message, "bad"); }
+    reload().catch((e) => toast(e.message, "bad"));
+  });
+  const rows = (data.providers || []).map((p) => quotaAutoRow(p, interval));
+  return h("div", { class: "card qp-card" },
+    h("div", { class: "row between" }, h("h3", { text: t("qa_title") }),
+      h("label", { class: "row qp-interval" }, h("span", { class: "hint", text: t("qa_interval") }), select)),
+    rows.length ? rows : h("div", { class: "empty", text: t("qa_none") }));
 }
 
 // opts.basic: Basit kip. Elle kota düzenleme/ekleme/silme denetimleri gizlenir; boş paneller çizilmez.
@@ -737,6 +815,7 @@ async function renderQuotaCard(host, opts) {
       h("div", { class: "row between" },
         h("h3", { text: t("quota_title") }),
         h("button", { class: "ghost small", type: "button", text: t("refresh"), onclick: () => load(true).catch((e) => toast(e.message, "bad")) })),
+      quotaAutoPanel(data, reload),
       grid);
   }
   await load(false);

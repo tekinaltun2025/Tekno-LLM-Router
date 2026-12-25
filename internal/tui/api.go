@@ -61,6 +61,8 @@ type API interface {
 	Setup(ctx context.Context, password string) error
 	ExportBackup(ctx context.Context) (data []byte, filename string, err error)
 
+	Quotas(ctx context.Context, refresh bool) (cli.QuotaReport, error)
+
 	Events(ctx context.Context) (<-chan cli.Event, error)
 }
 

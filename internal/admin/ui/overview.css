@@ -73,6 +73,15 @@ details.fold > summary:focus-visible { outline: 2px solid var(--focus, var(--acc
 .qm-fill { height: 100%; border-radius: 99px; background: var(--chart, var(--accent)); transition: width 300ms cubic-bezier(0.23, 1, 0.32, 1); }
 .qm-fill.warn { background: var(--lamp-warn, #e3a008); } .qm-fill.bad { background: var(--lamp-bad, #d63a2f); }
 .qm-sub, .qm-measured { font-size: 12px; color: var(--ink-2, var(--muted)); margin: 0; }
+.qp-card { display: grid; gap: 10px; margin-bottom: 16px; }
+.qp-interval { gap: 8px; align-items: center; margin: 0; }
+.qp-interval select { width: auto; }
+.qp-row { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.qp-row p { margin: 0; }
+.qp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.qp-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.qp-when { margin-left: auto; }
+.qp-meters { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 8px 16px; }
 @media (prefers-reduced-motion: reduce) { .qm-fill { transition: none; } }
 .qx { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; max-height: 220px; overflow: auto; }
 .qx-row { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; }

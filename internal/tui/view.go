@@ -80,13 +80,25 @@ func (m Model) titleBar() string {
 	return left + strings.Repeat(" ", gap) + right
 }
 
-// tabLabel, sekme düğmesinin metnidir.
-func (m Model) tabLabel(t tab) string {
+// tabText, sekme düğmesinin sağ boşluksuz metnidir.
+func (m Model) tabText(t tab) string {
 	s := " " + itoa(int(t)+1) + " " + m.T(tabKeysI18n[t])
 	if t == tabRouting && m.routingDirty() {
 		s += "*"
 	}
-	return s + " "
+	return s
+}
+
+// tabLabel, sekme düğmesinin metnidir; hepsi sığmıyorsa sağ boşluklar atılır.
+func (m Model) tabLabel(t tab) string {
+	total := int(numTabs)
+	for i := tab(0); i < numTabs; i++ {
+		total += dw(m.tabText(i))
+	}
+	if total > m.w {
+		return m.tabText(t)
+	}
+	return m.tabText(t) + " "
 }
 
 // tabSpans, sekme düğmelerinin [başlangıç, bitiş) sütunlarıdır (tıklama için).
@@ -166,6 +178,8 @@ func (m Model) body() []string {
 		ls = m.reqBody()
 	case tabSettings:
 		ls = m.settingsBody()
+	case tabQuota:
+		ls = m.quotaBody()
 	}
 	n := m.bodyH()
 	for len(ls) < n {
@@ -203,6 +217,8 @@ func (m Model) tabHints() string {
 		parts = []string{"Enter " + m.T("tui_h_detail"), "e " + m.T("tui_h_errors"), "/ " + m.T("tui_h_filter"), "Home " + m.T("tui_h_newest")}
 	case tabSettings:
 		parts = []string{"Enter " + m.T("tui_h_change")}
+	case tabQuota:
+		parts = []string{"r " + m.T("tui_h_quota_poll"), "↑↓ PgUp/PgDn " + m.T("tui_h_scroll")}
 	}
 	return strings.Join(parts, " · ")
 }

@@ -92,7 +92,7 @@ var (
 	globalFlags = map[string]bool{"config": true, "data": true, "data-dir": true, "url": true, "lang": true,
 		"json": false, "yes": false, "y": false, "help": false, "h": false}
 	extraFlags = map[string]bool{"days": true, "metric": true, "limit": true, "errors": false,
-		"provider": true, "all": false, "reset": false, "hidden": false, "name": true, "clear": false}
+		"provider": true, "all": false, "reset": false, "hidden": false, "name": true, "clear": false, "refresh": false}
 )
 
 // HasCommand, argümanlarda (genel bayraklar atlanınca) bir komut adı olup
@@ -557,6 +557,8 @@ func (r *run) dispatch(ctx context.Context) error {
 		return r.cmdStatus(ctx)
 	case "usage":
 		return r.cmdUsage(ctx)
+	case "quota":
+		return r.cmdQuota(ctx)
 	case "keys":
 		return r.cmdKeys(ctx)
 	case "providers":

@@ -110,6 +110,26 @@ var dictTR = map[string]string{
 	"top_providers":    "En çok kullanılan sağlayıcılar (bu ay)",
 	"top_keys":         "En çok kullanan anahtarlar (bu ay)",
 
+	// kota
+	"usage_quota":              "kullanım: llm-router quota [--refresh] [--json]",
+	"usage_quota_interval":     "kullanım: llm-router quota interval <dakika|0>   (0 = kapalı, yoksa 5-1440)",
+	"quota_unsupported_server": "Sunucu bu sürümde kota bildirmiyor (yönlendiriciyi güncelleyin).",
+	"quota_auto_every":         "Otomatik denetim: %d dakikada bir",
+	"quota_auto_off":           "Otomatik denetim: kapalı",
+	"quota_last_run":           "son denetim %s",
+	"quota_none":               "Etkin sağlayıcı yok.",
+	"quota_measured":           "bugün: %s istek, %s token",
+	"quota_info":               "bilgi",
+	"col_free_models":          "ÜCRETSİZ MODEL", "col_checked": "DENETİM", "col_window": "PENCERE", "col_class": "SINIF",
+	"col_left": "KALAN", "col_used": "KULLANIM", "col_resets": "YENİLENME",
+	"quota_state_ok": "uygun", "quota_state_low": "az", "quota_state_empty": "bitti", "quota_state_unknown": "bilinmiyor",
+	"quota_status_login": "giriş gerekli", "quota_status_error": "sorgu hatası", "quota_status_unsupported": "desteklenmiyor", "quota_status_pending": "sorgulanacak",
+	"quota_paid_empty": "ücretli bitti", "quota_moved": "Kotası biten modeller sona alındı.",
+	"quota_scope_all": "tümü", "quota_scope_free": "ücretsiz", "quota_scope_subscription": "abonelik", "quota_scope_credit": "kredi",
+	"quota_win_balance": "bakiye", "quota_win_five_hour": "5 saat", "quota_win_week": "hafta", "quota_win_month": "ay",
+	"quota_win_day": "gün", "quota_win_free_day": "ücretsiz / gün",
+	"quota_unit_requests": "istek", "quota_unit_tokens": "tok", "quota_unit_credits": "kredi",
+
 	// anahtarlar
 	"keys_none":            "Hiç API anahtarı yok.",
 	"usage_keys_add":       "kullanım: llm-router keys add <ad>",
@@ -223,6 +243,7 @@ Komut verilmezse sunucu başlar.
 Komutlar:
   status                 sürüm, çalışma süresi, adresler, bugün/bu ay, sağlık sorunları (parked unpark)
   usage                  günlük/aylık çubuk grafik, en çok kullanılanlar
+  quota                  sağlayıcı kotaları ve ücretsiz modeller (--refresh; interval)
   keys                   API anahtarları (list add pause resume delete show reset master)
   providers              sağlayıcılar (list test enable disable set-key delete-key discover subscription billing session-header)
   models                 modeller (list add enable disable hide unhide remove free unfree context)
@@ -234,7 +255,7 @@ Komutlar:
   password               yönetim parolasını belirle / değiştir
   login | logout         oturum aç / kapat
   api <YÖNTEM> <yol>     ham yönetim API çağrısı
-  tui                    tam ekran arayüz (6 sekme; tarayıcıdaki panoyla aynı sunucu)
+  tui                    tam ekran arayüz (7 sekme; tarayıcıdaki panoyla aynı sunucu)
   help [komut]           yardım
 
 Genel bayraklar (komuttan önce ya da sonra):
@@ -248,6 +269,7 @@ Genel bayraklar (komuttan önce ya da sonra):
 Çıkış kodları: 0 tamam, 1 hata, 2 kullanım, 3 sunucuya ulaşılamadı, 4 giriş başarısız`,
 	"help_status":    "llm-router status\n  Sürüm, çalışma süresi, adresler, paylaşım, bugün ve bu ay toplamları, sağlık sorunları.\nllm-router status parked   (bekletilen modeller: neden ve dönüş saati)\nllm-router status unpark <model-kimliği|all>   (bekletmeyi kaldırır; all onay ister)",
 	"help_usage":     "llm-router usage [--days N] [--metric requests|tokens|errors]\n  Günlük (en çok 30 gün) ve aylık çubuk grafik; bu ayın en çok kullanılan modelleri, sağlayıcıları, anahtarları.",
+	"help_quota":     "llm-router quota [--refresh] [--json]\n  Sağlayıcı başına kota durumu, pencereler (kalan, kullanılan, yenilenme), ücretsiz model sayısı ve son denetim.\n  --refresh önce bütün sağlayıcıları yeniden sorgular.\nllm-router quota interval <dakika|0>   (otomatik denetim aralığı: 0 = kapalı, yoksa 5-1440)",
 	"help_keys":      "llm-router keys [list]\nllm-router keys add <ad>\nllm-router keys pause|resume <ad|kimlik>\nllm-router keys delete|reset <ad|kimlik>   (onay ister)\nllm-router keys show <ad|kimlik>\nllm-router keys master [--reset]",
 	"help_providers": "llm-router providers [list]\nllm-router providers test|enable|disable|discover <kimlik>\nllm-router providers set-key <kimlik>   (anahtar istemden ya da stdin'den okunur, komut satırından asla)\nllm-router providers delete-key <kimlik>   (onay ister)\nllm-router providers subscription <kimlik> on|off   (\"Ücretli abonelik\" işareti)\nllm-router providers billing <kimlik> auto|free|subscription|credit   (ücret türü)\nllm-router providers session-header <kimlik> <Başlık-Adı|none>   (konuşma kimliği başlığı)",
 	"help_models":    "llm-router models [list] [--provider KİMLİK] [--all] [--hidden]\nllm-router models context <model-kimliği> <token|0>\nllm-router models enable|disable <model-kimliği>\nllm-router models add <sağlayıcı-kimliği> <model-kimliği> [--name AD]   (listede çıkmayan modeli elle ekler)\nllm-router models hide|unhide <model-kimliği>   (gizle: kapatır, yönlendirmelerden çıkarır; geri getir: açar, yönlendirmelere koyar)\nllm-router models remove <model-kimliği>   (kalıcı siler, onay ister; geri getirmek için add)\nllm-router models free|unfree <model-kimliği>   (ücretsiz say: kredili/abonelikli sağlayıcıdaki ücretsiz modeli öne alır; $0 ile gösterilir)",
@@ -260,7 +282,7 @@ Genel bayraklar (komuttan önce ya da sonra):
 	"help_login":     "llm-router login\n  Yeni oturum açar (jeton dosyası, LLM_ROUTER_ADMIN_PASSWORD ya da parola istemi).",
 	"help_logout":    "llm-router logout\n  Sunucudaki ve yerel önbellekteki oturumu kapatır.",
 	"help_api":       "llm-router api <GET|POST|PUT|DELETE> <yol> [--data JSON|@dosya|@-]\n  Yol `/admin/api/...` ya da kısa biçim (örn. overview).",
-	"help_tui":       "llm-router tui\n  Tam ekran metin arayüzü (terminal gerekir): pano, anahtarlar, sağlayıcılar, yönlendirme, istekler, ayarlar.\n  Sekmeler 1-6 / Tab, yardım ?, çıkış q.",
+	"help_tui":       "llm-router tui\n  Tam ekran metin arayüzü (terminal gerekir): pano, anahtarlar, sağlayıcılar, yönlendirme, istekler, ayarlar, kota.\n  Sekmeler 1-7 / Tab, yardım ?, çıkış q.",
 	"help_help":      "llm-router help [komut]",
 	"help_version":   "llm-router version",
 }
@@ -446,6 +468,26 @@ var dictEN = map[string]string{
 	"logout_server_unreachable": "Server not reachable; only the local session was removed.",
 	"usage_api":                 "usage: llm-router api <METHOD> <path> [--data JSON|@file]",
 
+	// quota
+	"usage_quota":              "usage: llm-router quota [--refresh] [--json]",
+	"usage_quota_interval":     "usage: llm-router quota interval <minutes|0>   (0 = off, otherwise 5-1440)",
+	"quota_unsupported_server": "This server version does not report quotas (update the router).",
+	"quota_auto_every":         "Automatic check: every %d min",
+	"quota_auto_off":           "Automatic check: off",
+	"quota_last_run":           "last run %s",
+	"quota_none":               "No enabled providers.",
+	"quota_measured":           "today: %s requests, %s tokens",
+	"quota_info":               "info",
+	"col_free_models":          "FREE MODELS", "col_checked": "CHECKED", "col_window": "WINDOW", "col_class": "CLASS",
+	"col_left": "REMAINING", "col_used": "USED", "col_resets": "RESETS",
+	"quota_state_ok": "ok", "quota_state_low": "low", "quota_state_empty": "empty", "quota_state_unknown": "unknown",
+	"quota_status_login": "login needed", "quota_status_error": "query failed", "quota_status_unsupported": "unsupported", "quota_status_pending": "pending",
+	"quota_paid_empty": "paid empty", "quota_moved": "Models out of quota are moved to the end.",
+	"quota_scope_all": "all", "quota_scope_free": "free", "quota_scope_subscription": "subscription", "quota_scope_credit": "credit",
+	"quota_win_balance": "balance", "quota_win_five_hour": "5 hours", "quota_win_week": "week", "quota_win_month": "month",
+	"quota_win_day": "day", "quota_win_free_day": "free / day",
+	"quota_unit_requests": "req", "quota_unit_tokens": "tok", "quota_unit_credits": "cr",
+
 	// help
 	"help_main": `Tekno LLM Router command line
 
@@ -455,6 +497,7 @@ With no command the server starts.
 Commands:
   status                 version, uptime, addresses, today/month totals, health problems (parked unpark)
   usage                  daily/monthly bar charts, top models/providers/keys
+  quota                  provider quotas and free models (--refresh; interval)
   keys                   API keys (list add pause resume delete show reset master)
   providers              providers (list test enable disable set-key delete-key discover subscription billing session-header)
   models                 models (list add enable disable hide unhide remove free unfree context)
@@ -466,7 +509,7 @@ Commands:
   password               set / change the admin password
   login | logout         open / close a session
   api <METHOD> <path>    raw admin API call
-  tui                    full-screen interface (6 tabs; same server as the browser)
+  tui                    full-screen interface (7 tabs; same server as the browser)
   help [command]         help
 
 Global flags (before or after the command):
@@ -480,6 +523,7 @@ Global flags (before or after the command):
 Exit codes: 0 ok, 1 error, 2 usage, 3 server not reachable, 4 login failed`,
 	"help_status":    "llm-router status\n  Version, uptime, addresses, sharing, today and month totals, health problems.\nllm-router status parked   (parked models: reason and return time)\nllm-router status unpark <model-id|all>   (clears the park; all asks for confirmation)",
 	"help_usage":     "llm-router usage [--days N] [--metric requests|tokens|errors]\n  Daily (up to 30 days) and monthly bar charts; this month's top models, providers and keys.",
+	"help_quota":     "llm-router quota [--refresh] [--json]\n  Quota state per provider, windows (remaining, used, reset), free model count and last check.\n  --refresh queries every provider first.\nllm-router quota interval <minutes|0>   (automatic check interval: 0 = off, otherwise 5-1440)",
 	"help_keys":      "llm-router keys [list]\nllm-router keys add <name>\nllm-router keys pause|resume <name|id>\nllm-router keys delete|reset <name|id>   (asks for confirmation)\nllm-router keys show <name|id>\nllm-router keys master [--reset]",
 	"help_providers": "llm-router providers [list]\nllm-router providers test|enable|disable|discover <id>\nllm-router providers set-key <id>   (key is read from a prompt or stdin, never from the command line)\nllm-router providers delete-key <id>   (asks for confirmation)\nllm-router providers subscription <id> on|off   (\"Paid subscription\" mark)\nllm-router providers billing <id> auto|free|subscription|credit   (how it is paid)\nllm-router providers session-header <id> <Header-Name|none>   (conversation id header)",
 	"help_models":    "llm-router models [list] [--provider ID] [--all] [--hidden]\nllm-router models context <model-id> <tokens|0>\nllm-router models enable|disable <model-id>\nllm-router models add <provider-id> <model-id> [--name NAME]   (adds a model the provider list does not show)\nllm-router models hide|unhide <model-id>   (hide: turns it off and removes it from routes; unhide: turns it on and puts it back)\nllm-router models remove <model-id>   (permanent delete, asks first; use add to restore it)\nllm-router models free|unfree <model-id>   (count as free: tries a free model of a prepaid/subscription provider first; shown as $0)",
@@ -492,7 +536,7 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 server not reachable, 4 login failed`,
 	"help_login":     "llm-router login\n  Opens a fresh session (token file, LLM_ROUTER_ADMIN_PASSWORD or a password prompt).",
 	"help_logout":    "llm-router logout\n  Closes the session on the server and in the local cache.",
 	"help_api":       "llm-router api <GET|POST|PUT|DELETE> <path> [--data JSON|@file|@-]\n  The path is `/admin/api/...` or a short form (e.g. overview).",
-	"help_tui":       "llm-router tui\n  Full-screen text interface (needs a terminal): dashboard, keys, providers, routing, requests, settings.\n  Tabs 1-6 / Tab, help ?, quit q.",
+	"help_tui":       "llm-router tui\n  Full-screen text interface (needs a terminal): dashboard, keys, providers, routing, requests, settings, quota.\n  Tabs 1-7 / Tab, help ?, quit q.",
 	"help_help":      "llm-router help [command]",
 	"help_version":   "llm-router version",
 }

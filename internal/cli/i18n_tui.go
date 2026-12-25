@@ -21,6 +21,9 @@ var tuiTR = map[string]string{
 	// çerçeve
 	"tui_tab_dash": "Pano", "tui_tab_keys": "Anahtarlar", "tui_tab_providers": "Sağlayıcılar",
 	"tui_tab_routing": "Yönlendirme", "tui_tab_requests": "İstekler", "tui_tab_settings": "Ayarlar",
+	"tui_tab_quota": "Kota", "tui_h_quota_poll": "şimdi denetle", "tui_help_quota_r": "bütün sağlayıcıları şimdi denetle",
+	"tui_quota_busy":         "denetleniyor…",
+	"tui_quota_free":         "ücretsiz model: %s",
 	"tui_connected":          "bağlı",
 	"tui_reconnecting":       "yeniden bağlanıyor…",
 	"tui_session_lost_short": "oturum düştü",
@@ -261,6 +264,9 @@ var tuiEN = map[string]string{
 
 	"tui_tab_dash": "Dashboard", "tui_tab_keys": "Keys", "tui_tab_providers": "Providers",
 	"tui_tab_routing": "Routing", "tui_tab_requests": "Requests", "tui_tab_settings": "Settings",
+	"tui_tab_quota": "Quota", "tui_h_quota_poll": "check now", "tui_help_quota_r": "check every provider now",
+	"tui_quota_busy":         "checking…",
+	"tui_quota_free":         "free models: %s",
 	"tui_connected":          "connected",
 	"tui_reconnecting":       "reconnecting…",
 	"tui_session_lost_short": "session lost",

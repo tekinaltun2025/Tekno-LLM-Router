@@ -22,10 +22,11 @@ const (
 	tabRouting
 	tabRequests
 	tabSettings
+	tabQuota
 	numTabs
 )
 
-var tabKeysI18n = [numTabs]string{"tui_tab_dash", "tui_tab_keys", "tui_tab_providers", "tui_tab_routing", "tui_tab_requests", "tui_tab_settings"}
+var tabKeysI18n = [numTabs]string{"tui_tab_dash", "tui_tab_keys", "tui_tab_providers", "tui_tab_routing", "tui_tab_requests", "tui_tab_settings", "tui_tab_quota"}
 
 const (
 	minW, minH = 80, 24
@@ -102,12 +103,13 @@ type Model struct {
 	hasSet  bool
 
 	// sekme arayüz durumları
-	dash dashUI
-	keys keysUI
-	prov provUI
-	rt   routeUI
-	rq   reqUI
-	set  setUI
+	dash  dashUI
+	keys  keysUI
+	prov  provUI
+	rt    routeUI
+	rq    reqUI
+	set   setUI
+	quota quotaUI
 }
 
 // New, ilk modeli kurar.
@@ -252,6 +254,11 @@ func (m Model) fetchCmds(t tab) []tea.Cmd {
 			rt,
 			c(func(ctx context.Context) tea.Msg { v, err := api.Sharing(ctx); return sharingMsg{v, err} }),
 		}
+	case tabQuota:
+		return []tea.Cmd{c(func(ctx context.Context) tea.Msg {
+			v, err := api.Quotas(ctx, false)
+			return quotaMsg{v: v, err: err}
+		})}
 	}
 	return nil
 }
@@ -440,6 +447,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 			m.share, m.hasSet = msg.v, true
 		}
 		return m.dataDone(msg.err)
+	case quotaMsg:
+		return m.onQuota(msg)
 	}
 	return m, nil
 }
@@ -495,6 +504,10 @@ func (m Model) onStream(s streamMsg) (Model, tea.Cmd) {
 // verisini (birleştirilmiş) yeniler. İstekler sekmesinde request olayı listeye
 // canlı eklenir (yeniden çekilmez).
 func (m Model) onEvent(e eventMsg) (Model, tea.Cmd) {
+	// Kota sorgusu dış kaynaklara gidebilir: her istek olayında yinelenmez.
+	if m.tab == tabQuota && e.typ != "config" {
+		return m, nil
+	}
 	switch e.typ {
 	case "request":
 		if m.tab == tabRequests {
@@ -516,6 +529,7 @@ func (m Model) relayout() Model {
 	m.rq.l.fix(len(m.rqView()), m.rqRows())
 	m.prov.fix(m)
 	m.dash.fix(m)
+	m = m.quotaScroll(0)
 	return m
 }
 

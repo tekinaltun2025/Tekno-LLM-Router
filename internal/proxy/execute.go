@@ -270,6 +270,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 				continue
 			}
 			if ex, ok := classifyExhaustion(resp.StatusCode, resp.Header, msg, time.Now()); ok {
+				ex.applyGoogle(body, time.Now())
 				p.markExhausted(cfg, m, ex, msg)
 				retry = true
 			} else if retry {
@@ -317,7 +318,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 						return
 					}
 					msg := redactSecrets(pk.Msg)
-					p.markBodyError(cfg, m, resp, "upstream", msg)
+					p.markBodyError(cfg, m, resp, "upstream", msg, pk.Prefix)
 					attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
 						Provider: m.ProviderID, Model: m.ID, Server: resp.Header.Get("X-Provider"), OK: false,
 						HTTPStatus: resp.StatusCode, ErrorClass: "upstream", Error: msg, DurationMS: peekDur})
@@ -361,7 +362,7 @@ func (p *Proxy) execute(w http.ResponseWriter, r *http.Request, parsed *core.Cha
 			releaseProv()
 			p.App.Limits.AdjustProvider(m.ProviderID, limitEstimate, 0)
 			msg := redactSecrets(providerErrorMessage(body))
-			p.markBodyError(cfg, m, resp, "upstream_error_body", msg)
+			p.markBodyError(cfg, m, resp, "upstream_error_body", msg, body)
 			attempts = append(attempts, store.Attempt{RequestID: reqID, TS: attemptStart.UTC(),
 				Provider: m.ProviderID, Model: m.ID, OK: false, HTTPStatus: resp.StatusCode,
 				ErrorClass: "upstream_error_body", Error: msg, DurationMS: dur})
