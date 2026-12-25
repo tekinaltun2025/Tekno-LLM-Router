@@ -297,7 +297,7 @@ func TestTokenPlanProviderMatch(t *testing.T) {
 func TestTokenPlanLoginHint(t *testing.T) {
 	const plain = "bl auth login --console"
 	for base, want := range map[string]string{
-		"https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1": plain + " --console-site international --console-region ap-southeast-1",
+		"https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1": "bl auth login --oauth --console-site international",
 		"https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1":     plain,
 		"https://token-plan.a;id.maas.aliyuncs.com/v1":                           plain, // komuta yabancı metin girmez
 		"https://token-plan.maas.aliyuncs.com/v1":                                plain,
@@ -325,7 +325,7 @@ func TestQuotasBailianHintFollowsProviderRegion(t *testing.T) {
 	var out struct {
 		Bailian extQuota `json:"bailian"`
 	}
-	if json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Bailian.State != "missing" || !strings.HasSuffix(out.Bailian.Hint, "--console-region ap-southeast-1") {
+	if json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Bailian.State != "missing" || !strings.HasSuffix(out.Bailian.Hint, "--oauth --console-site international") {
 		t.Fatalf("%+v", out.Bailian)
 	}
 }

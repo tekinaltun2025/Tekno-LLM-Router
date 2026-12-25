@@ -1,5 +1,14 @@
 # Değişiklik Günlüğü
 
+## 4.6.1 — 2026-12-25
+
+Alibaba Token Plan konsol giriş komutu düzeltildi.
+
+- Yeni Bailian CLI (`bl` 2.27.1) tarayıcı girişinde `--console-region` kabul etmiyor; router'ın gösterdiği komut hata veriyordu. Uluslararası hesap için artık `bl auth login --oauth --console-site international` gösterilir. Çin bölgelerinde komut aynı.
+- Terminal arayüzünde (TUI) giriş komutu dar ekranda tireden bölünüyordu; artık kendi satırında bütün görünür.
+- `--oauth` eski `bl` sürümlerinde (ör. 2.14.0) yok; komut tanınmazsa önce `bl`'yi güncelleyin.
+- Başka davranış ya da `config.json` değişikliği yok.
+
 ## 4.6.0 — 2026-12-25
 
 Otomatik kota takibi: router desteklenen sağlayıcıların kalan kotasını ve ücretsiz model listesini düzenli olarak sorgular, ekranda gösterir ve sırayı buna göre ayarlar.

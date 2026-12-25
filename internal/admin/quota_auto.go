@@ -22,7 +22,8 @@ const tokenPlanLogin = "bl auth login --console"
 
 var regionRe = regexp.MustCompile(`^[a-z0-9-]+$`)
 
-// tokenPlanLoginHint: cn- dışındaki bölgeler uluslararası konsola giriş ister.
+// tokenPlanLoginHint: cn- dışındaki bölgeler uluslararası konsola OAuth ile
+// giriş ister (yeni bl tarayıcı girişinde --console-region kabul etmez).
 // Kullanım çağrısı --config vermediğinden (varsayılan profil) ipucu da vermez.
 func tokenPlanLoginHint(p config.Provider) string {
 	u, err := url.Parse(p.BaseURL)
@@ -34,7 +35,7 @@ func tokenPlanLoginHint(p config.Provider) string {
 	if len(host) != 5 || !regionRe.MatchString(host[1]) || strings.HasPrefix(host[1], "cn-") {
 		return tokenPlanLogin
 	}
-	return tokenPlanLogin + " --console-site international --console-region " + host[1]
+	return "bl auth login --oauth --console-site international"
 }
 
 // registerQuotaSources, yerleşik bağdaştırıcısı olmayan iki kaynağı kota yöneticisine takar.
