@@ -1,6 +1,8 @@
 # Değişiklik Günlüğü
 
-## Yayımlanmamış
+## 4.7.0 — 2026-12-30
+
+Yedek artık komut satırından ve terminal arayüzünden de içe alınabiliyor.
 
 - Yeni: `llm-router backup import <dosya> [--replace]` ve terminal arayüzünde **Ayarlar → Yedeği içe aktar** / **Yedekten tamamen geri yükle**. Varsayılan birleştirir; `--replace` onay ister.
 - Paketler artık derleyen makineye ait bilgi (sahip, makine adı, dosya yolu) taşımaz.
