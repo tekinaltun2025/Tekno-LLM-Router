@@ -478,6 +478,7 @@ llm-router requests --errors           # also: requests show <id>
 llm-router settings set language en    # also: get; default-tier, ui-mode
 llm-router sharing off                 # also: status
 llm-router backup export backup.json   # file mode 0600; contains keys in plain text
+llm-router backup import backup.json   # merge; add --replace to overwrite everything
 llm-router tui                         # full-screen text interface
 llm-router help [command]
 ```
@@ -497,7 +498,7 @@ A full-screen interface with the same live data as the Basic dashboard, for term
 | 3 Providers | on / off (`Space`), set key (`k`, hidden input), delete key (`K`), connection test (`t`), discover models (`f`), per-model switches (`Space`), add a model (`a`), count a model as free (`z`), hide (`-`) and the hidden list (`H`: `u`/`Enter` restore, `x` delete forever), paid-subscription flag (`p`), billing type (`b`), session header (`o`), clear waiting (`c` selected, `C` all) |
 | 4 Routing | default quality (`t`), custom routes (`n e d o`; `o` cycles the mode, Balanced included), fallback for explicitly named models (`f`), small-jobs route (`b`), ordered models (`Shift+↑/↓`, `a` add, `d` remove, `x` hide the highlighted model everywhere). Edits stay in a draft: `s` saves, `u` discards, and leaving the tab or quitting asks first |
 | 5 Requests | live table, errors only (`e`), filter (`/`), detail with the attempts and the provider's own error text |
-| 6 Settings | language, default quality, turn sharing off, change admin password, export a backup, version / paths / how this session logged in |
+| 6 Settings | language, default quality, turn sharing off, change admin password, export or import a backup, version / paths / how this session logged in |
 
 Keys everywhere: `1`–`6` / `Tab` switch tabs, arrows or `j k` move, `Enter` opens, `Esc` goes back, `r` refreshes, `?` lists the keys of the current tab, `q` or `Ctrl+C` quits. The mouse works too (click a tab or a row, wheel scrolls). Colours are restrained and follow your terminal palette; `NO_COLOR` is respected. Limits and budgets, invites and pairings, the free-provider scan, the playground, the model check and the advanced rule table stay in the browser.
 
@@ -549,15 +550,22 @@ The router polls remaining quota and free-model lists every 10 minutes (configur
 
 ## Backup: export and import
 
-Admin → **Settings → Backup**.
+Admin → **Settings → Backup**, the text interface (**Settings → Export / Import
+backup**), or `llm-router backup export|import`.
+
+The app ships with no personal settings. Keep your own providers, routes and keys
+in a backup file outside the source tree and import it after installing.
 
 - **Export**: one JSON file with providers, models, routes, limits, feature flags,
-  provider secrets (encrypted) and person keys (SHA-256 hashes only — the plain
-  key is never in the file).
+  provider API keys (**plain text — keep the file private, never commit it**) and
+  person keys (SHA-256 hashes only).
 - **Import**: two modes
-  - **Merge (keep existing)** — adds/updates what is in the file, keeps the rest.
+  - **Merge (keep existing)** — overwrites matching providers (with their limits),
+    keys, models and routes, adds new ones and keeps the rest. New people are added
+    with their limits; existing people are left as they are. Budget, quota records,
+    feature flags and general settings are **not** imported.
   - **Replace everything** — the configuration becomes exactly the file (asks for
-    confirmation).
+    confirmation). Use this on a new install.
 
 Invalid files are rejected before anything changes.
 

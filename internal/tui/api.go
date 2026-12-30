@@ -60,6 +60,7 @@ type API interface {
 	ChangePassword(ctx context.Context, current, next string) error
 	Setup(ctx context.Context, password string) error
 	ExportBackup(ctx context.Context) (data []byte, filename string, err error)
+	ImportBackup(ctx context.Context, data []byte, mode string) (cli.ImportResult, error)
 
 	Quotas(ctx context.Context, refresh bool) (cli.QuotaReport, error)
 

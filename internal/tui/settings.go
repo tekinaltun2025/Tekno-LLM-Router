@@ -23,6 +23,8 @@ const (
 	setSharing
 	setPassword
 	setBackup
+	setImport
+	setRestore
 	numSettings
 )
 
@@ -80,6 +82,8 @@ func (m Model) settingsBody() []string {
 		setSharing:  {m.T("lbl_sharing"), m.sharingText(), m.sharingHint()},
 		setPassword: {m.passwordLabel(), "", ""},
 		setBackup:   {m.T("tui_set_backup"), "", m.T("tui_set_backup_hint")},
+		setImport:   {m.T("tui_set_import"), "", m.T("tui_set_import_hint")},
+		setRestore:  {m.T("tui_set_restore"), "", m.T("tui_set_restore_hint")},
 	}
 	var out []string
 	out = append(out, " "+m.sectionTitle(m.T("tui_tab_settings")), "")
@@ -197,8 +201,69 @@ func (m Model) setActivate(i int) (Model, tea.Cmd) {
 				return m, m.exportBackup(path, false)
 			})
 		m.dlg = d
+	case setImport, setRestore:
+		title, note, replace := m.T("tui_set_import"), m.T("tui_import_note"), m.set.l.cur == setRestore
+		if replace {
+			title, note = m.T("tui_set_restore"), m.T("tui_restore_note")
+		}
+		var d *dialog
+		d = m.formDialog(title, note, []string{m.T("tui_backup_path")}, nil, nil,
+			func(m Model, v []string) (Model, tea.Cmd) {
+				path := strings.TrimSpace(v[0])
+				if path == "" {
+					d.note = m.T("tui_backup_path_required")
+					m.dlg = d
+					return m, nil
+				}
+				if !replace {
+					return m, m.importBackup(path, "merge")
+				}
+				if _, err := m.readBackup(expandHome(path)); err != nil {
+					d.note = err.Error()
+					m.dlg = d
+					return m, nil
+				}
+				m.dlg = m.confirmDialog(title, m.T("confirm_backup_replace"), func(m Model) (Model, tea.Cmd) {
+					return m, m.importBackup(path, "replace")
+				})
+				return m, nil
+			})
+		m.dlg = d
 	}
 	return m, nil
+}
+
+// importBackup, dosyadaki yedeği mevcut yapılandırmayla birleştirir.
+func (m Model) importBackup(path, mode string) tea.Cmd {
+	api := m.api
+	path = expandHome(path)
+	return m.act(func(ctx context.Context) actMsg {
+		data, err := m.readBackup(path)
+		if err != nil {
+			return actMsg{err: err}
+		}
+		res, err := api.ImportBackup(ctx, data, mode)
+		if err != nil {
+			return actMsg{err: err}
+		}
+		msg := m.T("backup_imported", res.Providers, res.People, res.PeopleSkipped)
+		if len(res.Warnings) > 0 {
+			msg += " · " + strings.Join(res.Warnings, " · ")
+		}
+		return actMsg{ok: msg}
+	})
+}
+
+func (m Model) readBackup(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	data, ok := cli.BackupPayload(data)
+	if !ok {
+		return nil, errors.New(m.T("err_backup_invalid", path))
+	}
+	return data, nil
 }
 
 func expandHome(p string) string {

@@ -1,5 +1,11 @@
 # Değişiklik Günlüğü
 
+## Yayımlanmamış
+
+- Yeni: `llm-router backup import <dosya> [--replace]` ve terminal arayüzünde **Ayarlar → Yedeği içe aktar** / **Yedekten tamamen geri yükle**. Varsayılan birleştirir; `--replace` onay ister.
+- Paketler artık derleyen makineye ait bilgi (sahip, makine adı, dosya yolu) taşımaz.
+- README düzeltmesi: yedek dosyasında sağlayıcı anahtarları düz metindir.
+
 ## 4.6.2 — 2026-12-30
 
 Genel bakıştaki sağlık listesi kısaltıldı.

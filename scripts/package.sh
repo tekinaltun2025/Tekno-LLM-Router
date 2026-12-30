@@ -155,7 +155,7 @@ BAT
   cp README.md CHANGELOG.md "$app/"
   cp docs/PRICES.md docs/SECURITY.md docs/CLAUDE-CODE.md "$app/docs/" 2>/dev/null || true
   cp "packaging/FIRST-RUN.$ed.txt" "$dir/FIRST-RUN.txt"
-  (cd "$STAGE" && zip -qr "../$NAME-$VERSION-$ed-windows-$arch.zip" "$(basename "$dir")")
+  (cd "$STAGE" && zip -qrX "../$NAME-$VERSION-$ed-windows-$arch.zip" "$(basename "$dir")")
   rm -rf "$dir"
 }
 
@@ -292,7 +292,7 @@ DESK
   cp docs/PRICES.md docs/SECURITY.md docs/CLAUDE-CODE.md "$dir/docs/" 2>/dev/null || true
   cp "packaging/FIRST-RUN.$ed.txt" "$dir/FIRST-RUN.txt"
 
-  tar -C "$STAGE" -czf "dist/$NAME-$VERSION-$label.tar.gz" "$(basename "$dir")"
+  tar --owner=0 --group=0 --numeric-owner -C "$STAGE" -czf "dist/$NAME-$VERSION-$label.tar.gz" "$(basename "$dir")"
   rm -rf "$dir"
 }
 
@@ -319,7 +319,7 @@ git ls-files -z | while IFS= read -r -d '' f; do
   mkdir -p "$(dirname "$dest")"
   cp "$f" "$dest"
 done
-tar -C "$SRCSTAGE" -czf "dist/$NAME-$VERSION-source.tar.gz" "$NAME-$VERSION-source" || true
+tar --owner=0 --group=0 --numeric-owner -C "$SRCSTAGE" -czf "dist/$NAME-$VERSION-source.tar.gz" "$NAME-$VERSION-source" || true
 rm -rf "$SRCSTAGE"
 
 # Hepsi bir arada: her sürüm için kendi altı arşivi + README + CHANGELOG
@@ -333,7 +333,7 @@ for ed in $EDITIONS; do
     cp "dist/$NAME-$VERSION-$ed-$plat.$ext" "$STAGE/all-$ed/"
   done
   cp README.md CHANGELOG.md "$STAGE/all-$ed/" 2>/dev/null || true
-  (cd "$STAGE/all-$ed" && zip -qr "../../$NAME-$VERSION-$ed-all-platforms.zip" .)
+  (cd "$STAGE/all-$ed" && zip -qrX "../../$NAME-$VERSION-$ed-all-platforms.zip" .)
 done
 rm -rf "$STAGE"
 

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tekinaltun/llm-router/internal/config"
 	"io"
 	"mime"
 	"net/http"
@@ -784,6 +785,33 @@ func (c *Client) ExportBackup(ctx context.Context) (data []byte, filename string
 		filename = params["filename"]
 	}
 	return data, filename, nil
+}
+
+// ImportResult, yedek içe aktarma yanıtıdır.
+type ImportResult struct {
+	Providers     int      `json:"providers"` // geri yazılan sağlayıcı anahtarı
+	People        int      `json:"people"`
+	PeopleSkipped int      `json:"people_skipped"`
+	Mode          string   `json:"mode"`
+	Warnings      []string `json:"warnings,omitempty"`
+}
+
+// BackupPayload, dosyadan okunan yedeği tanır ve UTF-8 BOM'unu atar.
+func BackupPayload(data []byte) ([]byte, bool) {
+	data = bytes.TrimPrefix(data, []byte("\ufeff"))
+	var head struct {
+		Format string         `json:"format"`
+		Config *config.Config `json:"config"`
+	}
+	ok := json.Unmarshal(data, &head) == nil && head.Format == "tekno-llm-router-backup" && head.Config != nil
+	return data, ok
+}
+
+// ImportBackup, dışa aktarılmış yedeği yükler; mode "merge" ya da "replace".
+func (c *Client) ImportBackup(ctx context.Context, data []byte, mode string) (ImportResult, error) {
+	var out ImportResult
+	err := c.Do(ctx, "POST", apiPrefix+"/config/import", map[string]any{"mode": mode, "payload": json.RawMessage(data)}, &out)
+	return out, err
 }
 
 // --- olay akışı (SSE) ----------------------------------------------------------------

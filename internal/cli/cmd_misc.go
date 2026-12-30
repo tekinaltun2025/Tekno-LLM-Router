@@ -285,7 +285,47 @@ func (r *run) cmdSharing(ctx context.Context) error {
 	return usagef("%s", r.T("err_unknown_sub", "sharing", sub))
 }
 
+func (r *run) backupImport(ctx context.Context) error {
+	if len(r.pos) != 2 {
+		return usagef("%s", r.T("usage_backup"))
+	}
+	data, err := os.ReadFile(r.pos[1])
+	if err != nil {
+		return &cmdError{msg: err.Error()}
+	}
+	data, ok := BackupPayload(data)
+	if !ok {
+		return &cmdError{msg: r.T("err_backup_invalid", r.pos[1])}
+	}
+	mode := "merge"
+	if r.fl["replace"] == "true" {
+		mode = "replace"
+		if err := r.confirm(r.T("confirm_backup_replace")); err != nil {
+			return err
+		}
+	}
+	c, err := r.client(ctx)
+	if err != nil {
+		return err
+	}
+	res, err := c.ImportBackup(ctx, data, mode)
+	if err != nil {
+		return err
+	}
+	if r.o.json {
+		return r.printJSON(res)
+	}
+	for _, w := range res.Warnings {
+		r.warnf("%s\n", w)
+	}
+	r.println(r.T("backup_imported", res.Providers, res.People, res.PeopleSkipped))
+	return nil
+}
+
 func (r *run) cmdBackup(ctx context.Context) error {
+	if len(r.pos) > 0 && r.pos[0] == "import" {
+		return r.backupImport(ctx)
+	}
 	if len(r.pos) == 0 || r.pos[0] != "export" {
 		return usagef("%s", r.T("usage_backup"))
 	}

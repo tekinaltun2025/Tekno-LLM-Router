@@ -278,7 +278,7 @@ build_rpm() { # <paket> <arch: amd64|arm64>
 
   # _rpmformat 4: rpm 6 varsayılan olarak v6 biçimi üretir; eski rpm (Fedora/RHEL) okuyamaz.
   "$RPMBUILD" -bb --target "$rarch" \
-    --define "_topdir $top" --define "srcroot $root" --define "_rpmformat 4" \
+    --define "_topdir $top" --define "srcroot $root" --define "_rpmformat 4" --define "_buildhost localhost" \
     "$top/SPECS/$pkg.spec" > "$TMP/rpmbuild-$ed-$arch.log" 2>&1 \
     || { cat "$TMP/rpmbuild-$ed-$arch.log" >&2; echo "HATA: rpmbuild başarısız ($ed $rarch)." >&2; exit 1; }
   # rpmbuild uyarıları görünür kalsın.

@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -739,6 +740,58 @@ func TestSettingsBackup(t *testing.T) {
 	hh.press("enter", "y")
 	if api.count("ExportBackup") != 1 {
 		t.Fatal("overwrite after confirm")
+	}
+}
+
+func TestSettingsBackupImport(t *testing.T) {
+	api := richAPI()
+	hh := newHarness(t, api, 120, 35)
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/yedek.json", []byte("\ufeff"+`{"format":"tekno-llm-router-backup","config":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/baska.json", []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hh.goTab(tabSettings)
+	hh.press("down", "down", "down", "down", "down", "enter")
+	hh.typeText(dir + "/yok.json")
+	hh.press("enter")
+	if api.count("ImportBackup") != 0 {
+		t.Fatal("missing file must not be sent")
+	}
+	hh.press("esc", "enter")
+	hh.typeText(dir + "/baska.json")
+	hh.press("enter")
+	if api.count("ImportBackup") != 0 {
+		t.Fatal("foreign file must not be sent")
+	}
+	hh.mustContain("geçerli bir yedek dosyası değil")
+	hh.press("esc", "enter")
+	hh.typeText(dir + "/yedek.json")
+	hh.press("enter")
+	if api.count("ImportBackup") != 1 || api.importMode != "merge" {
+		t.Fatalf("import: %v %q", api.calls, api.importMode)
+	}
+	hh.mustContain("İçe aktarıldı")
+	// tamamen geri yükle: onaysız gönderilmez
+	hh.press("down", "enter")
+	hh.typeText(dir + "/baska.json")
+	hh.press("enter")
+	hh.mustContain("geçerli bir yedek dosyası değil")
+	hh.press("y") // onay penceresi açılmamalı: harf yalnız yol alanına yazılır
+	if api.count("ImportBackup") != 1 {
+		t.Fatal("invalid file must not reach the confirm step")
+	}
+	hh.press("esc", "enter")
+	hh.typeText(dir + "/yedek.json")
+	hh.press("enter")
+	if api.count("ImportBackup") != 1 {
+		t.Fatal("replace must ask first")
+	}
+	hh.press("y")
+	if api.count("ImportBackup") != 2 || api.importMode != "replace" {
+		t.Fatalf("replace: %v %q", api.calls, api.importMode)
 	}
 }
 

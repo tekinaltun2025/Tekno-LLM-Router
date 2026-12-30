@@ -223,7 +223,10 @@ var dictTR = map[string]string{
 	"sharing_is_off":            "Paylaşım kapalı.",
 	"sharing_is":                "Paylaşım: %s (%s), etkin anahtar: %d",
 	"sharing_now_off":           "Paylaşım kapatıldı.",
-	"usage_backup":              "kullanım: llm-router backup export [dosya]",
+	"usage_backup":              "kullanım: llm-router backup export [dosya] | backup import <dosya> [--replace]",
+	"backup_imported":           "İçe aktarıldı: %d sağlayıcı anahtarı, %d kişi (%d kişi zaten vardı)",
+	"err_backup_invalid":        "%s geçerli bir yedek dosyası değil",
+	"confirm_backup_replace":    "Mevcut yapılandırma dosyadakiyle tamamen DEĞİŞTİRİLECEK; dosyada olmayan sağlayıcılar ve anahtarları silinir. Devam edilsin mi?",
 	"backup_warning":            "DİKKAT: yedek dosyası sağlayıcı ve API anahtarlarını DÜZ METİN içerir; güvenli saklayın.",
 	"backup_written":            "Yedek yazıldı: %s (%d bayt)",
 	"password_changed":          "Yönetim parolası değiştirildi.",
@@ -252,6 +255,7 @@ Komutlar:
   settings               ayarlar (get set)
   sharing                paylaşım durumu; sharing off
   backup export [dosya]  tam yedek (anahtarlar düz metin!)
+  backup import <dosya>  yedeği yükle (--replace: tamamen değiştir)
   password               yönetim parolasını belirle / değiştir
   login | logout         oturum aç / kapat
   api <YÖNTEM> <yol>     ham yönetim API çağrısı
@@ -277,7 +281,7 @@ Genel bayraklar (komuttan önce ya da sonra):
 	"help_requests":  "llm-router requests [--limit N] [--errors]\nllm-router requests show <kimlik>",
 	"help_settings":  "llm-router settings [get]\nllm-router settings set language tr|en | default-tier <kalite> | ui-mode basic|advanced",
 	"help_sharing":   "llm-router sharing [status]\nllm-router sharing off",
-	"help_backup":    "llm-router backup export [dosya|-]\n  Sağlayıcı ve API anahtarlarını düz metin içerir.",
+	"help_backup":    "llm-router backup export [dosya|-]\n  Sağlayıcı ve API anahtarlarını düz metin içerir.\nllm-router backup import <dosya> [--replace] [--yes]\n  Varsayılan: eşleşen sağlayıcı, model, yönlendirme ve anahtarların üzerine yazar, yenileri ve yeni kişileri ekler.\n  Bütçe, kota kayıtları, özellik bayrakları ve genel ayarlar alınmaz.\n  --replace: her ayarı dosyadaki hâle getirir (yeni kurulum için).",
 	"help_password":  "llm-router password\n  Yönetim parolasını belirler (ilk kurulum) ya da değiştirir (terminal gerekir).",
 	"help_login":     "llm-router login\n  Yeni oturum açar (jeton dosyası, LLM_ROUTER_ADMIN_PASSWORD ya da parola istemi).",
 	"help_logout":    "llm-router logout\n  Sunucudaki ve yerel önbellekteki oturumu kapatır.",
@@ -457,7 +461,10 @@ var dictEN = map[string]string{
 	"sharing_is_off":            "Sharing is off.",
 	"sharing_is":                "Sharing: %s (%s), active keys: %d",
 	"sharing_now_off":           "Sharing switched off.",
-	"usage_backup":              "usage: llm-router backup export [file]",
+	"usage_backup":              "usage: llm-router backup export [file] | backup import <file> [--replace]",
+	"backup_imported":           "Imported: %d provider key(s), %d person(s) (%d already present)",
+	"err_backup_invalid":        "%s is not a valid backup file",
+	"confirm_backup_replace":    "The current configuration will be REPLACED by the file; providers not in the file and their keys are deleted. Continue?",
 	"backup_warning":            "WARNING: the backup file holds provider and API keys in PLAIN TEXT; store it safely.",
 	"backup_written":            "Backup written: %s (%d bytes)",
 	"password_changed":          "Admin password changed.",
@@ -506,6 +513,7 @@ Commands:
   settings               settings (get set)
   sharing                sharing status; sharing off
   backup export [file]   full backup (keys in plain text!)
+  backup import <file>   load a backup (--replace: replace everything)
   password               set / change the admin password
   login | logout         open / close a session
   api <METHOD> <path>    raw admin API call
@@ -531,7 +539,7 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 server not reachable, 4 login failed`,
 	"help_requests":  "llm-router requests [--limit N] [--errors]\nllm-router requests show <id>",
 	"help_settings":  "llm-router settings [get]\nllm-router settings set language tr|en | default-tier <quality> | ui-mode basic|advanced",
 	"help_sharing":   "llm-router sharing [status]\nllm-router sharing off",
-	"help_backup":    "llm-router backup export [file|-]\n  Contains provider and API keys in plain text.",
+	"help_backup":    "llm-router backup export [file|-]\n  Contains provider and API keys in plain text.\nllm-router backup import <file> [--replace] [--yes]\n  Default: overwrites matching providers, models, routes and keys, adds new ones and new people.\n  Budget, quota records, feature flags and general settings are not imported.\n  --replace: make every setting match the file (use on a new install).",
 	"help_password":  "llm-router password\n  Sets the admin password (first run) or changes it (needs a terminal).",
 	"help_login":     "llm-router login\n  Opens a fresh session (token file, LLM_ROUTER_ADMIN_PASSWORD or a password prompt).",
 	"help_logout":    "llm-router logout\n  Closes the session on the server and in the local cache.",

@@ -877,6 +877,60 @@ func TestCLIBackupExport(t *testing.T) {
 	}
 }
 
+func TestCLIBackupImport(t *testing.T) {
+	f := newCLIFix(t, true)
+	path := filepath.Join(t.TempDir(), "yedek.json")
+	f.ok("backup", "export", path)
+	var m map[string]any
+	b, _ := os.ReadFile(path)
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	cfg := m["config"].(map[string]any)
+	prov := cfg["providers"].([]any)[0].(map[string]any)
+	prov["name"] = "Ithal Edilen"
+	cfg["routing"].(map[string]any)["idle_minutes"] = 33
+	m["provider_keys"] = map[string]any{prov["id"].(string): "sk-test-uydurma-anahtar"}
+	b, _ = json.Marshal(m)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := f.h.app.Config().Routing.IdleMinutes
+
+	// merge (varsayılan): dosyadaki sağlayıcı gelir, genel ayarlar korunur
+	out := f.ok("backup", "import", path)
+	contains(t, out, "Imported")
+	contains(t, out, "1 provider key")
+	got := f.h.app.Config()
+	if got.Providers[0].Name != "Ithal Edilen" || got.Routing.IdleMinutes != before {
+		t.Fatalf("merge: name=%q idle=%d", got.Providers[0].Name, got.Routing.IdleMinutes)
+	}
+	// replace: onaysız terminal dışında çalışmaz
+	f.expectCode(2, "backup", "import", path, "--replace")
+	if f.h.app.Config().Routing.IdleMinutes != before {
+		t.Fatal("replace without confirmation must change nothing")
+	}
+	f.ok("backup", "import", path, "--replace", "--yes")
+	if n := f.h.app.Config().Routing.IdleMinutes; n != 33 {
+		t.Fatalf("replace: idle=%d", n)
+	}
+	// kullanım ve bozuk dosya
+	f.expectCode(2, "backup", "import")
+	f.expectCode(1, "backup", "import", path+".yok")
+	bad := filepath.Join(t.TempDir(), "bozuk.json")
+	_ = os.WriteFile(bad, []byte("{bozuk"), 0o600)
+	f.expectCode(1, "backup", "import", bad)
+	// yedek olmayan JSON: ham Go hatası değil, çevrilmiş ileti
+	for _, body := range []string{`{}`, `null`, `[]`, `{"name":"pkg","version":"1.0.0"}`, `{"format":"tekno-llm-router-backup"}`, `{"format":"tekno-llm-router-backup","config":{"providers":"x"}}`} {
+		_ = os.WriteFile(bad, []byte(body), 0o600)
+		_, errb := f.expectCode(1, "backup", "import", bad)
+		contains(t, errb, "is not a valid backup file")
+	}
+	// UTF-8 BOM'lu dosya kabul edilir
+	_ = os.WriteFile(bad, append([]byte("\ufeff"), b...), 0o600)
+	f.ok("backup", "import", bad)
+}
+
 func TestCLIPasswordLoginLogoutAndAPI(t *testing.T) {
 	f := newCLIFix(t, true)
 	f.expectCode(2, "password") // terminal yok

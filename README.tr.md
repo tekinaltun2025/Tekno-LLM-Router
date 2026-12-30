@@ -478,6 +478,7 @@ llm-router requests --errors           # ayrıca: requests show <kimlik>
 llm-router settings set language tr    # ayrıca: get; default-tier, ui-mode
 llm-router sharing off                 # ayrıca: status
 llm-router backup export yedek.json    # dosya izni 0600; anahtarlar düz metin içerir
+llm-router backup import yedek.json    # birleştirir; hepsinin yerine yazmak için --replace
 llm-router tui                         # tam ekran metin arayüzü
 llm-router help [komut]
 ```
@@ -497,7 +498,7 @@ Basit panodaki canlı verinin aynısını gösteren tam ekran bir arayüzdür; t
 | 3 Sağlayıcılar | aç / kapat (`Space`), anahtar gir (`k`, gizli giriş), anahtarı sil (`K`), bağlantı sına (`t`), model keşfi (`f`), model başına anahtarlar (`Space`), model ekle (`a`), gizle (`-`), modeli ücretsiz say (`z`) ve gizlenenler listesi (`H`: `u`/`Enter` geri getir, `x` kalıcı sil), ücretli abonelik etiketi (`p`), ücret türü (`b`), oturum başlığı (`o`), beklemeyi kaldır (`c` seçili, `C` tümü) |
 | 4 Yönlendirme | varsayılan kalite (`t`), özel yönlendirmeler (`n e d o`; `o` kipi değiştirir, Dengeli dahil), adıyla çağrılan model için yedek (`f`), küçük işler yönlendirmesi (`b`), sıralı modeller (`Shift+↑/↓`, `a` ekle, `d` çıkar, `x` seçili modeli her yerden gizler). Düzenlemeler taslakta kalır: `s` kaydeder, `u` atar; sekmeden ya da uygulamadan çıkarken önce sorulur |
 | 5 İstekler | canlı tablo, yalnız hatalar (`e`), süzgeç (`/`), denemeler ve sağlayıcının kendi hata metniyle ayrıntı |
-| 6 Ayarlar | dil, varsayılan kalite, paylaşımı kapatma, yönetim parolasını değiştirme, yedek dışa aktarma, sürüm / yollar / bu oturumun nasıl açıldığı |
+| 6 Ayarlar | dil, varsayılan kalite, paylaşımı kapatma, yönetim parolasını değiştirme, yedek dışa/içe aktarma, sürüm / yollar / bu oturumun nasıl açıldığı |
 
 Her yerde geçerli tuşlar: `1`–`6` / `Tab` sekme değiştirir, ok tuşları ya da `j k` gezer, `Enter` açar, `Esc` geri döner, `r` yeniler, `?` görünen sekmenin tuşlarını listeler, `q` ya da `Ctrl+C` çıkar. Fare de çalışır (sekmeye ya da satıra tıklayın, tekerlek kaydırır). Renkler ölçülüdür ve terminalinizin paletine uyar; `NO_COLOR` dikkate alınır. Limitler ve bütçeler, davet ve eşleştirmeler, ücretsiz sağlayıcı taraması, deneme alanı, model kontrolü ve gelişmiş kural tablosu tarayıcıda kalır.
 
@@ -550,14 +551,23 @@ Router, OpenRouter, Command Code, Z.ai, TokenRouter, Kilo, Claude (router makine
 
 ## Yedekleme: dışa ve içe aktarma
 
-Yönetim → **Ayarlar → Yedekleme**.
+Yönetim → **Ayarlar → Yedekleme**, terminal arayüzü (**Ayarlar → Yedeği dışa /
+içe aktar**) ya da `llm-router backup export|import`.
+
+Uygulama hiçbir kişisel ayarla gelmez. Kendi sağlayıcı, yönlendirme ve
+anahtarlarınızı kaynak klasörünün dışındaki bir yedek dosyasında saklayın ve
+kurulumdan sonra içe aktarın.
 
 - **Dışa aktar**: tek JSON dosyasında sağlayıcılar, modeller, yönlendirmeler,
-  limitler, özellik bayrakları, sağlayıcı sırları (şifreli) ve kişi anahtarları
-  (yalnız SHA-256 özeti — düz anahtar dosyada yok).
+  limitler, özellik bayrakları, sağlayıcı API anahtarları (**düz metin — dosyayı
+  gizli tutun, depoya koymayın**) ve kişi anahtarları (yalnız SHA-256 özeti).
 - **İçe aktar**: iki mod
-  - **Birleştir (mevcutları koru)** — dosyadakiler eklenir/güncellenir, gerisi kalır.
-  - **Tamamen değiştir** — yapılandırma dosyadaki hâle gelir (onay ister).
+  - **Birleştir (mevcutları koru)** — eşleşen sağlayıcı (limitleriyle), anahtar,
+    model ve yönlendirmelerin üzerine yazılır, yenileri eklenir, gerisi kalır. Yeni
+    kişiler limitleriyle eklenir; var olan kişilere dokunulmaz. Bütçe, kota
+    kayıtları, özellik bayrakları ve genel ayarlar **alınmaz**.
+  - **Tamamen değiştir** — yapılandırma dosyadaki hâle gelir (onay ister). Yeni
+    kurulumda bunu kullanın.
 
 Geçersiz dosya, hiçbir şey değişmeden reddedilir.
 

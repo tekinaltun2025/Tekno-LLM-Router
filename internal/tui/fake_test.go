@@ -18,9 +18,10 @@ import (
 
 // fakeAPI, API'nin bellek içi sahtesidir; çağrıları "Yöntem:argümanlar" olarak kaydeder.
 type fakeAPI struct {
-	mu    sync.Mutex
-	calls []string
-	errs  map[string]error // yöntem adı -> döndürülecek hata
+	importMode string
+	mu         sync.Mutex
+	calls      []string
+	errs       map[string]error // yöntem adı -> döndürülecek hata
 
 	ov      cli.Overview
 	people  []cli.Person
@@ -461,4 +462,9 @@ func fileStat(t *testing.T, path string) os.FileMode {
 		t.Fatal(err)
 	}
 	return st.Mode().Perm()
+}
+
+func (f *fakeAPI) ImportBackup(ctx context.Context, data []byte, mode string) (cli.ImportResult, error) {
+	f.importMode = mode
+	return cli.ImportResult{Providers: 2, People: 1, Mode: mode}, f.rec("ImportBackup")
 }
