@@ -11,6 +11,9 @@ import (
 	"github.com/tekinaltun/llm-router/internal/edition"
 )
 
+// healthListMax, status çıktısındaki sağlık listesinin satır sınırıdır (web Genel bakış ile aynı).
+const healthListMax = 10
+
 // totalsLine, bir dönemin toplamlarını tek satırda özetler.
 func (r *run) totalsLine(t Totals) string {
 	parts := []string{
@@ -96,14 +99,23 @@ func (r *run) cmdStatus(ctx context.Context) error {
 	r.printf("%s %s\n", chart.Pad(r.T("lbl_today"), 8, chart.Left), r.totalsLine(o.Today))
 	r.printf("%s %s\n", chart.Pad(r.T("lbl_month"), 8, chart.Left), r.totalsLine(o.Month))
 
-	var rows [][]string
+	var problems []HealthRow
 	for _, h := range o.Health {
-		paused := h.DisabledUntil.After(now)
-		if h.Failures == 0 && !paused {
-			continue
+		if h.Failures > 0 || h.DisabledUntil.After(now) {
+			problems = append(problems, h)
 		}
+	}
+	// yeniden eskiye; updated_at göndermeyen eski sunucuda sıra değişmez
+	sort.SliceStable(problems, func(i, j int) bool { return problems[i].UpdatedAt.After(problems[j].UpdatedAt) })
+	title := r.T("health_problems")
+	if n := len(problems); n > healthListMax {
+		problems = problems[:healthListMax]
+		title += fmt.Sprintf(" (%d/%d)", healthListMax, n)
+	}
+	var rows [][]string
+	for _, h := range problems {
 		until := "-"
-		if paused {
+		if h.DisabledUntil.After(now) {
 			until = chart.Uptime(h.DisabledUntil.Sub(now))
 		}
 		rows = append(rows, []string{h.ModelID, fmt.Sprint(h.Failures), until, h.LastError})
@@ -113,7 +125,7 @@ func (r *run) cmdStatus(ctx context.Context) error {
 		r.println(r.style.Green(r.T("health_ok")))
 		return nil
 	}
-	r.println(r.style.Bold(r.T("health_problems")))
+	r.println(r.style.Bold(title))
 	r.table([]string{r.T("col_model"), r.T("col_failures"), r.T("col_paused_for"), r.T("col_last_error")}, rows,
 		chart.Left, chart.Right, chart.Right, chart.Left)
 	return nil

@@ -1,5 +1,13 @@
 # Değişiklik Günlüğü
 
+## 4.6.2 — 2026-12-30
+
+Genel bakıştaki sağlık listesi kısaltıldı.
+
+- Web Genel bakış ekranındaki sağlık kartı ve `llm-router status` artık yalnız sorunlu kayıtların (hata vermiş ya da beklemedeki modeller) en yeni 10'unu, yeniden eskiye gösterir. Daha fazlası varsa başlıkta "(10/N)" yazar.
+- Ayarlar ekranındaki sağlık kartı, `status --json` ve `status parked` tam listeyi göstermeye devam eder.
+- Sağlık API'si her kayıtta `updated_at` alanını da döndürür. `config.json` ya da veritabanı değişikliği yok.
+
 ## 4.6.1 — 2026-12-25
 
 Alibaba Token Plan konsol giriş komutu düzeltildi.

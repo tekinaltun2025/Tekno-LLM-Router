@@ -65,6 +65,7 @@ type HealthRow struct {
 	Failures      int       `json:"consecutive_failures"`
 	DisabledUntil time.Time `json:"disabled_until"`
 	LastError     string    `json:"last_error"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 // SharingInfo, genel bakıştaki paylaşım özetidir.

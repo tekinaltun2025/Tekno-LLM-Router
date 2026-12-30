@@ -1365,6 +1365,7 @@ type HealthRow struct {
 	Failures      int       `json:"consecutive_failures"`
 	DisabledUntil time.Time `json:"disabled_until,omitempty"`
 	LastError     string    `json:"last_error"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 func (s *Store) SetHealth(modelID string, failures int, until time.Time, lastErr string) {
@@ -1394,7 +1395,7 @@ func (s *Store) ClearHealth(modelID string) error {
 }
 
 func (s *Store) ListHealth() ([]HealthRow, error) {
-	rows, err := s.db.Query(`SELECT model_id,consecutive_failures,disabled_until,last_error FROM provider_health ORDER BY model_id`)
+	rows, err := s.db.Query(`SELECT model_id,consecutive_failures,disabled_until,last_error,updated_at FROM provider_health ORDER BY model_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -1402,10 +1403,11 @@ func (s *Store) ListHealth() ([]HealthRow, error) {
 	var out []HealthRow
 	for rows.Next() {
 		var h HealthRow
-		var until int64
-		if err := rows.Scan(&h.ModelID, &h.Failures, &until, &h.LastError); err != nil {
+		var until, updated int64
+		if err := rows.Scan(&h.ModelID, &h.Failures, &until, &h.LastError, &updated); err != nil {
 			return nil, err
 		}
+		h.UpdatedAt = time.UnixMilli(updated)
 		if until > 0 {
 			h.DisabledUntil = time.UnixMilli(until)
 		}

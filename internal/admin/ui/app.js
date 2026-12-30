@@ -99,17 +99,21 @@ function parkReason(x) {
   return m ? t("park_" + m[1]) : x.last_error || "";
 }
 // Sağlık kartı (Genel bakış ve Ayarlar). Temizleme sonrası yalnız bu kart yenilenir; sayfadaki diğer girişler korunur.
-function healthCard(data, formatFails) {
+// limit verilirse (Genel bakış) yalnız en yeni sorunlu kayıtlar listelenir; verilmezse (Ayarlar) hepsi.
+function healthCard(data, formatFails, limit) {
   const rows = data.health || [];
+  const problems = limit ? rows.filter((x) => x.consecutive_failures > 0 || isParked(x))
+    .sort((a, b) => (Date.parse(b.updated_at) || 0) - (Date.parse(a.updated_at) || 0)) : rows;
+  const shown = limit ? problems.slice(0, limit) : rows;
   const clearPark = async (model) => {
     try {
       await api("/admin/api/health" + (model ? "?model=" + encodeURIComponent(model) : ""), "DELETE");
       toast(t("ok"), "ok");
       const fresh = await api("/admin/api/health");
-      card.replaceWith(healthCard(Object.assign({}, data, { health: fresh.health }), formatFails)); // kartın ilk biçimi korunur
+      card.replaceWith(healthCard(Object.assign({}, data, { health: fresh.health }), formatFails, limit)); // kartın ilk biçimi korunur
     } catch (e) { toast(e.message, "bad"); }
   };
-  const cells = rows.map((x) => {
+  const cells = shown.map((x) => {
     const parked = isParked(x);
     return [x.model_id, formatFails ? formatFails(x.consecutive_failures) : x.consecutive_failures,
       parked ? h("div", {}, tag(t("parked"), "warn"), " " + parkedUntil(x.disabled_until)) : x.disabled_until ? when(x.disabled_until) : "—",
@@ -117,7 +121,8 @@ function healthCard(data, formatFails) {
       parked ? h("button", { class: "ghost small", text: t("park_clear"), onclick: () => clearPark(x.model_id) }) : ""];
   });
   const stale = data.stale_prices || [];
-  const card = h("div", { class: "card" }, h("h3", { text: t("health") }),
+  const card = h("div", { class: "card" },
+    h("h3", { text: t("health") + (shown.length < problems.length ? " (" + shown.length + "/" + problems.length + ")" : "") }),
     rows.some(isParked) ? h("div", { class: "row end" }, h("button", { class: "ghost small", text: t("park_clear_all"),
       onclick: () => { if (confirm(t("park_clear_all_confirm"))) clearPark(""); } })) : null,
     simpleTable([t("model"), "Fail", t("disabled_until"), t("last_error"), ""], cells),
@@ -501,7 +506,7 @@ async function renderOverview() {
       h("div", { class: "card" }, h("h3", { text: t("model") }), modelTable),
       h("div", { class: "card" }, h("h3", { text: t("task") }), taskTable)),
     h("div", { class: "grid two", style: "margin-top:14px" },
-      healthCard({ health: ov.health }, num0),
+      healthCard({ health: ov.health }, num0, 10),
       h("div", { class: "card" }, h("h3", { text: t("remaining_limits") }),
         h("p", { class: "hint", text: t("claude_note") }),
         simpleTable([t("provider"), t("remaining_requests"), t("remaining_tokens"), t("requests_day"), t("tokens_day"), t("reset")], limitRows),
