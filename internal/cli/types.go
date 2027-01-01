@@ -238,6 +238,9 @@ func (p ProviderView) IsSubscription() bool { return p.Subscription() || p.Kind(
 // Billing, sağlayıcının ücret türüdür: "" (otomatik), "free", "subscription" ya da "credit".
 func (p ProviderView) Billing() string { return Str(p.Provider["billing"]) }
 
+// NoAutoAdd, denetimin ve sınamanın bu sağlayıcıya yeni model eklemediğini söyler.
+func (p ProviderView) NoAutoAdd() bool { return Bool(p.Provider["no_auto_add"]) }
+
 // SessionHeader, konuşma kimliğinin yazılacağı istek başlığıdır (boş = yok).
 func (p ProviderView) SessionHeader() string { return Str(p.Provider["session_header"]) }
 
@@ -316,6 +319,8 @@ type Route struct {
 	Models []string `json:"models"`
 	Mode   string   `json:"mode"`
 	Prompt string   `json:"prompt"`
+	// FreeOnly: yalnız ücretsiz ve yerel modeller kullanılır.
+	FreeOnly bool `json:"free_only"`
 }
 
 // RoutingInfo, GET /admin/api/routing yanıtıdır. Routing ham haritadır (tamamı

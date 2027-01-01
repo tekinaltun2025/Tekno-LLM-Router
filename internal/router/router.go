@@ -71,7 +71,9 @@ func (e *Engine) Decide(in Input) (*core.Decision, error) {
 	// Örn. model: "code" → code listesindeki modeller sırayla denenir.
 	if p.Model != "" {
 		if r, ok := cfg.CustomRoute(p.Model); ok {
-			if bg, ok := cfg.CustomRoute(cfg.Routing.BackgroundRoute); ok && bg.Name != r.Name && isSmallBackground(p) &&
+			bg, ok := cfg.CustomRoute(cfg.Routing.BackgroundRoute)
+			bg.FreeOnly = bg.FreeOnly || r.FreeOnly // arka plan listesi ücretliye kaçamaz
+			if ok && bg.Name != r.Name && isSmallBackground(p) &&
 				// Arka plan listesinin kotası bittiyse, istenen listede kotalı aday varken oraya sapılmaz.
 				(e.Quota == nil || e.hasQuota(cfg, in, p, bg, now) || !e.hasQuota(cfg, in, p, r, now)) {
 				if d, err := e.decideCustomRoute(cfg, in, p, bg, now); err == nil {
@@ -388,7 +390,7 @@ func (e *Engine) decideCustomRoute(cfg *config.Config, in Input, p *core.ChatReq
 func (e *Engine) orderRoute(cfg *config.Config, in Input, p *core.ChatRequest, route config.CustomRoute, now time.Time) ([]filtered, []string, bool) {
 	// Kullanıcı modeli bilinçli seçtiği için kalite eşiği uygulanmaz;
 	// yalnız sert filtreler (izin, yetenek, sağlık, bağlam) uygulanır.
-	cands, rejected := e.routeCandidates(cfg, in, p, route.Models, now)
+	cands, rejected := e.routeCandidates(cfg, in, p, route, now)
 	outputTokens := expectedOutput(p, cfg.Routing.OutputReserveTokens)
 	for i := range cands {
 		cands[i].cost = estimateCost(cands[i].model, p.EstTokens, outputTokens, now)
@@ -517,6 +519,17 @@ func (e *Engine) assumedFree(m core.Model, p config.Provider) bool {
 	return !known
 }
 
+// surelyFree, adayın para harcamayacağını söyler: yerel, ya da fiyatı bilinmediği için
+// değil, gerçekten ücretsiz sınıfta.
+func (e *Engine) surelyFree(f filtered) bool {
+	if f.class == ClassLocal { // yerel/LAN adresi ücretli işaretlenmiş olabilir (ör. paralı bir geçit)
+		p := f.prov
+		paid := p.Billing == "credit" || p.Billing == "subscription" || p.Billing == "" && p.Subscription
+		return f.model.Free || !paid
+	}
+	return f.class == ClassFree && (e.Quota == nil || !e.assumedFree(f.model, f.prov))
+}
+
 // empty, adayın kotasının bittiğini söyler.
 func (f filtered) empty() bool { return f.state == quota.Empty }
 
@@ -566,7 +579,7 @@ func keepLast(d *core.Decision, m core.Model, prov config.Provider, inbound stri
 
 // hasQuota, yönlendirmede kotası bitmemiş uygun aday olup olmadığını söyler.
 func (e *Engine) hasQuota(cfg *config.Config, in Input, p *core.ChatRequest, route config.CustomRoute, now time.Time) bool {
-	c, _ := e.routeCandidates(cfg, in, p, route.Models, now)
+	c, _ := e.routeCandidates(cfg, in, p, route, now)
 	return len(c) > 0 && !c[0].empty()
 }
 
@@ -778,10 +791,10 @@ func (e *Engine) filterCandidates(cfg *config.Config, in Input, p *core.ChatRequ
 
 // routeCandidates, özel yönlendirme listesine sert filtreleri uygular.
 // Kalite eşiği YOK; sıra korunur; listede olmayan model eklenmez.
-func (e *Engine) routeCandidates(cfg *config.Config, in Input, p *core.ChatRequest, ids []string, now time.Time) ([]filtered, []string) {
+func (e *Engine) routeCandidates(cfg *config.Config, in Input, p *core.ChatRequest, route config.CustomRoute, now time.Time) ([]filtered, []string) {
 	var out []filtered
 	var rejected []string
-	for _, id := range ids {
+	for _, id := range route.Models {
 		m, ok := cfg.Model(id)
 		if !ok {
 			rejected = append(rejected, id+": katalogda yok")
@@ -833,7 +846,12 @@ func (e *Engine) routeCandidates(cfg *config.Config, in Input, p *core.ChatReque
 			rejected = append(rejected, m.ID+": sağlıksız (bekleme)")
 			continue
 		}
-		out = append(out, e.annotate(m, prov))
+		f := e.annotate(m, prov)
+		if route.FreeOnly && !e.surelyFree(f) {
+			rejected = append(rejected, m.ID+": ücretli (yalnız ücretsiz)")
+			continue
+		}
+		out = append(out, f)
 	}
 	return emptyLast(out), rejected
 }

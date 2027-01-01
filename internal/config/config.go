@@ -47,6 +47,7 @@ type Provider struct {
 	SourceURL         string            `json:"source_url,omitempty"`
 	Notes             string            `json:"notes,omitempty"`
 	FreeTier          bool              `json:"free_tier,omitempty"`
+	NoAutoAdd         bool              `json:"no_auto_add,omitempty"` // denetim ve sınama yeni model eklemez; elle keşif ekler
 	FreeRPM           int               `json:"free_rpm,omitempty"`
 	FreeRPD           int               `json:"free_rpd,omitempty"`
 	TrainsOnData      bool              `json:"trains_on_data,omitempty"`
@@ -80,7 +81,8 @@ type CustomRoute struct {
 	Models []string `json:"models"`
 	// fallback = sırayla dene (hata olursa sonraki), round_robin = her istekte sıradaki, random = rastgele,
 	// balanced = önce ücretsiz, sonra abonelik, sonra yerel, en son kredi (ücretli); ayrıntı router.balance
-	Mode string `json:"mode,omitempty"`
+	Mode     string `json:"mode,omitempty"`
+	FreeOnly bool   `json:"free_only,omitempty"` // yalnız ücretsiz ve yerel modeller; ücretli olabilecek atlanır
 	// Prompt: bu yönlendirmeye hangi modellerin girmesi gerektiğinin serbest metin tarifi.
 	Prompt string `json:"prompt,omitempty"`
 }

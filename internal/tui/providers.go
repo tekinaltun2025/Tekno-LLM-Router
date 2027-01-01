@@ -190,6 +190,9 @@ func (m Model) provDetail(pv cli.ProviderView, w int) []string {
 	if plan := pv.Plan(m.tr); plan != "" { // ayrı satır: dar terminalde durum satırında kesilmesin
 		out = append(out, strings.ToLower(m.T("col_plan"))+": "+m.st.Warn(plan))
 	}
+	if pv.NoAutoAdd() {
+		out = append(out, m.st.Warn(m.T("no_auto_add")))
+	}
 	if h := pv.SessionHeader(); h != "" {
 		out = append(out, m.T("tui_session_header")+": "+h)
 	}
@@ -544,6 +547,18 @@ func (m Model) provKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 				m.dlg.picker.l.cur = i
 			}
 		}
+	case "N":
+		on := pv.NoAutoAdd() // açık olan tersine döner
+		return m, m.act(func(ctx context.Context) actMsg {
+			if err := api.SetProviderAutoAdd(ctx, id, on); err != nil {
+				return actMsg{err: err}
+			}
+			word := "off"
+			if on {
+				word = "on"
+			}
+			return actMsg{ok: m.T("provider_autoadd_set", name, word), reload: true}
+		})
 	case "o":
 		m.dlg = m.formDialog(m.T("tui_header_title", name), m.T("tui_header_note"), []string{m.T("tui_session_header")},
 			nil, []string{pv.SessionHeader()}, func(m Model, v []string) (Model, tea.Cmd) {

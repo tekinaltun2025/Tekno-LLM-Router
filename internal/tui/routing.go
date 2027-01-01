@@ -19,6 +19,8 @@ type rroute struct {
 	mode   string
 	prompt string
 	models []string
+	// freeOnly: yalnız ücretsiz ve yerel modeller kullanılır.
+	freeOnly bool
 }
 
 // routeUI, yönlendirme sekmesinin durumudur. Düzenlemeler yerel bir taslakta
@@ -75,7 +77,7 @@ func routesFrom(routing map[string]any) []rroute {
 			continue
 		}
 		out = append(out, rroute{raw: mp, name: cli.Str(mp["name"]), mode: normMode(cli.Str(mp["mode"])),
-			prompt: cli.Str(mp["prompt"]), models: cli.StrList(mp["models"])})
+			prompt: cli.Str(mp["prompt"]), models: cli.StrList(mp["models"]), freeOnly: cli.Bool(mp["free_only"])})
 	}
 	return out
 }
@@ -95,7 +97,7 @@ func routesEqual(a, b []rroute) bool {
 	}
 	for i := range a {
 		x, y := a[i], b[i]
-		if x.name != y.name || normMode(x.mode) != normMode(y.mode) || x.prompt != y.prompt || len(x.models) != len(y.models) {
+		if x.name != y.name || normMode(x.mode) != normMode(y.mode) || x.prompt != y.prompt || x.freeOnly != y.freeOnly || len(x.models) != len(y.models) {
 			return false
 		}
 		for j := range x.models {
@@ -274,7 +276,11 @@ func (m Model) routingBody() []string {
 	sel, hasSel := m.selectedRoute()
 	rh := m.st.AccentBold(m.T("tui_route_models"))
 	if hasSel {
-		rh = m.st.AccentBold(sel.name) + m.st.Dim(" · "+m.modeLabel(sel.mode)+" · "+m.T("tui_n_models", len(sel.models)))
+		free := ""
+		if sel.freeOnly { // dar ekranda kesilmesin diye model sayısından önce
+			free = " · " + m.T("free_only")
+		}
+		rh = m.st.AccentBold(sel.name) + m.st.Dim(" · "+m.modeLabel(sel.mode)+free+" · "+m.T("tui_n_models", len(sel.models)))
 		if m.rt.focus == 1 {
 			rh = m.st.Rev(" " + plain(rh) + " ")
 		}
@@ -389,7 +395,7 @@ func (m Model) routingHints() []string {
 	if m.rt.focus == 1 {
 		return append([]string{"⇧↑↓ " + m.T("tui_h_move"), "a " + m.T("tui_h_add"), "d " + m.T("tui_h_remove"), "x " + m.T("tui_h_hide"), "←/Esc " + m.T("tui_h_back")}, base...)
 	}
-	return append([]string{"n " + m.T("tui_h_new"), "e " + m.T("tui_h_rename"), "d " + m.T("tui_h_delete"), "o " + m.T("tui_h_mode"), "→ " + m.T("tui_h_models")}, base...)
+	return append([]string{"n " + m.T("tui_h_new"), "e " + m.T("tui_h_rename"), "d " + m.T("tui_h_delete"), "o " + m.T("tui_h_mode"), "F " + m.T("free_only"), "→ " + m.T("tui_h_models")}, base...)
 }
 
 // buildRoutingPayload, web'deki saveRoutes ile aynı yükü kurar: tüm yönlendirme nesnesi
@@ -439,6 +445,11 @@ func buildRoutingPayload(routing map[string]any, routes []rroute, renames map[st
 			ms[i] = id
 		}
 		mp["name"], mp["models"], mp["mode"], mp["prompt"] = r.name, ms, normMode(r.mode), r.prompt
+		if r.freeOnly {
+			mp["free_only"] = true
+		} else {
+			delete(mp, "free_only")
+		}
 		out = append(out, mp)
 	}
 	payload["routes"] = out
@@ -703,6 +714,13 @@ func (m Model) routingKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 		rs := copyRoutes(routes)
 		rs[m.rt.sel.cur].mode = next
+		m = m.editRoutes(rs)
+	case "F":
+		if _, ok := m.selectedRoute(); !ok {
+			return m, nil
+		}
+		rs := copyRoutes(routes)
+		rs[m.rt.sel.cur].freeOnly = !rs[m.rt.sel.cur].freeOnly
 		m = m.editRoutes(rs)
 	}
 	return m, nil

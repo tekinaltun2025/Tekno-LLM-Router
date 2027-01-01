@@ -1356,22 +1356,25 @@ function providerCard(pv, idx, showDelete, parked) {
   const serversInput = h("input", { value: (p.servers || []).join(", "), placeholder: "provider-a, provider-b" });
   const enabled = h("input", { type: "checkbox", checked: p.enabled });
   const privateBox = h("input", { type: "checkbox", checked: p.allow_private });
+  const autoAddBox = h("input", { type: "checkbox", checked: !p.no_auto_add });
   const billSel = selectEl("", [["", t("billing_auto")], ["free", t("billing_free")], ["subscription", t("billing_opt_subscription")], ["credit", t("billing_opt_credit")]],
     p.billing || (p.subscription ? "subscription" : ""));
   const sessionInput = h("input", { value: p.session_header || "" });
   const status = h("span", { class: "hint" });
   const persist = async () => {
-    p.base_url = baseInput.value.trim();
-    p.env_var = envInput.value.trim();
-    p.servers = serversInput.value.split(",").map((x) => x.trim()).filter(Boolean);
-    p.enabled = enabled.checked;
-    p.allow_private = privateBox.checked;
+    const form = {
+      base_url: baseInput.value.trim(), env_var: envInput.value.trim(),
+      servers: serversInput.value.split(",").map((x) => x.trim()).filter(Boolean),
+      enabled: enabled.checked, allow_private: privateBox.checked, no_auto_add: !autoAddBox.checked,
+      session_header: sessionInput.value.trim()
+    };
     if (p.kind !== "claudecode") {
-      p.billing = billSel.value;
-      p.subscription = billSel.value === "subscription";
+      form.billing = billSel.value;
+      form.subscription = billSel.value === "subscription";
     }
-    p.session_header = sessionInput.value.trim();
-    await api("/admin/api/providers", "PUT", { providers: state.providers.map((x) => x.provider) });
+    // Yalnız bu kartta değiştirilen alanlar yazılır.
+    const same = (a, b) => String(a || "") === String(b || "");
+    await saveProvider(p, Object.fromEntries(Object.entries(form).filter(([k, v]) => !same(v, p[k]))));
   };
   // Kutuya yazılıp "Anahtar kaydet"e basılmamış anahtar, sınamadan ÖNCE kaydedilir: yoksa
   // sınama anahtarsız gider ve anahtar isteyen sunucu (ör. ağdaki Magnitude) 401 döner.
@@ -1391,14 +1394,12 @@ function providerCard(pv, idx, showDelete, parked) {
       if (enabled.checked && p.kind === "custom") {
         await api("/admin/api/providers/" + encodeURIComponent(p.id) + "/test", "POST", { base_url: p.base_url, allow_private: p.allow_private });
       }
-      p.enabled = enabled.checked;
-      await api("/admin/api/providers", "PUT", { providers: state.providers.map((x) => x.provider) });
+      await saveProvider(p, { enabled: enabled.checked });
       keyInput.value = "";
       toast(t("ok"), "ok"); if (state.refreshCheck) state.refreshCheck();
     } catch (e) { p.enabled = was; enabled.checked = was; toast(e.message, "bad"); }
   });
   const saveBtn = h("button", { class: "small", text: t("save"), onclick: async () => {
-    const prev = { base_url: p.base_url, env_var: p.env_var, servers: p.servers, enabled: p.enabled, allow_private: p.allow_private, subscription: p.subscription, billing: p.billing, session_header: p.session_header };
     try {
       // Özel sağlayıcıda yeni adres önce sınanıp onaylanmalı; Kaydet bunu kendisi yapar.
       const nb = baseInput.value.trim();
@@ -1411,7 +1412,7 @@ function providerCard(pv, idx, showDelete, parked) {
       state.providerOpen[p.id] = true;
       toast(t("ok"), "ok"); await renderProviders();
     }
-    catch (e) { Object.assign(p, prev); toast(e.message, "bad"); }
+    catch (e) { autoAddBox.checked = !p.no_auto_add; toast(e.message, "bad"); }
   }});
   const testBtn = h("button", { class: "ghost small", text: t("test"), onclick: async () => {
     status.textContent = "…"; status.className = "hint";
@@ -1459,6 +1460,7 @@ function providerCard(pv, idx, showDelete, parked) {
     h("div", { class: "row between", style: "margin-top:8px" },
       h("div", { class: "row" },
         h("label", { class: "switch" }, privateBox, t("allow_private")),
+        h("label", { class: "switch", title: t("auto_add_hint") }, autoAddBox, t("auto_add_models")),
         p.source_url ? h("a", { href: safeURL(p.source_url), target: "_blank", rel: "noreferrer", text: t("source") }) : null,
         h("span", { class: "hint", text: (p.verified_at ? t("verified_at") + ": " + p.verified_at : "") })),
       saveBtn));
@@ -1497,6 +1499,20 @@ function selectEl(id, options, value) {
   return s;
 }
 
+// Sağlayıcı listesi bütün olarak yazılır; bu yüzden kayıttan hemen önce yeniden okunur,
+// yoksa başka yerde (CLI, terminal arayüzü) yapılan ayarlar eski değerleriyle ezilirdi.
+async function freshProviders() {
+  return ((await api("/admin/api/providers")).providers || []).map((x) => x.provider);
+}
+async function saveProvider(p, changes) {
+  const all = await freshProviders();
+  const cur = all.find((x) => x.id === p.id);
+  if (!cur) throw new Error("provider not found");
+  Object.assign(cur, changes);
+  await api("/admin/api/providers", "PUT", { providers: all });
+  Object.assign(p, changes);
+}
+
 async function addCustomProvider() {
   const name = $("#np-name").value.trim();
   const base = $("#np-base").value.trim();
@@ -1510,8 +1526,8 @@ async function addCustomProvider() {
     enabled: false, allow_private: priv, env_var: "", source_url: base, verified_at: new Date().toISOString().slice(0, 10),
     notes: "Added from the admin screen. Save, then test the connection, then enable."
   };
-  const all = state.providers.map((x) => x.provider).concat([p]);
   try {
+    const all = (await freshProviders()).concat([p]);
     await api("/admin/api/providers", "PUT", { providers: all });
     toast(t("ok"), "ok"); await renderProviders();
   } catch (e) { toast(e.message, "bad"); }
@@ -1533,7 +1549,7 @@ async function renderRouting() {
   const providers = (provData.providers || []).map((x) => x.provider);
   // Etkin her sağlayıcının model listesini oturumda bir kez otomatik çek
   // (katalogda bir kısmı olsa bile eksik kalanlar gelsin).
-  const emptyEnabled = providers.filter((p) => p.enabled && !state.autoDiscoverTried.has(p.id));
+  const emptyEnabled = providers.filter((p) => p.enabled && !p.no_auto_add && !state.autoDiscoverTried.has(p.id));
   if (emptyEnabled.length) {
     emptyEnabled.forEach((p) => state.autoDiscoverTried.add(p.id));
     let added = 0;
@@ -1546,7 +1562,7 @@ async function renderRouting() {
     }));
     if (added > 0) { await renderRouting(); return; }
   }
-  const copyRoutes = (list) => list.map((r) => ({ name: r.name, models: (r.models || []).slice(), mode: r.mode || "fallback", prompt: r.prompt || "" }));
+  const copyRoutes = (list) => list.map((r) => ({ name: r.name, models: (r.models || []).slice(), mode: r.mode || "fallback", prompt: r.prompt || "", free_only: !!r.free_only }));
   const serverRoutes = copyRoutes(rt.routes || []);
   if (state.routeDraft && JSON.stringify(copyRoutes(state.routeDraft)) === JSON.stringify(serverRoutes)) { state.routeDraft = null; state.routeRenames = {}; }
   // Kaydedilmemiş taslak varsa o gösterilir; değişiklikler Kaydet'e basılana kadar sunucuya gitmez.
@@ -1575,20 +1591,33 @@ async function renderRouting() {
     try {
       if (select !== undefined) state.selectedRoute = select;
       const draft = copyRoutes(next);
+      if (!state.routeDraft) state.routeBase = JSON.stringify(serverRoutes); // taslağın çıkış noktası
       state.routeDraft = JSON.stringify(draft) === JSON.stringify(serverRoutes) ? null : draft;
       if (!state.routeDraft) state.routeRenames = {};
       if (nextRefs) state.routeRefs = pruneRefs(nextRefs);
       await renderRouting();
     } finally { state.routeBusy = false; }
   };
+  // Bu sayfada model gizlemek, geri getirmek ya da silmek sunucudaki yönlendirmeleri de değiştirir;
+  // kayıtta bunun için "başka yerden değişti" sorulmasın. Daha önceki dış değişiklik yine sorulur.
+  const keepingRouteBase = async (action) => {
+    const read = async () => JSON.stringify(copyRoutes((await api("/admin/api/routing")).routing.routes || []));
+    const clean = !!state.routeDraft && await read() === state.routeBase;
+    const res = await action();
+    if (clean) state.routeBase = await read();
+    return res;
+  };
   const saveRoutes = async () => {
     if (!state.routeDraft && !state.routeRefs) return true;
     try {
+      // Kayıt bütün nesneyi yazar: güncel hâli okunur, başka yerde değişen yönlendirmeler sorulmadan ezilmez.
+      const cur = (await api("/admin/api/routing")).routing;
+      if (state.routeDraft && JSON.stringify(copyRoutes(cur.routes || [])) !== state.routeBase && !window.confirm(t("route_conflict"))) return false;
       // Yeniden adlandırılan yönlendirmeyi gösteren kural referanslarını da taşı.
       const ren = state.routeRenames || {};
       const fix = (n) => (Object.prototype.hasOwnProperty.call(ren, n) ? ren[n] : n);
-      const rules = (rt.rules || []).map((r) => Object.assign({}, r, { primary: fix(r.primary), fallbacks: (r.fallbacks || []).map(fix) }));
-      await api("/admin/api/routing", "PUT", Object.assign({}, rt, { rules, routes: state.routeDraft || rt.routes || [] }, refs));
+      const rules = (cur.rules || []).map((r) => Object.assign({}, r, { primary: fix(r.primary), fallbacks: (r.fallbacks || []).map(fix) }));
+      await api("/admin/api/routing", "PUT", Object.assign({}, cur, { rules, routes: state.routeDraft || cur.routes || [] }, state.routeRefs || {}));
       state.routeDraft = null; state.routeRenames = {}; state.routeRefs = null;
       toast(t("route_saved"), "ok");
       await renderRouting();
@@ -1629,7 +1658,7 @@ async function renderRouting() {
       ["fast", uniq(fast)],
       ["best", uniq(best)],
     ].filter(([, ids]) => ids.length > 0);
-    const next = routes.map((r) => ({ name: r.name, models: r.models.slice(), mode: r.mode || "fallback", prompt: r.prompt || "" }));
+    const next = routes.map((r) => ({ name: r.name, models: r.models.slice(), mode: r.mode || "fallback", prompt: r.prompt || "", free_only: !!r.free_only }));
     for (const [name, ids] of groups) {
       const at = next.findIndex((r) => r.name === name);
       if (at >= 0) next[at].models = ids;
@@ -1701,9 +1730,14 @@ async function renderRouting() {
     modeSel.onchange = async () => {
       await persistRoutes(routes.map((x) => x.name === r.name ? Object.assign({}, x, { mode: modeSel.value }) : x), r.name);
     };
+    const freeBox = h("input", { type: "checkbox", checked: !!r.free_only });
+    freeBox.onchange = async () => {
+      await persistRoutes(routes.map((x) => x.name === r.name ? Object.assign({}, x, { free_only: freeBox.checked }) : x), r.name);
+    };
     return h("div", { class: "row between routing-route" + (r.name === state.selectedRoute ? " active" : "") },
       h("button", { class: (r.name === state.selectedRoute ? "" : "ghost") + " small", text: r.name,
         onclick: () => { state.selectedRoute = r.name; renderRouting(); } }),
+      h("label", { class: "switch", title: t("free_only_hint") }, freeBox, t("free_only")),
       modeSel);
   });
   const refField = (key, label, none, hint) => {
@@ -1988,7 +2022,7 @@ async function renderRouting() {
           class: "small", text: t("unhide_model"),
           onclick: async () => {
             try {
-              const res = await api("/admin/api/models/unhide", "POST", { id: m.id });
+              const res = await keepingRouteBase(() => api("/admin/api/models/unhide", "POST", { id: m.id }));
               // Kaydedilmemiş taslak varsa model oraya da dönsün; yoksa bir sonraki Kaydet onu yeniden çıkarır.
               if (state.routeDraft) state.routeDraft = state.routeDraft.map((r) => (res.routes || []).includes(r.name) && !(r.models || []).includes(m.id) ? Object.assign({}, r, { models: (r.models || []).concat([m.id]) }) : r);
               toast(modelLabel(m) + " — " + t("model_unhidden"), "ok");
@@ -2004,7 +2038,7 @@ async function renderRouting() {
           onclick: async () => {
             if (!window.confirm(modelLabel(m) + "\n\n" + t("remove_model_confirm"))) return;
             try {
-              await api("/admin/api/models/remove", "POST", { id: m.id });
+              await keepingRouteBase(() => api("/admin/api/models/remove", "POST", { id: m.id }));
               toast(modelLabel(m) + " — " + t("model_removed"), "ok");
               await renderRouting();
             } catch (e) { toast(e.message, "bad"); }
@@ -2061,7 +2095,7 @@ async function renderRouting() {
             title: t("hide_model"),
             onclick: async () => {
               try {
-                await api("/admin/api/models/hide", "POST", { id: m.id });
+                await keepingRouteBase(() => api("/admin/api/models/hide", "POST", { id: m.id }));
                 // Kaydedilmemiş taslakta kalan kimlik bir sonraki Kaydet'i bozmasın.
                 if (state.routeDraft) state.routeDraft = state.routeDraft.map((r) => Object.assign({}, r, { models: (r.models || []).filter((id) => id !== m.id) }));
                 toast(modelLabel(m) + " — " + t("model_hidden"), "ok");
@@ -2118,13 +2152,14 @@ async function renderRouting() {
       rules.push({ task, tier, primary: el.value, effort: eff.value,
         fallbacks: fb.value.split(",").map((x) => x.trim()).filter(Boolean) });
     });
-    const next = Object.assign({}, rt, {
+    const cur = (await api("/admin/api/routing")).routing; // yönlendirmeler eski hâliyle geri yazılmasın
+    const next = Object.assign({}, cur, {
       rules, idle_minutes: Number(idleMin.value),
       max_fallbacks: Number(maxFb.value),
       sensitive_only_local: sensitiveLocal.checked,
       allow_models: allowModels.value.split(",").map((x) => x.trim()).filter(Boolean),
       deny_models: denyModels.value.split(",").map((x) => x.trim()).filter(Boolean),
-      routes: rt.routes || [] });
+      routes: cur.routes || [] });
     try { await api("/admin/api/routing", "PUT", next);
       Object.assign(rt, next); // sonraki Kaydet eski kuralları geri yazmasın
       toast(t("ok"), "ok"); } catch (e) { toast(e.message, "bad"); }

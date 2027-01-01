@@ -126,6 +126,11 @@ func (f *fakeAPI) SetProviderSessionHeader(_ context.Context, id, header string)
 	return nil
 }
 
+func (f *fakeAPI) SetProviderAutoAdd(_ context.Context, id string, on bool) error {
+	f.rec(fmt.Sprintf("SetProviderAutoAdd:%s:%t", id, on))
+	return nil
+}
+
 func (f *fakeAPI) ClearHealth(_ context.Context, model string) error {
 	f.rec("ClearHealth:" + model)
 	return nil

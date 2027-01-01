@@ -1,5 +1,13 @@
 # Değişiklik Günlüğü
 
+## 4.8.0 — 2027-01-01
+
+Ücretsiz bir model sonradan ücretli olursa para harcanmasın diye iki ayar. İkisi de varsayılan kapalı.
+
+- Yönlendirme **Yalnız ücretsiz**: açıkken yalnız yerel ve ücretsiz modeller kullanılır; hiçbiri kalmazsa ücretliye düşülmez, hata döner. CLI: `routes free-only <ad> on|off`; terminal arayüzü: `F`.
+- Sağlayıcı **Yeni modelleri kendiliğinden ekle**: kapatınca model denetimi ve otomatik keşif o sağlayıcıya model eklemez; elle keşif yine ekler. CLI: `providers auto-add <kimlik> on|off`; terminal arayüzü: `N`.
+- Web arayüzü kaydetmeden önce güncel ayarı okur: komut satırından ya da terminal arayüzünden yapılan değişiklikler eski sayfayla ezilmez; yönlendirmeler başka yerde değiştiyse önce sorar.
+
 ## 4.7.0 — 2026-12-30
 
 Yedek artık komut satırından ve terminal arayüzünden de içe alınabiliyor.

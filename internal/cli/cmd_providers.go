@@ -22,12 +22,15 @@ func (r *run) cmdProviders(ctx context.Context) error {
 		return r.providersList(ctx)
 	}
 	switch sub {
-	case "test", "enable", "disable", "set-key", "delete-key", "discover", "subscription", "billing", "session-header":
+	case "test", "enable", "disable", "set-key", "delete-key", "discover", "subscription", "billing", "session-header", "auto-add":
 	default:
 		return usagef("%s", r.T("err_unknown_sub", "providers", sub))
 	}
 	if sub == "subscription" && (len(args) != 2 || (args[1] != "on" && args[1] != "off")) {
 		return usagef("%s", r.T("usage_providers_sub"))
+	}
+	if sub == "auto-add" && (len(args) != 2 || (args[1] != "on" && args[1] != "off")) {
+		return usagef("%s", r.T("usage_providers_autoadd"))
 	}
 	var billing, header string
 	switch sub {
@@ -128,6 +131,16 @@ func (r *run) cmdProviders(ctx context.Context) error {
 		}
 		r.println(r.T("provider_billing_set", id, args[1]))
 		return nil
+	case "auto-add":
+		on := args[1] == "on"
+		if err := c.SetProviderAutoAdd(ctx, id, on); err != nil {
+			return err
+		}
+		if r.o.json {
+			return r.printJSON(map[string]any{"ok": true, "id": id, "auto_add": on})
+		}
+		r.println(r.T("provider_autoadd_set", id, args[1]))
+		return nil
 	case "session-header":
 		if err := c.SetProviderSessionHeader(ctx, id, header); err != nil {
 			return err
@@ -227,6 +240,9 @@ func (r *run) providersList(ctx context.Context) error {
 		plan := p.Plan(r.tr)
 		if plan == "" {
 			plan = r.style.Dim("-")
+		}
+		if p.NoAutoAdd() {
+			plan += " · " + r.T("no_auto_add")
 		}
 		row := []string{p.ID(), p.Name(), state, r.keyCell(p), fmt.Sprintf("%d/%d", on[p.ID()], total[p.ID()]), plan}
 		if hasHeader {
@@ -448,7 +464,7 @@ func (r *run) cmdRoutes(ctx context.Context) error {
 	}
 	switch sub {
 	case "list", "show":
-	case "mode", "fallback", "background":
+	case "mode", "fallback", "background", "free-only":
 		return r.routesEdit(ctx, sub, args)
 	default:
 		return usagef("%s", r.T("err_unknown_sub", "routes", sub))
@@ -479,6 +495,9 @@ func (r *run) cmdRoutes(ctx context.Context) error {
 		rt := info.Routes[i]
 		r.println(r.style.Bold(rt.Name))
 		r.println(r.T("route_mode", routeMode(rt.Mode)))
+		if rt.FreeOnly {
+			r.println(r.T("route_free_only", "on"))
+		}
 		if rt.Prompt != "" {
 			r.println(r.T("route_prompt", rt.Prompt))
 		}
@@ -500,7 +519,11 @@ func (r *run) cmdRoutes(ctx context.Context) error {
 	}
 	var rows [][]string
 	for _, rt := range info.Routes {
-		rows = append(rows, []string{rt.Name, routeMode(rt.Mode), fmt.Sprint(len(rt.Models))})
+		mode := routeMode(rt.Mode)
+		if rt.FreeOnly {
+			mode += ", " + r.T("free_only")
+		}
+		rows = append(rows, []string{rt.Name, mode, fmt.Sprint(len(rt.Models))})
 	}
 	r.table([]string{r.T("col_name"), r.T("col_mode"), r.T("col_models")}, rows, chart.Left, chart.Left, chart.Right)
 	return nil
@@ -549,6 +572,11 @@ func (r *run) routesEdit(ctx context.Context, sub string, args []string) error {
 		default:
 			return usagef("%s", r.T("usage_routes_mode"))
 		}
+	case sub == "free-only":
+		if len(args) < 2 || (args[len(args)-1] != "on" && args[len(args)-1] != "off") {
+			return usagef("%s", r.T("usage_routes_freeonly"))
+		}
+		name, mode = strings.Join(args[:len(args)-1], " "), args[len(args)-1]
 	case r.fl["clear"] == "true":
 		if len(args) > 0 {
 			return usagef("%s", r.T("usage_routes_ref", sub))
@@ -575,7 +603,7 @@ func (r *run) routesEdit(ctx context.Context, sub string, args []string) error {
 	}
 	switch {
 	case clearRef:
-	case sub != "mode" && name == "none":
+	case (sub == "fallback" || sub == "background") && name == "none":
 		// "none" temizleme sözcüğüdür; aynı adda yönlendirme varsa niyet belirsizdir
 		if slices.Contains(names, "none") {
 			return usagef("%s", r.T("err_route_none_ambiguous", sub))
@@ -593,6 +621,12 @@ func (r *run) routesEdit(ctx context.Context, sub string, args []string) error {
 	switch sub {
 	case "mode":
 		target["mode"] = mode
+	case "free-only":
+		if mode == "on" {
+			target["free_only"] = true
+		} else {
+			delete(target, "free_only")
+		}
 	case "fallback":
 		key = "explicit_fallback_route"
 	default:
@@ -610,7 +644,9 @@ func (r *run) routesEdit(ctx context.Context, sub string, args []string) error {
 	}
 	if r.o.json {
 		out := map[string]any{"ok": true}
-		if key == "" {
+		if sub == "free-only" {
+			out["name"], out["free_only"] = name, mode == "on"
+		} else if key == "" {
 			out["name"], out["mode"] = name, mode
 		} else {
 			out[key] = name
@@ -620,6 +656,8 @@ func (r *run) routesEdit(ctx context.Context, sub string, args []string) error {
 	switch sub {
 	case "mode":
 		r.println(r.T("route_mode_set", name, mode))
+	case "free-only":
+		r.println(r.T("route_free_only_set", name, mode))
 	case "fallback":
 		r.println(r.T("route_explicit_is", nz(name)))
 	default:

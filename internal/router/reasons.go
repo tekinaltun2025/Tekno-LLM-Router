@@ -25,6 +25,7 @@ var reasonLabels = []struct{ part, label string }{
 	{"not in catalog", "katalogda yok"}, {"katalogda yok", "katalogda yok"},
 	{"price ceiling", "fiyat tavanı"}, {"fiyat tavanı", "fiyat tavanı"},
 	{"sensitive", "hassas veri"}, {"hassas", "hassas veri"},
+	{"yalnız ücretsiz", "ücretli (yalnız ücretsiz)"},
 	{"free", "ücretsiz hesaba kapalı"}, {"quality", "kalite altı"},
 	{"allow", "izinsiz"}, {"denied", "izinsiz"}, {"izin", "izinsiz"}, {"yasak", "izinsiz"},
 }

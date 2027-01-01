@@ -430,6 +430,9 @@ func (s *Server) discoverModels(ctx context.Context, p config.Provider) (discove
 				}
 				continue
 			}
+			if p.NoAutoAdd {
+				continue // sağlayıcıda "yeni modelleri otomatik ekleme" kapalı
+			}
 			if len(dm.Endpoints) > 0 && !containsStr(dm.Endpoints, wantEndpoint) {
 				skipped++
 				continue // bu model istenen API biçimini desteklemiyor
@@ -754,6 +757,7 @@ func (s *Server) discoverProviderModels(w http.ResponseWriter, r *http.Request, 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
+	p.NoAutoAdd = false // elle keşif bu ayardan etkilenmez
 	res, err := s.discoverModels(ctx, p)
 	if err != nil {
 		WriteJSON(w, 502, map[string]any{"error": discoverHint(err)})

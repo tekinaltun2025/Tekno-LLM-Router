@@ -476,6 +476,11 @@ func (c *Client) SetProviderBilling(ctx context.Context, id, billing string) err
 	})
 }
 
+// SetProviderAutoAdd, denetimin ve sınamanın yeni model eklemesini açar ya da kapatır.
+func (c *Client) SetProviderAutoAdd(ctx context.Context, id string, on bool) error {
+	return c.patchProvider(ctx, id, func(p map[string]any) { p["no_auto_add"] = !on })
+}
+
 // SetProviderSessionHeader, konuşma kimliği başlığını yazar ("" = yok).
 func (c *Client) SetProviderSessionHeader(ctx context.Context, id, header string) error {
 	return c.patchProvider(ctx, id, func(p map[string]any) { p["session_header"] = header })
@@ -660,7 +665,7 @@ func (c *Client) Routing(ctx context.Context) (RoutingInfo, error) {
 		for _, x := range arr {
 			m := Map(x)
 			info.Routes = append(info.Routes, Route{Name: Str(m["name"]), Models: StrList(m["models"]),
-				Mode: Str(m["mode"]), Prompt: Str(m["prompt"])})
+				Mode: Str(m["mode"]), Prompt: Str(m["prompt"]), FreeOnly: Bool(m["free_only"])})
 		}
 	}
 	return info, nil
